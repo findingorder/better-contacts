@@ -57,7 +57,14 @@ export async function getAccessToken(): Promise<string> {
     err.name = "AuthRequiredError";
     throw err;
   }
-  const result = await msalApp.acquireTokenSilent({ account, scopes: graphScopes });
+  let result;
+  try {
+    result = await msalApp.acquireTokenSilent({ account, scopes: graphScopes });
+  } catch {
+    const err = new Error("Not signed in");
+    err.name = "AuthRequiredError";
+    throw err;
+  }
   if (!result?.accessToken) {
     const err = new Error("Not signed in");
     err.name = "AuthRequiredError";

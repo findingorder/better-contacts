@@ -2,6 +2,13 @@ import { getAccessToken } from "./auth/msalClient.js";
 
 const GRAPH_BASE = "https://graph.microsoft.com/v1.0";
 
+export class GraphApiError extends Error {
+  constructor(public readonly status: number, message: string) {
+    super(message);
+    this.name = "GraphApiError";
+  }
+}
+
 export async function graphFetch(pathAndQuery: string, init: RequestInit = {}): Promise<Response> {
   const token = await getAccessToken();
   const headers = new Headers(init.headers);
@@ -12,7 +19,7 @@ export async function graphFetch(pathAndQuery: string, init: RequestInit = {}): 
   const res = await fetch(`${GRAPH_BASE}${pathAndQuery}`, { ...init, headers });
   if (!res.ok) {
     const text = await res.text().catch(() => "");
-    throw new Error(`Graph API error ${res.status} ${res.statusText}: ${text}`);
+    throw new GraphApiError(res.status, `Graph API error ${res.status} ${res.statusText}: ${text}`);
   }
   return res;
 }

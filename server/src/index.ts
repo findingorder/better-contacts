@@ -4,6 +4,7 @@ import { config } from "./config.js";
 import { authRouter } from "./routes/auth.js";
 import { meRouter } from "./routes/me.js";
 import { contactsRouter } from "./routes/contacts.js";
+import { settingsRouter } from "./routes/settings.js";
 
 const app = express();
 app.use(cors({ origin: config.clientAppUrl }));
@@ -12,6 +13,7 @@ app.use(express.json());
 app.use("/auth", authRouter);
 app.use("/api/me", meRouter);
 app.use("/api/contacts", contactsRouter);
+app.use("/api/settings", settingsRouter);
 
 app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
   if (err instanceof Error && err.name === "AuthRequiredError") {

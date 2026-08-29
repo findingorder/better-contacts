@@ -17,6 +17,12 @@ export interface Contact {
   mobilePhone: string | null;
 }
 
+export interface UserSettings {
+  accentColor: string;
+  leftSidebarWidth: number;
+  settingsSidebarWidth: number;
+}
+
 export async function fetchAuthStatus(): Promise<AuthStatus> {
   const res = await fetch(`${API_BASE}/auth/status`);
   if (!res.ok) throw new Error("Failed to fetch auth status");
@@ -28,6 +34,21 @@ export async function fetchContacts(): Promise<Contact[]> {
   if (res.status === 401) throw new Error("UNAUTHENTICATED");
   if (!res.ok) throw new Error("Failed to fetch contacts");
   return res.json();
+}
+
+export async function fetchSettings(): Promise<UserSettings> {
+  const res = await fetch(`${API_BASE}/api/settings`);
+  if (!res.ok) throw new Error("Failed to fetch settings");
+  return res.json();
+}
+
+export async function saveSettings(settings: UserSettings): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/settings`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(settings),
+  });
+  if (!res.ok) throw new Error("Failed to save settings");
 }
 
 export function loginUrl(): string {

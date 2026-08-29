@@ -20,5 +20,5 @@ export const config = {
 export const graphScopes = [
   "https://graph.microsoft.com/Contacts.ReadWrite",
   "https://graph.microsoft.com/Mail.Read",
-  "https://graph.microsoft.com/User.Read",
+  "https://graph.microsoft.com/User.ReadWrite",
 ];
