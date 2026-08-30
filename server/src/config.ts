@@ -1,20 +1,14 @@
-import "dotenv/config";
+import dotenv from "dotenv";
+import { fileURLToPath } from "node:url";
 
-function required(name: string, value: string | undefined): string {
-  if (!value) {
-    throw new Error(
-      `Missing required environment variable ${name}. Copy server/.env.example to server/.env and fill it in.`,
-    );
-  }
-  return value;
-}
+dotenv.config({ path: fileURLToPath(new URL("../.env", import.meta.url)) });
 
 export const config = {
   port: Number(process.env.PORT ?? 3000),
-  clientId: required("AZURE_CLIENT_ID", process.env.AZURE_CLIENT_ID),
-  tenantId: required("AZURE_TENANT_ID", process.env.AZURE_TENANT_ID),
+  clientId: process.env.AZURE_CLIENT_ID,
+  tenantId: process.env.AZURE_TENANT_ID,
   redirectUri: process.env.AZURE_REDIRECT_URI ?? "http://localhost:3000/auth/callback",
-  clientAppUrl: process.env.CLIENT_APP_URL ?? "http://localhost:5173",
+  authConfigPath: process.env.AUTH_CONFIG_PATH,
 };
 
 export const graphScopes = [

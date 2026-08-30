@@ -1,4 +1,4 @@
-import { getAccessToken } from "./auth/msalClient.js";
+import { applicationAuth } from "./applicationAuth.js";
 
 const GRAPH_BASE = "https://graph.microsoft.com/v1.0";
 
@@ -10,7 +10,7 @@ export class GraphApiError extends Error {
 }
 
 export async function graphFetch(pathAndQuery: string, init: RequestInit = {}): Promise<Response> {
-  const token = await getAccessToken();
+  const token = await applicationAuth.getAccessToken();
   const headers = new Headers(init.headers);
   headers.set("Authorization", `Bearer ${token}`);
   if (!headers.has("Content-Type") && init.body) {
