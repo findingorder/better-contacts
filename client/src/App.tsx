@@ -1,16 +1,18 @@
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
-import { Contact as ContactIcon, LayoutGrid, List, MoreHorizontal, Plus, Search, Settings, SlidersHorizontal, UserRound } from "lucide-react";
-import { AllCommunityModule, ModuleRegistry, themeQuartz, type ColDef } from "ag-grid-community";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Check, ChevronDown, Contact as ContactIcon, LayoutGrid, Link2, List, MoreHorizontal, Palette, Plus, RotateCcw, Search, Settings, SlidersHorizontal, UserRound } from "lucide-react";
+import { AllCommunityModule, ModuleRegistry, type ColDef } from "ag-grid-community";
 import { AgGridReact } from "ag-grid-react";
-import { Sidebar, StandardLayout, type ActivityItem, type WorkbenchTab } from "@finding-order/standard-layout";
+import { Sidebar, StandardLayout, ThemeToggle, themeForMode, useThemeFamilyPreference, useThemePreference, type ActivityItem, type ThemeFamily, type ThemeMode, type WorkbenchTab } from "@finding-order/standard-layout";
 import { AuthGate, AuthProvider, useAuth } from "@finding-order/standard-layout/auth/client";
 import "@finding-order/standard-layout/style.css";
 import { fetchContacts, fetchSettings, saveSettings, type Contact } from "./api";
+import { betterContactsThemeFamilies, createTableLinkedThemeFamily, isTableLinkedTheme, tableLinkedThemeIds } from "./themes";
+import { defaultTablePreferences, resolveTableTheme, tableThemeFamilies, type FOTableOverrides, type FOTablePreferences } from "./tableThemes";
 
 ModuleRegistry.registerModules([AllCommunityModule]);
 
 type View = "list" | "cards";
-type ContactTab = { id: string; view: View };
+type AppTab = { id: string; kind: "contacts"; view: View } | { id: "settings"; kind: "settings" };
 
 const viewDetails: Record<View, { label: string; icon: ReactNode }> = {
   list: { label: "List", icon: <List /> },
@@ -43,38 +45,83 @@ const contactColumns: ColDef<Contact>[] = [
   { colId: "phone", headerName: "Phone", width: 165, valueGetter: ({ data }) => data ? contactPhone(data) : "—" },
 ];
 
-function createContactGridTheme(accentColor: string) {
-  return themeQuartz.withParams({
-    accentColor, backgroundColor: "#0d1117", borderColor: "#3a4049", cellTextColor: "#d5d8dc", fontFamily: "Manrope",
-    fontSize: 13, headerBackgroundColor: "#15181d", headerTextColor: "#aeb4bc", headerFontWeight: 500,
-    rowBorder: { color: "#2d3036" }, wrapperBorder: false,
-  });
-}
+const tablePreviewColumns: ColDef[] = [
+  { field: "name", headerName: "Name", flex: 1.2, minWidth: 90 },
+  { field: "company", headerName: "Company", flex: 1, minWidth: 80 },
+  { field: "email", headerName: "Email", flex: 1.4, minWidth: 130 },
+];
 
-function ContactsApp() {
+const tablePreviewRows = [
+  { name: "Grace Hopper", company: "Navy", email: "grace@debugging.moth" },
+  { name: "Donald Knuth", company: "Stanford", email: "donald@artof.programming" },
+  { name: "Ada Lovelace", company: "Analytical", email: "ada@poetical.science" },
+  { name: "Alan Turing", company: "Bletchley", email: "alan@enigma.codes" },
+];
+
+function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
+  mode: ThemeMode;
+  themeFamily: ThemeFamily;
+  onModeChange: (mode: ThemeMode) => void;
+  onThemeFamilyChange: (familyId: string) => void;
+}) {
   const { markUnauthenticated } = useAuth();
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [tabs, setTabs] = useState<ContactTab[]>([{ id: "list", view: "list" }]);
+  const [tabs, setTabs] = useState<AppTab[]>([{ id: "list", kind: "contacts", view: "list" }]);
   const [activeTabId, setActiveTabId] = useState("list");
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [accentColor, setAccentColor] = useState("#8f8f8f");
   const [sidebarWidth, setSidebarWidth] = useState(228);
-  const [settingsWidth, setSettingsWidth] = useState(280);
+  const [tablePreferences, setTablePreferences] = useState<FOTablePreferences>(defaultTablePreferences);
   const [settingsReady, setSettingsReady] = useState(false);
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0];
-  const activeView = activeTab.view;
-  const contactGridTheme = useMemo(() => createContactGridTheme(accentColor), [accentColor]);
+  const activeView = activeTab.kind === "contacts" ? activeTab.view : null;
+  const contactGridTheme = useMemo(() => resolveTableTheme(tablePreferences, mode, accentColor), [accentColor, mode, tablePreferences]);
+  const effectiveThemeFamily = useMemo(() => isTableLinkedTheme(themeFamily.id)
+    ? createTableLinkedThemeFamily(themeFamily.id, tablePreferences, accentColor)
+    : themeFamily, [accentColor, tablePreferences, themeFamily]);
+  const effectiveTheme = themeForMode(effectiveThemeFamily, mode);
+
+  useEffect(() => {
+    const linkedTableFamilyId = tableLinkedThemeIds[themeFamily.id];
+    if (!linkedTableFamilyId) return;
+    setTablePreferences((current) => {
+      if (current.themeFamilyId === linkedTableFamilyId) return current;
+      const linkedTableFamily = tableThemeFamilies.find((family) => family.id === linkedTableFamilyId);
+      return {
+        ...current,
+        themeFamilyId: linkedTableFamilyId,
+        overrides: { ...current.overrides, customColor: linkedTableFamily?.defaultColor ?? current.overrides.customColor, temperature: linkedTableFamily?.defaultTemperature ?? current.overrides.temperature },
+      };
+    });
+  }, [themeFamily.id]);
+
+  function changeThemeFamily(themeFamilyId: string) {
+    const linkedTableFamilyId = tableLinkedThemeIds[themeFamilyId];
+    if (linkedTableFamilyId && tablePreferences.themeFamilyId !== linkedTableFamilyId) {
+      const linkedTableFamily = tableThemeFamilies.find((family) => family.id === linkedTableFamilyId);
+      setTablePreferences((current) => ({
+        ...current,
+        themeFamilyId: linkedTableFamilyId,
+        overrides: { ...current.overrides, customColor: linkedTableFamily?.defaultColor ?? current.overrides.customColor, temperature: linkedTableFamily?.defaultTemperature ?? current.overrides.temperature },
+      }));
+    }
+    onThemeFamilyChange(themeFamilyId);
+  }
 
   function openView(view: View) {
-    const existing = tabs.find((tab) => tab.view === view);
+    const existing = tabs.find((tab) => tab.kind === "contacts" && tab.view === view);
     if (existing) setActiveTabId(existing.id);
     else {
-      const tab = { id: `${view}-${Date.now()}`, view };
+      const tab = { id: `${view}-${Date.now()}`, kind: "contacts" as const, view };
       setTabs((current) => [...current, tab]);
       setActiveTabId(tab.id);
     }
+  }
+
+  function openSettings() {
+    if (!tabs.some((tab) => tab.kind === "settings")) setTabs((current) => [...current, { id: "settings", kind: "settings" }]);
+    setActiveTabId("settings");
   }
 
   function closeTab(tabId: string) {
@@ -96,20 +143,39 @@ function ContactsApp() {
   useEffect(() => {
     fetchSettings().then((settings) => {
       setAccentColor(settings.accentColor); setSidebarWidth(settings.leftSidebarWidth);
-      setSettingsWidth(settings.settingsSidebarWidth); setSettingsReady(true);
+      setTablePreferences({
+        themeFamilyId: settings.tableThemeFamilyId,
+        overrides: {
+          density: settings.tableDensity, rowHeight: settings.tableRowHeight, headerHeight: settings.tableHeaderHeight,
+          fontSize: settings.tableFontSize, showRowBorders: settings.tableShowRowBorders,
+          showColumnBorders: settings.tableShowColumnBorders, stripedRows: settings.tableStripedRows,
+          useAccentColor: settings.tableUseAccentColor, customColor: settings.tableCustomColor, temperature: settings.tableTemperature,
+        },
+      });
+      setSettingsReady(true);
     }).catch((caughtError) => console.error("Unable to load user settings", caughtError));
   }, []);
 
   useEffect(() => {
     if (!settingsReady) return;
     const timeout = window.setTimeout(() => {
-      saveSettings({ accentColor, leftSidebarWidth: sidebarWidth, settingsSidebarWidth: settingsWidth })
+      saveSettings({
+        accentColor, leftSidebarWidth: sidebarWidth, tableThemeFamilyId: tablePreferences.themeFamilyId,
+        tableDensity: tablePreferences.overrides.density, tableRowHeight: tablePreferences.overrides.rowHeight,
+        tableHeaderHeight: tablePreferences.overrides.headerHeight, tableFontSize: tablePreferences.overrides.fontSize,
+        tableShowRowBorders: tablePreferences.overrides.showRowBorders,
+        tableShowColumnBorders: tablePreferences.overrides.showColumnBorders,
+        tableStripedRows: tablePreferences.overrides.stripedRows,
+        tableUseAccentColor: tablePreferences.overrides.useAccentColor,
+        tableCustomColor: tablePreferences.overrides.customColor,
+        tableTemperature: tablePreferences.overrides.temperature,
+      })
         .catch((caughtError) => console.error("Unable to save user settings", caughtError));
     }, 400);
     return () => window.clearTimeout(timeout);
-  }, [accentColor, settingsReady, settingsWidth, sidebarWidth]);
+  }, [accentColor, settingsReady, sidebarWidth, tablePreferences]);
 
-  if (!settingsReady) return <div className="contacts-startup" role="status">Loading contacts…</div>;
+  if (!settingsReady) return <div className={`contacts-startup ${mode}`} role="status">Loading contacts…</div>;
 
   const activities: ActivityItem[] = [
     { id: "list", label: "List view", icon: <List /> }, { id: "cards", label: "Cards view", icon: <LayoutGrid /> },
@@ -117,32 +183,35 @@ function ContactsApp() {
   const bottomActivities: ActivityItem[] = [
     { id: "account", label: "Account", icon: <UserRound /> }, { id: "settings", label: "Settings", icon: <Settings /> },
   ];
-  const workbenchTabs: WorkbenchTab[] = tabs.map((tab) => ({
+  const workbenchTabs: WorkbenchTab[] = tabs.map((tab) => tab.kind === "settings" ? {
+    id: tab.id, label: "Settings", icon: <Settings />, closeable: tabs.length > 1,
+    content: <SettingsView mode={mode} accentColor={accentColor} onAccentColorChange={setAccentColor} themeFamilies={betterContactsThemeFamilies} selectedThemeFamilyId={themeFamily.id} onThemeFamilyChange={changeThemeFamily} tablePreferences={tablePreferences} onTablePreferencesChange={setTablePreferences} />,
+  } : {
     id: tab.id, label: viewDetails[tab.view].label, icon: viewDetails[tab.view].icon, closeable: tabs.length > 1,
     content: <ContactView view={tab.view} contacts={contacts} loading={loading} error={error} gridTheme={contactGridTheme} />,
-  }));
+  });
 
   function selectActivity(id: string) {
     if (id === "list" || id === "cards") openView(id);
-    else if (id === "settings") setSettingsOpen((open) => !open);
+    else if (id === "settings") openSettings();
   }
 
   return (
     <StandardLayout
       className="better-contacts-layout" ariaLabel="Better Contacts" logo={<ContactIcon />} logoLabel="Better Contacts home"
-      activities={activities} bottomActivities={bottomActivities} activeActivityId={settingsOpen ? "settings" : activeView}
-      onActivityChange={selectActivity} leftSidebar={<ContactsSidebar contactCount={contacts.length} />}
+      activities={activities} bottomActivities={bottomActivities} activeActivityId={activeTab.kind === "settings" ? "settings" : activeView ?? "list"}
+      onActivityChange={selectActivity} leftSidebar={activeTab.kind === "settings" ? <SettingsNavigation /> : <ContactsSidebar contactCount={contacts.length} />}
       leftSidebarWidth={sidebarWidth} onLeftSidebarWidthChange={setSidebarWidth} tabs={workbenchTabs} activeTabId={activeTabId}
       onTabChange={setActiveTabId} onTabClose={closeTab}
-      tabActions={<><button type="button" aria-label="More actions" title="More actions"><MoreHorizontal size={18} /></button>
+      tabActions={activeTab.kind === "contacts" ? <><button type="button" aria-label="More actions" title="More actions"><MoreHorizontal size={18} /></button>
         <button type="button" aria-label="Filter contacts" title="Filter contacts"><SlidersHorizontal size={17} /></button>
-        <button type="button" aria-label="New contact" title="New contact"><Plus size={18} /></button></>}
-      editorToolbar={<div className="contacts-search"><Search size={15} /><span>Search contacts</span></div>}
-      rightSidebar={<SettingsSidebar accentColor={accentColor} onAccentColorChange={setAccentColor} />}
-      rightSidebarOpen={settingsOpen} rightSidebarWidth={settingsWidth} onRightSidebarWidthChange={setSettingsWidth}
-      accentColor={accentColor} theme="dark" minSidebarWidth={180} maxSidebarWidth={440}
+        <button type="button" aria-label="New contact" title="New contact"><Plus size={18} /></button></> : undefined}
+      editorToolbar={activeTab.kind === "contacts" ? <div className="contacts-search"><Search size={15} /><span>Search contacts</span></div> : undefined}
+      accentColor={accentColor} theme={effectiveTheme} minSidebarWidth={180} maxSidebarWidth={440}
+      style={isTableLinkedTheme(themeFamily.id) ? { "--fo-canvas": effectiveTheme.colors?.["activityBar.background"] } as CSSProperties : undefined}
       statusLeftAlignment="editor"
       statusLeft={[{ id: "contacts", content: loading ? "Loading contacts…" : `${contacts.length} contacts` }]}
+      statusRight={[{ id: "theme", label: "Color mode", content: <ThemeToggle theme={mode} onThemeChange={onModeChange} /> }]}
     />
   );
 }
@@ -157,7 +226,11 @@ function ContactsSidebar({ contactCount }: { contactCount: number }) {
   </div></Sidebar>;
 }
 
-function ContactView({ view, contacts, loading, error, gridTheme }: { view: View; contacts: Contact[]; loading: boolean; error: string | null; gridTheme: ReturnType<typeof createContactGridTheme> }) {
+function SettingsNavigation() {
+  return <Sidebar title="Settings"><div className="settings-navigation" /></Sidebar>;
+}
+
+function ContactView({ view, contacts, loading, error, gridTheme }: { view: View; contacts: Contact[]; loading: boolean; error: string | null; gridTheme: ReturnType<typeof resolveTableTheme> }) {
   return <section className={`contacts-view${view === "list" ? " contacts-view-list" : ""}`}>
     {loading ? <div className="contacts-notice">Loading contacts…</div> : error ? <div className="contacts-notice error">{error}</div> : view === "list" ?
       <div className="contacts-grid-shell"><AgGridReact className="contact-grid" columnDefs={contactColumns} defaultColDef={{ resizable: true, sortable: true, minWidth: 100 }} rowData={contacts} theme={gridTheme} /></div> :
@@ -169,21 +242,112 @@ function ContactView({ view, contacts, loading, error, gridTheme }: { view: View
   </section>;
 }
 
-function SettingsSidebar({ accentColor, onAccentColorChange }: { accentColor: string; onAccentColorChange: (color: string) => void }) {
+function ThemeFamilySelect({ families, value, onChange }: { families: readonly ThemeFamily[]; value: string; onChange: (familyId: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const selected = families.find((family) => family.id === value) ?? families[0];
+  const sortedFamilies = useMemo(() => [...families].sort((left, right) => {
+    const leftStartsWithNumber = /^\d/.test(left.name);
+    const rightStartsWithNumber = /^\d/.test(right.name);
+    if (leftStartsWithNumber !== rightStartsWithNumber) return leftStartsWithNumber ? -1 : 1;
+    return left.name.localeCompare(right.name, undefined, { numeric: true, sensitivity: "base" });
+  }), [families]);
+  useEffect(() => {
+    if (!open) return;
+    function closeOnOutsideClick(event: PointerEvent) {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    }
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpen(false);
+    }
+    document.addEventListener("pointerdown", closeOnOutsideClick);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsideClick);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [open]);
+  return <div className="theme-family-select" ref={rootRef}>
+    <button className="theme-family-select-trigger" type="button" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((current) => !current)}>
+      <span>{selected.name}{isTableLinkedTheme(selected.id) && <Link2 size={13} aria-hidden="true" />}</span><ChevronDown size={14} aria-hidden="true" />
+    </button>
+    {open && <div className="theme-family-select-menu" role="listbox" aria-label="Color theme">
+      {sortedFamilies.map((family) => <button key={family.id} type="button" role="option" aria-selected={family.id === selected.id} onClick={() => { onChange(family.id); setOpen(false); }}>
+        <span className="theme-family-select-check">{family.id === selected.id && <Check size={13} aria-hidden="true" />}</span>
+        <span className="theme-family-select-name">{family.name}{isTableLinkedTheme(family.id) && <Link2 size={13} aria-hidden="true" />}</span>
+      </button>)}
+    </div>}
+  </div>;
+}
+
+function SettingsView({ mode, accentColor, onAccentColorChange, themeFamilies, selectedThemeFamilyId, onThemeFamilyChange, tablePreferences, onTablePreferencesChange }: {
+  mode: ThemeMode;
+  accentColor: string;
+  onAccentColorChange: (color: string) => void;
+  themeFamilies: readonly ThemeFamily[];
+  selectedThemeFamilyId: string;
+  onThemeFamilyChange: (familyId: string) => void;
+  tablePreferences: FOTablePreferences;
+  onTablePreferencesChange: (preferences: FOTablePreferences) => void;
+}) {
+  const tablePreviewTheme = useMemo(() => resolveTableTheme(tablePreferences, mode, accentColor), [accentColor, mode, tablePreferences]);
+  function updateTableOverrides(overrides: Partial<FOTableOverrides>) {
+    onTablePreferencesChange({ ...tablePreferences, overrides: { ...tablePreferences.overrides, ...overrides } });
+  }
+  const selectedTableFamily = tableThemeFamilies.find((family) => family.id === tablePreferences.themeFamilyId) ?? tableThemeFamilies[0];
+  function selectTableFamily(family: (typeof tableThemeFamilies)[number]) {
+    if (family.id === tablePreferences.themeFamilyId) return;
+    onTablePreferencesChange({
+      themeFamilyId: family.id,
+      overrides: {
+        ...tablePreferences.overrides,
+        customColor: family.defaultColor ?? tablePreferences.overrides.customColor,
+        temperature: family.defaultTemperature ?? tablePreferences.overrides.temperature,
+      },
+    });
+    if (isTableLinkedTheme(selectedThemeFamilyId) && family.defaultColor) onThemeFamilyChange(`table-${family.id}`);
+  }
   function swatches(colors: typeof macAccentColors, platform: "apple" | "windows") {
     return colors.map((color) => <button className={accentColor.toLowerCase() === color.value ? "accent-swatch selected" : "accent-swatch"} key={color.value} type="button"
       style={{ "--swatch-color": color.value } as CSSProperties} onClick={() => onAccentColorChange(color.value)} aria-label={`${color.name} accent`} aria-pressed={accentColor.toLowerCase() === color.value} title={color.name}>
       <img className="swatch-platform-icon" src={`/${platform}-icon.svg`} alt="" /></button>);
   }
-  return <Sidebar title="Settings"><div className="contacts-settings"><div className="contacts-setting-label">Accent color</div>
+  return <section className="contacts-settings-page"><div className="contacts-settings">
+    <div className="contacts-theme-setting"><span>Color theme</span><div className="contacts-theme-setting-row"><ThemeFamilySelect families={themeFamilies} value={selectedThemeFamilyId} onChange={onThemeFamilyChange} />{isTableLinkedTheme(selectedThemeFamilyId) && <span className="table-linked-theme-message">Application color theme is linked to table color selected below</span>}</div></div>
+    <div className="contacts-setting-label">Accent color</div>
     <div className="accent-picker" role="group" aria-label="Accent color"><div className="accent-group" aria-label="macOS colors">{swatches(macAccentColors, "apple")}</div>
       <div className="accent-group" aria-label="Windows colors">{swatches(windowsAccentColors, "windows")}</div>
       <label className="accent-swatch custom-swatch" title="Custom accent color" aria-label="Custom accent color"><span style={{ backgroundColor: accentColor }} /><input type="color" value={accentColor} onChange={(event) => onAccentColorChange(event.target.value)} /></label>
-    </div></div></Sidebar>;
+    </div>
+    <section className="table-settings" aria-labelledby="table-style-label">
+      <div className="contacts-setting-label" id="table-style-label">Table style</div>
+      <div className="table-style-layout">
+        <div className="table-theme-palette" role="radiogroup" aria-labelledby="table-style-label">{tableThemeFamilies.map((family) => <button key={family.id} type="button" role="radio" aria-checked={tablePreferences.themeFamilyId === family.id} className={tablePreferences.themeFamilyId === family.id ? "selected" : ""} onClick={() => selectTableFamily(family)}>{family.defaultColor && <Palette className="table-theme-color-icon" size={14} aria-hidden="true" />}<strong>{family.name}</strong><span>{family.description}</span></button>)}</div>
+        <div className="table-theme-preview-column">
+          <div className="table-theme-preview" aria-label="Table style preview"><AgGridReact columnDefs={tablePreviewColumns} defaultColDef={{ sortable: false, resizable: false }} rowData={tablePreviewRows} suppressCellFocus theme={tablePreviewTheme} /></div>
+          {selectedTableFamily.defaultColor && <div className="table-color-controls"><label><input type="checkbox" checked={tablePreferences.overrides.useAccentColor} onChange={(event) => updateTableOverrides({ useAccentColor: event.target.checked })} /> Use accent color</label><label className="accent-swatch custom-swatch" title="Custom table color" aria-label="Custom table color"><span style={{ backgroundColor: tablePreferences.overrides.customColor }} /><input type="color" value={tablePreferences.overrides.customColor} onClick={() => updateTableOverrides({ useAccentColor: false })} onChange={(event) => updateTableOverrides({ customColor: event.target.value, useAccentColor: false })} /></label><button className="table-color-revert" type="button" title="Restore default table color" aria-label="Restore default table color" onClick={() => updateTableOverrides({ customColor: selectedTableFamily.defaultColor, useAccentColor: false })}><RotateCcw size={14} aria-hidden="true" /></button><div className="table-temperature-toggle" role="group" aria-label="Table color temperature"><button type="button" aria-pressed={tablePreferences.overrides.temperature === "warm"} onClick={() => updateTableOverrides({ temperature: "warm" })}>Warm</button><button type="button" aria-pressed={tablePreferences.overrides.temperature === "cool"} onClick={() => updateTableOverrides({ temperature: "cool" })}>Cool</button></div></div>}
+        </div>
+      </div>
+      <div className="table-overrides">
+        <label><span>Density</span><select value={tablePreferences.overrides.density} onChange={(event) => updateTableOverrides({ density: event.target.value as FOTableOverrides["density"] })}><option value="compact">Compact</option><option value="comfortable">Comfortable</option><option value="spacious">Spacious</option></select></label>
+        <label><span>Row height</span><input type="number" min="24" max="64" value={tablePreferences.overrides.rowHeight} onChange={(event) => updateTableOverrides({ rowHeight: Number(event.target.value) })} /></label>
+        <label><span>Header height</span><input type="number" min="24" max="64" value={tablePreferences.overrides.headerHeight} onChange={(event) => updateTableOverrides({ headerHeight: Number(event.target.value) })} /></label>
+        <label><span>Font size</span><input type="number" min="10" max="20" value={tablePreferences.overrides.fontSize} onChange={(event) => updateTableOverrides({ fontSize: Number(event.target.value) })} /></label>
+      </div>
+      <div className="table-options">
+        <label><input type="checkbox" checked={tablePreferences.overrides.showRowBorders} onChange={(event) => updateTableOverrides({ showRowBorders: event.target.checked })} /> Row borders</label>
+        <label><input type="checkbox" checked={tablePreferences.overrides.showColumnBorders} onChange={(event) => updateTableOverrides({ showColumnBorders: event.target.checked })} /> Column borders</label>
+        <label><input type="checkbox" checked={tablePreferences.overrides.stripedRows} onChange={(event) => updateTableOverrides({ stripedRows: event.target.checked })} /> Striped rows</label>
+      </div>
+    </section>
+  </div></section>;
 }
 
 function App() {
-  return <AuthProvider><AuthGate appName="Better Contacts" headline="People, organized." loadingLabel="Loading contacts" logo={<ContactIcon size={30} strokeWidth={1.6} />}><ContactsApp /></AuthGate></AuthProvider>;
+  const [mode, setMode] = useThemePreference("better-contacts-theme-mode");
+  const [themeFamily, setThemeFamilyId] = useThemeFamilyPreference(betterContactsThemeFamilies, "better-contacts-theme-family");
+  const theme = themeForMode(themeFamily, mode);
+  return <AuthProvider><AuthGate appName="Better Contacts" headline="People, organized." loadingLabel="Loading contacts" logo={<ContactIcon size={30} strokeWidth={1.6} />} theme={theme}><ContactsApp mode={mode} themeFamily={themeFamily} onModeChange={setMode} onThemeFamilyChange={setThemeFamilyId} /></AuthGate></AuthProvider>;
 }
 
 export default App;

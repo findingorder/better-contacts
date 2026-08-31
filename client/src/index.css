@@ -11,6 +11,7 @@ button { cursor: pointer; }
 .better-contacts-layout { font-family: Manrope, sans-serif; }
 .better-contacts-layout .fo-editor-content { overflow: hidden; }
 .contacts-startup { display: grid; width: 100%; height: 100%; place-items: center; color: #8f8f8f; background: #191a1b; font-size: 12px; }
+.contacts-startup.light { color: #6f6f6f; background: #dfe2e5; }
 
 .contacts-sidebar-list { padding: 0 6px 14px; }
 .contacts-side-section { margin: 18px 7px 6px; color: var(--fo-muted); font-family: "DM Mono", monospace; font-size: 10px; letter-spacing: .4px; text-transform: uppercase; }
@@ -34,7 +35,7 @@ button { cursor: pointer; }
 .contact-grid .ag-root { height: 100%; min-height: 0; }
 .contact-grid .ag-styled-root, .contact-grid .ag-root-wrapper { border-radius: 0 !important; }
 .contact-grid .ag-header-cell-label { font-family: "DM Mono", monospace; font-size: 10px; text-transform: uppercase; }
-.contact-grid .ag-header-cell-resize::after { top: 0; bottom: auto; width: 1px; height: 100%; background-color: #3d4148; }
+.contact-grid .ag-header-cell-resize::after { top: 0; bottom: auto; width: 1px; height: 100%; background-color: var(--fo-border); }
 .contact-grid .ag-header-cell-resize:hover::after, .contact-grid .ag-header-cell-resize.ag-header-cell-resize-active::after { background-color: var(--fo-accent); }
 .contact-grid .ag-cell { display: flex; align-items: center; }
 
@@ -50,9 +51,52 @@ button { cursor: pointer; }
 .contact-card-details span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .contact-card-menu { position: absolute; top: 9px; right: 8px; }
 
-.contacts-settings { padding: 2px 14px 20px; }
+.settings-navigation { min-height: 1px; }
+.contacts-settings-page { width: 100%; height: 100%; padding: 32px; overflow: auto; }
+.contacts-settings { width: min(820px, 100%); }
 .contacts-setting-label { margin-bottom: 11px; color: var(--fo-text); font-size: 12px; font-weight: 600; }
+.contacts-theme-setting { display: grid; gap: 7px; margin-bottom: 20px; color: var(--fo-text); font-size: 12px; font-weight: 600; }
+.contacts-theme-setting-row { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 12px; }
+.table-linked-theme-message { color: var(--fo-muted); font-size: 11px; font-weight: 400; }
+.theme-family-select { position: relative; width: min(280px, 100%); font-weight: 400; }
+.theme-family-select-trigger { display: flex; width: 100%; align-items: center; justify-content: space-between; padding: 7px 8px; border: 1px solid var(--fo-border); border-radius: 4px; outline: 0; color: var(--fo-text); background: var(--fo-editor); font-size: 12px; text-align: left; }
+.theme-family-select-trigger > span, .theme-family-select-name { display: flex; min-width: 0; align-items: center; gap: 7px; }
+.theme-family-select-trigger:focus-visible { border-color: var(--fo-accent); box-shadow: 0 0 0 1px var(--fo-accent); }
+.theme-family-select-menu { position: absolute; z-index: 20; top: calc(100% + 3px); right: 0; left: 0; max-height: 260px; overflow-y: auto; padding: 3px; border: 1px solid var(--fo-border); border-radius: 4px; background: var(--fo-editor); box-shadow: 0 5px 14px #00000040; }
+.theme-family-select-menu > button { display: grid; width: 100%; grid-template-columns: 17px 1fr; align-items: center; padding: 6px 7px; border: 0; border-radius: 3px; color: var(--fo-text); background: transparent; font-size: 12px; text-align: left; }
+.theme-family-select-menu > button:hover, .theme-family-select-menu > button[aria-selected="true"] { background: var(--fo-hover); }
+.theme-family-select-check { display: grid; color: var(--fo-accent); place-items: center; }
+.theme-family-select-name > svg { color: var(--fo-muted); }
+.table-settings { margin-bottom: 24px; }
+.table-style-layout { display: grid; grid-template-columns: 230px minmax(280px, 1fr); align-items: start; gap: 12px; }
+.table-theme-palette { display: grid; grid-template-columns: 1fr; gap: 7px; }
+.table-theme-palette button { position: relative; display: grid; gap: 3px; padding: 10px; border: 1px solid var(--fo-border); border-radius: 5px; color: var(--fo-text); background: var(--fo-sidebar); text-align: left; }
+.table-theme-palette button:hover { color: var(--fo-text-strong); background: var(--fo-hover); }
+.table-theme-palette button.selected { border-color: var(--fo-accent); box-shadow: inset 0 0 0 1px var(--fo-accent); }
+.table-theme-palette strong { color: var(--fo-text-strong); font-size: 12px; font-weight: 600; }
+.table-theme-palette span { color: var(--fo-muted); font-size: 10px; line-height: 1.35; }
+.table-theme-color-icon { position: absolute; top: 8px; right: 8px; color: var(--fo-muted); stroke-width: 1.5; }
+.table-theme-preview-column { min-width: 0; }
+.table-theme-preview { width: 100%; height: 190px; overflow: hidden; border: 1px solid var(--fo-border); border-radius: 5px; background: var(--fo-editor); }
+.table-color-controls { display: flex; min-height: 32px; align-items: center; gap: 10px; margin-top: 12px; color: var(--fo-text); font-size: 11px; }
+.table-color-controls > label:first-child { display: flex; align-items: center; gap: 5px; }
+.table-color-controls input[type="checkbox"] { accent-color: var(--fo-accent); }
+.table-color-revert { display: grid; width: 27px; height: 27px; place-items: center; padding: 0; border: 1px solid transparent; border-radius: 3px; color: var(--fo-muted); background: transparent; }
+.table-color-revert:hover { color: var(--fo-text-strong); background: var(--fo-hover); }
+.table-color-revert:focus-visible { outline: 1px solid var(--fo-accent); outline-offset: 1px; }
+.table-temperature-toggle { display: inline-flex; height: 27px; padding: 2px; border: 1px solid var(--fo-border); border-radius: 14px; background: var(--fo-editor); }
+.table-temperature-toggle button { min-width: 42px; padding: 0 8px; border: 0; border-radius: 10px; color: var(--fo-muted); background: transparent; font-size: 10px; }
+.table-temperature-toggle button[aria-pressed="true"] { color: var(--fo-text-strong); background: var(--fo-hover); }
+.table-temperature-toggle button:focus-visible { outline: 1px solid var(--fo-accent); outline-offset: -1px; }
+.table-overrides { display: grid; grid-template-columns: 1.5fr repeat(3, 1fr); gap: 8px; margin-top: 14px; }
+.table-overrides label { display: grid; gap: 5px; color: var(--fo-muted); font-size: 10px; }
+.table-overrides select, .table-overrides input { width: 100%; min-width: 0; padding: 6px 7px; border: 1px solid var(--fo-border); border-radius: 4px; outline: 0; color: var(--fo-text); background: var(--fo-editor); font-size: 11px; }
+.table-overrides select:focus, .table-overrides input:focus { border-color: var(--fo-accent); box-shadow: 0 0 0 1px var(--fo-accent); }
+.table-options { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 13px; color: var(--fo-text); font-size: 11px; }
+.table-options label { display: flex; align-items: center; gap: 5px; }
+.table-options input { accent-color: var(--fo-accent); }
 .accent-picker { display: grid; gap: 10px; min-width: 0; }
+.contacts-settings > .accent-picker { margin-bottom: 24px; }
 .accent-group { display: grid; grid-template-columns: repeat(auto-fill, 36px); gap: 7px; }
 .accent-swatch { position: relative; display: grid; width: 36px; height: 27px; place-items: center; padding: 0; border: 1px solid transparent; border-radius: 3px; color: #111214; background: var(--swatch-color); }
 .swatch-platform-icon { width: 15px; height: 15px; opacity: .35; pointer-events: none; }
@@ -66,4 +110,5 @@ button { cursor: pointer; }
   .contacts-view { padding: 20px 14px; }
   .contacts-view-list { padding: 0; }
   .contact-card-grid { grid-template-columns: 1fr; }
+  .table-style-layout { grid-template-columns: 1fr; }
 }

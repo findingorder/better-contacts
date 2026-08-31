@@ -12,7 +12,17 @@ export interface Contact {
 export interface UserSettings {
   accentColor: string;
   leftSidebarWidth: number;
-  settingsSidebarWidth: number;
+  tableThemeFamilyId: string;
+  tableDensity: "compact" | "comfortable" | "spacious";
+  tableRowHeight: number;
+  tableHeaderHeight: number;
+  tableFontSize: number;
+  tableShowRowBorders: boolean;
+  tableShowColumnBorders: boolean;
+  tableStripedRows: boolean;
+  tableUseAccentColor: boolean;
+  tableCustomColor: string;
+  tableTemperature: "warm" | "cool";
 }
 
 export async function fetchContacts(): Promise<Contact[]> {
