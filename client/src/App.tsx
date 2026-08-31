@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Check, ChevronDown, Contact as ContactIcon, EllipsisVertical, LayoutGrid, Link2, List, MoreHorizontal, Palette, Plus, RotateCcw, Search, Settings, SlidersHorizontal, UserRound } from "lucide-react";
-import { AllCommunityModule, ModuleRegistry, type ColDef } from "ag-grid-community";
+import { AllCommunityModule, ModuleRegistry, type ColDef, type GridApi } from "ag-grid-community";
 import { AgGridReact } from "ag-grid-react";
 import { Sidebar, StandardLayout, ThemeToggle, themeForMode, useThemeFamilyPreference, useThemePreference, type ActivityItem, type ThemeFamily, type ThemeMode, type WorkbenchTab } from "@finding-order/standard-layout";
 import { AuthGate, AuthProvider, useAuth } from "@finding-order/standard-layout/auth/client";
@@ -13,6 +13,7 @@ ModuleRegistry.registerModules([AllCommunityModule]);
 
 type View = "list" | "cards";
 type AppTab = { id: string; kind: "contacts"; view: View } | { id: "settings"; kind: "settings" };
+type ContactIndexField = "firstName" | "lastName" | "company";
 
 const viewDetails: Record<View, { label: string; icon: ReactNode }> = {
   list: { label: "List", icon: <List /> },
@@ -37,14 +38,20 @@ const windowsAccentColors = [
 function displayValue(value: unknown) { return typeof value === "string" ? value.trim() : value == null ? "" : String(value); }
 function contactEmail(contact: Contact) { return displayValue(contact.emailAddresses.find((email) => email.address?.trim())?.address); }
 function contactPhone(contact: Contact) { return displayValue([contact.mobilePhone, ...contact.businessPhones, ...contact.homePhones].find((phone) => phone?.trim())); }
+function contactIndexValue(contact: Contact, field: ContactIndexField) {
+  const displayNameParts = displayValue(contact.displayName).split(/\s+/).filter(Boolean);
+  return displayValue(field === "firstName" ? contact.givenName || displayNameParts[0]
+    : field === "lastName" ? contact.surname || displayNameParts.at(-1)
+    : contact.companyName);
+}
 
-const contactColumns: ColDef<Contact>[] = [
-  { field: "displayName", headerName: "Name", width: 220, valueFormatter: ({ value }) => displayValue(value) },
+function contactColumns(indexField: ContactIndexField): ColDef<Contact>[] { return [
+  { field: "displayName", headerName: "Name", width: 220, valueFormatter: ({ value }) => displayValue(value), comparator: (_left, _right, leftNode, rightNode) => contactIndexValue(leftNode.data!, indexField).localeCompare(contactIndexValue(rightNode.data!, indexField), undefined, { sensitivity: "base" }) },
   { field: "companyName", headerName: "Company", width: 190, valueFormatter: ({ value }) => displayValue(value) },
   { field: "jobTitle", headerName: "Title", width: 190, valueFormatter: ({ value }) => displayValue(value) },
   { colId: "email", headerName: "Email", width: 260, valueGetter: ({ data }) => data ? contactEmail(data) : "" },
   { colId: "phone", headerName: "Phone", width: 165, valueGetter: ({ data }) => data ? contactPhone(data) : "" },
-];
+]; }
 
 const tablePreviewColumns: ColDef[] = [
   { field: "name", headerName: "Name", flex: 1.2, minWidth: 90 },
@@ -60,7 +67,6 @@ const tablePreviewRows = [
 ];
 
 const contactIndexLetters = ["#", ...Array.from({ length: 26 }, (_, index) => String.fromCharCode(65 + index))];
-type ContactIndexField = "firstName" | "lastName" | "company";
 const contactIndexFields: readonly { id: ContactIndexField; label: string }[] = [
   { id: "firstName", label: "First name" }, { id: "lastName", label: "Last name" }, { id: "company", label: "Company" },
 ];
@@ -262,6 +268,23 @@ function ContactView({ view, contacts, loading, error, gridTheme, tableBackgroun
   const indexMenuRef = useRef<HTMLDivElement>(null);
   const [indexField, setIndexField] = useState<ContactIndexField>("lastName");
   const [indexMenuOpen, setIndexMenuOpen] = useState(false);
+  const indexedContactColumns = useMemo(() => contactColumns(indexField), [indexField]);
+  function applyIndexSort(api: GridApi<Contact>, field: ContactIndexField) {
+    api.applyColumnState({
+      defaultState: { sort: null },
+      state: [{ colId: field === "company" ? "companyName" : "displayName", hide: false, sort: "asc" }],
+    });
+    if (field === "company") window.requestAnimationFrame(() => {
+      let firstCompanyRow: number | null = null;
+      api.forEachNodeAfterFilterAndSort((node) => {
+        if (firstCompanyRow == null && displayValue(node.data?.companyName)) firstCompanyRow = node.rowIndex;
+      });
+      if (firstCompanyRow != null) api.ensureIndexVisible(firstCompanyRow, "top");
+    });
+  }
+  useEffect(() => {
+    if (gridRef.current?.api) applyIndexSort(gridRef.current.api, indexField);
+  }, [indexField]);
   useEffect(() => {
     if (!indexMenuOpen) return;
     function closeIndexMenu(event: PointerEvent) {
@@ -271,11 +294,7 @@ function ContactView({ view, contacts, loading, error, gridTheme, tableBackgroun
     return () => document.removeEventListener("pointerdown", closeIndexMenu);
   }, [indexMenuOpen]);
   function contactSection(contact: Contact) {
-    const displayNameParts = displayValue(contact.displayName).split(/\s+/).filter(Boolean);
-    const value = indexField === "firstName" ? contact.givenName || displayNameParts[0]
-      : indexField === "lastName" ? contact.surname || displayNameParts.at(-1)
-      : contact.companyName;
-    const firstCharacter = displayValue(value).charAt(0).toUpperCase();
+    const firstCharacter = contactIndexValue(contact, indexField).charAt(0).toUpperCase();
     return /^[A-Z]$/.test(firstCharacter) ? firstCharacter : "#";
   }
   function scrollToSection(section: string) {
@@ -289,7 +308,7 @@ function ContactView({ view, contacts, loading, error, gridTheme, tableBackgroun
   }
   return <section className={`contacts-view${view === "list" ? " contacts-view-list" : ""}`}>
     {loading ? <div className="contacts-notice">Loading contacts…</div> : error ? <div className="contacts-notice error">{error}</div> : view === "list" ?
-      <div className="contacts-grid-shell"><AgGridReact ref={gridRef} className="contact-grid" columnDefs={contactColumns} defaultColDef={{ resizable: true, sortable: true, minWidth: 100 }} rowData={contacts} theme={gridTheme} cellSelection={false} suppressCellFocus rowSelection={{ mode: "singleRow", checkboxes: false, enableClickSelection: true }} /><nav className="contacts-letter-index" style={{ "--contacts-table-background": tableBackground } as CSSProperties} aria-label="Contact alphabet index"><div className="contacts-index-menu" ref={indexMenuRef}><button className="contacts-index-menu-trigger" type="button" title="Choose index field" aria-label="Choose alphabet index field" aria-haspopup="menu" aria-expanded={indexMenuOpen} onClick={() => setIndexMenuOpen((current) => !current)}><EllipsisVertical size={15} /></button>{indexMenuOpen && <div className="contacts-index-menu-popup" role="menu">{contactIndexFields.map((field) => <button type="button" role="menuitemradio" aria-checked={field.id === indexField} key={field.id} onClick={() => { setIndexField(field.id); setIndexMenuOpen(false); }}><span>{field.id === indexField && <Check size={12} />}</span>{field.label}</button>)}</div>}</div><div className="contacts-letter-buttons">{contactIndexLetters.map((letter) => <button type="button" key={letter} onClick={() => scrollToSection(letter)} aria-label={`Scroll to contacts beginning with ${letter}`}>{letter}</button>)}</div></nav></div> :
+      <div className="contacts-grid-shell"><AgGridReact ref={gridRef} className="contact-grid" columnDefs={indexedContactColumns} defaultColDef={{ resizable: true, sortable: true, minWidth: 100 }} rowData={contacts} theme={gridTheme} cellSelection={false} suppressCellFocus rowSelection={{ mode: "singleRow", checkboxes: false, enableClickSelection: true }} onGridReady={(event) => applyIndexSort(event.api, indexField)} /><nav className="contacts-letter-index" style={{ "--contacts-table-background": tableBackground } as CSSProperties} aria-label="Contact alphabet index"><div className="contacts-index-menu" ref={indexMenuRef}><button className="contacts-index-menu-trigger" type="button" title="Choose index field" aria-label="Choose alphabet index field" aria-haspopup="menu" aria-expanded={indexMenuOpen} onClick={() => setIndexMenuOpen((current) => !current)}><EllipsisVertical size={15} /></button>{indexMenuOpen && <div className="contacts-index-menu-popup" role="menu">{contactIndexFields.map((field) => <button type="button" role="menuitemradio" aria-checked={field.id === indexField} key={field.id} onClick={() => { setIndexField(field.id); setIndexMenuOpen(false); }}><span>{field.id === indexField && <Check size={12} />}</span>{field.label}</button>)}</div>}</div><div className="contacts-letter-buttons">{contactIndexLetters.map((letter) => <button type="button" key={letter} onClick={() => scrollToSection(letter)} aria-label={`Scroll to contacts beginning with ${letter}`}>{letter}</button>)}</div></nav></div> :
       <div className="contact-card-grid">{contacts.map((contact) => <article className="contact-card" key={contact.id}>
         <div className="contact-avatar">{contact.displayName?.slice(0, 1) ?? "?"}</div><div className="contact-card-main"><h2>{contact.displayName ?? "Unnamed contact"}</h2>
           <p>{contact.jobTitle ?? "No title"}</p><p className="company">{contact.companyName ?? "No company"}</p><div className="contact-card-details"><span>{contactEmail(contact)}</span><span>{contactPhone(contact)}</span></div></div>
