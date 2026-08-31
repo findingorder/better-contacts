@@ -203,10 +203,10 @@ export function resolveTablePalette(preferences: FOTablePreferences, mode: Theme
   };
   return {
     accent: chosenColor,
-    background: blendHex(chosenColor, baseBackground, mode === "light" ? 0.12 : 0.16),
-    headerBackground: blendHex(chosenColor, baseBackground, mode === "light" ? 0.36 : 0.32),
-    selectedBackground: blendHex(chosenColor, baseBackground, mode === "light" ? 0.3 : 0.38),
-    border: blendHex(chosenColor, baseBorder, mode === "light" ? 0.3 : 0.36),
+    background: blendHex(chosenColor, baseBackground, mode === "light" ? 0.09 : 0.12),
+    headerBackground: blendHex(chosenColor, baseBackground, mode === "light" ? 0.3 : 0.27),
+    selectedBackground: blendHex(chosenColor, baseBackground, mode === "light" ? 0.25 : 0.32),
+    border: blendHex(chosenColor, baseBorder, mode === "light" ? 0.25 : 0.3),
     text: blendHex(chosenColor, mode === "light" ? "#111111" : "#ffffff", mode === "light" ? 0.1 : 0.08),
     headerText: blendHex(chosenColor, mode === "light" ? "#080808" : "#ffffff", mode === "light" ? 0.12 : 0.06),
     usesChosenColor: true,

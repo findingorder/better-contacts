@@ -1,6 +1,8 @@
 export interface Contact {
   id: string;
   displayName: string | null;
+  givenName: string | null;
+  surname: string | null;
   companyName: string | null;
   jobTitle: string | null;
   emailAddresses: { name: string | null; address: string | null }[];

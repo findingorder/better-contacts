@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { Check, ChevronDown, Contact as ContactIcon, LayoutGrid, Link2, List, MoreHorizontal, Palette, Plus, RotateCcw, Search, Settings, SlidersHorizontal, UserRound } from "lucide-react";
+import { Check, ChevronDown, Contact as ContactIcon, EllipsisVertical, LayoutGrid, Link2, List, MoreHorizontal, Palette, Plus, RotateCcw, Search, Settings, SlidersHorizontal, UserRound } from "lucide-react";
 import { AllCommunityModule, ModuleRegistry, type ColDef } from "ag-grid-community";
 import { AgGridReact } from "ag-grid-react";
 import { Sidebar, StandardLayout, ThemeToggle, themeForMode, useThemeFamilyPreference, useThemePreference, type ActivityItem, type ThemeFamily, type ThemeMode, type WorkbenchTab } from "@finding-order/standard-layout";
@@ -7,7 +7,7 @@ import { AuthGate, AuthProvider, useAuth } from "@finding-order/standard-layout/
 import "@finding-order/standard-layout/style.css";
 import { fetchContacts, fetchSettings, saveSettings, type Contact } from "./api";
 import { betterContactsThemeFamilies, createTableLinkedThemeFamily, isTableLinkedTheme, tableLinkedThemeIds } from "./themes";
-import { defaultTablePreferences, resolveTableTheme, tableThemeFamilies, type FOTableOverrides, type FOTablePreferences } from "./tableThemes";
+import { defaultTablePreferences, resolveTablePalette, resolveTableTheme, tableThemeFamilies, type FOTableOverrides, type FOTablePreferences } from "./tableThemes";
 
 ModuleRegistry.registerModules([AllCommunityModule]);
 
@@ -34,15 +34,16 @@ const windowsAccentColors = [
   { name: "Dark purple", value: "#5c2d91" }, { name: "Slate", value: "#69797e" }, { name: "Charcoal", value: "#4c4a48" },
 ];
 
-function contactEmail(contact: Contact) { return contact.emailAddresses.find((email) => email.address)?.address ?? "No email address"; }
-function contactPhone(contact: Contact) { return contact.mobilePhone ?? contact.businessPhones[0] ?? contact.homePhones[0] ?? "No phone number"; }
+function displayValue(value: unknown) { return typeof value === "string" ? value.trim() : value == null ? "" : String(value); }
+function contactEmail(contact: Contact) { return displayValue(contact.emailAddresses.find((email) => email.address?.trim())?.address); }
+function contactPhone(contact: Contact) { return displayValue([contact.mobilePhone, ...contact.businessPhones, ...contact.homePhones].find((phone) => phone?.trim())); }
 
 const contactColumns: ColDef<Contact>[] = [
-  { field: "displayName", headerName: "Name", width: 220, valueFormatter: ({ value }) => value ?? "—" },
-  { field: "companyName", headerName: "Company", width: 190, valueFormatter: ({ value }) => value ?? "—" },
-  { field: "jobTitle", headerName: "Title", width: 190, valueFormatter: ({ value }) => value ?? "—" },
-  { colId: "email", headerName: "Email", width: 260, valueGetter: ({ data }) => data ? contactEmail(data) : "—" },
-  { colId: "phone", headerName: "Phone", width: 165, valueGetter: ({ data }) => data ? contactPhone(data) : "—" },
+  { field: "displayName", headerName: "Name", width: 220, valueFormatter: ({ value }) => displayValue(value) },
+  { field: "companyName", headerName: "Company", width: 190, valueFormatter: ({ value }) => displayValue(value) },
+  { field: "jobTitle", headerName: "Title", width: 190, valueFormatter: ({ value }) => displayValue(value) },
+  { colId: "email", headerName: "Email", width: 260, valueGetter: ({ data }) => data ? contactEmail(data) : "" },
+  { colId: "phone", headerName: "Phone", width: 165, valueGetter: ({ data }) => data ? contactPhone(data) : "" },
 ];
 
 const tablePreviewColumns: ColDef[] = [
@@ -56,6 +57,12 @@ const tablePreviewRows = [
   { name: "Donald Knuth", company: "Stanford", email: "donald@artof.programming" },
   { name: "Ada Lovelace", company: "Analytical", email: "ada@poetical.science" },
   { name: "Alan Turing", company: "Bletchley", email: "alan@enigma.codes" },
+];
+
+const contactIndexLetters = ["#", ...Array.from({ length: 26 }, (_, index) => String.fromCharCode(65 + index))];
+type ContactIndexField = "firstName" | "lastName" | "company";
+const contactIndexFields: readonly { id: ContactIndexField; label: string }[] = [
+  { id: "firstName", label: "First name" }, { id: "lastName", label: "Last name" }, { id: "company", label: "Company" },
 ];
 
 function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
@@ -77,6 +84,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0];
   const activeView = activeTab.kind === "contacts" ? activeTab.view : null;
   const contactGridTheme = useMemo(() => resolveTableTheme(tablePreferences, mode, accentColor), [accentColor, mode, tablePreferences]);
+  const contactTablePalette = useMemo(() => resolveTablePalette(tablePreferences, mode, accentColor), [accentColor, mode, tablePreferences]);
   const effectiveThemeFamily = useMemo(() => isTableLinkedTheme(themeFamily.id)
     ? createTableLinkedThemeFamily(themeFamily.id, tablePreferences, accentColor)
     : themeFamily, [accentColor, tablePreferences, themeFamily]);
@@ -188,7 +196,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
     content: <SettingsView mode={mode} accentColor={accentColor} onAccentColorChange={setAccentColor} themeFamilies={betterContactsThemeFamilies} selectedThemeFamilyId={themeFamily.id} onThemeFamilyChange={changeThemeFamily} tablePreferences={tablePreferences} onTablePreferencesChange={setTablePreferences} />,
   } : {
     id: tab.id, label: viewDetails[tab.view].label, icon: viewDetails[tab.view].icon, closeable: tabs.length > 1,
-    content: <ContactView view={tab.view} contacts={contacts} loading={loading} error={error} gridTheme={contactGridTheme} />,
+    content: <ContactView view={tab.view} contacts={contacts} loading={loading} error={error} gridTheme={contactGridTheme} tableBackground={contactTablePalette.background} />,
   });
 
   function selectActivity(id: string) {
@@ -203,10 +211,9 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
       onActivityChange={selectActivity} leftSidebar={activeTab.kind === "settings" ? <SettingsNavigation /> : <ContactsSidebar contactCount={contacts.length} />}
       leftSidebarWidth={sidebarWidth} onLeftSidebarWidthChange={setSidebarWidth} tabs={workbenchTabs} activeTabId={activeTabId}
       onTabChange={setActiveTabId} onTabClose={closeTab}
-      tabActions={activeTab.kind === "contacts" ? <><button type="button" aria-label="More actions" title="More actions"><MoreHorizontal size={18} /></button>
-        <button type="button" aria-label="Filter contacts" title="Filter contacts"><SlidersHorizontal size={17} /></button>
-        <button type="button" aria-label="New contact" title="New contact"><Plus size={18} /></button></> : undefined}
-      editorToolbar={activeTab.kind === "contacts" ? <div className="contacts-search"><Search size={15} /><span>Search contacts</span></div> : undefined}
+      tabActions={activeTab.kind === "contacts" ? <><button type="button" aria-label="Filter contacts" title="Filter contacts"><SlidersHorizontal size={17} /></button>
+        <button type="button" aria-label="More actions" title="More actions"><MoreHorizontal size={18} /></button></> : undefined}
+      editorToolbar={activeTab.kind === "contacts" ? <ContactsToolbar selectedRowColor={contactTablePalette.selectedBackground} /> : undefined}
       accentColor={accentColor} theme={effectiveTheme} minSidebarWidth={180} maxSidebarWidth={440}
       style={isTableLinkedTheme(themeFamily.id) ? { "--fo-canvas": effectiveTheme.colors?.["activityBar.background"] } as CSSProperties : undefined}
       statusLeftAlignment="editor"
@@ -214,6 +221,26 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
       statusRight={[{ id: "theme", label: "Color mode", content: <ThemeToggle theme={mode} onThemeChange={onModeChange} /> }]}
     />
   );
+}
+
+function ContactsToolbar({ selectedRowColor }: { selectedRowColor: string }) {
+  return <><button className="contacts-new-button" style={{ "--contacts-selected-row": selectedRowColor } as CSSProperties} type="button" title="New contact" aria-label="New contact"><span className="contacts-new-icon"><ContactIcon size={17} /><span className="contacts-new-badge"><Plus size={8} strokeWidth={2.5} /></span></span><span>New contact</span></button><ContactsSearch /></>;
+}
+
+function ContactsSearch() {
+  const minimumWidth = 220;
+  const maximumWidth = 720;
+  const [width, setWidth] = useState(360);
+  const drag = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
+  return <div className="contacts-search" style={{ width, maxWidth: "100%" }}>
+    <span className="contacts-search-resizer" role="separator" aria-label="Resize contact search" aria-orientation="vertical" aria-valuemin={minimumWidth} aria-valuemax={maximumWidth} aria-valuenow={width} tabIndex={0}
+      onPointerDown={(event) => { drag.current = { pointerId: event.pointerId, startX: event.clientX, startWidth: width }; event.currentTarget.setPointerCapture(event.pointerId); }}
+      onPointerMove={(event) => { if (drag.current?.pointerId === event.pointerId) setWidth(Math.max(minimumWidth, Math.min(maximumWidth, drag.current.startWidth + drag.current.startX - event.clientX))); }}
+      onPointerUp={(event) => { if (drag.current?.pointerId === event.pointerId) drag.current = null; }}
+      onPointerCancel={() => { drag.current = null; }}
+      onKeyDown={(event) => { if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); setWidth((current) => Math.max(minimumWidth, Math.min(maximumWidth, current + (event.key === "ArrowLeft" ? 20 : -20)))); } }} />
+    <Search size={15} /><span>Search contacts</span>
+  </div>;
 }
 
 function ContactsSidebar({ contactCount }: { contactCount: number }) {
@@ -227,13 +254,42 @@ function ContactsSidebar({ contactCount }: { contactCount: number }) {
 }
 
 function SettingsNavigation() {
-  return <Sidebar title="Settings"><div className="settings-navigation" /></Sidebar>;
+  return <Sidebar title="Settings"><nav className="settings-navigation" aria-label="Settings groups"><a className="settings-navigation-link selected" href="#appearance-settings">Appearance</a></nav></Sidebar>;
 }
 
-function ContactView({ view, contacts, loading, error, gridTheme }: { view: View; contacts: Contact[]; loading: boolean; error: string | null; gridTheme: ReturnType<typeof resolveTableTheme> }) {
+function ContactView({ view, contacts, loading, error, gridTheme, tableBackground }: { view: View; contacts: Contact[]; loading: boolean; error: string | null; gridTheme: ReturnType<typeof resolveTableTheme>; tableBackground: string }) {
+  const gridRef = useRef<AgGridReact<Contact>>(null);
+  const indexMenuRef = useRef<HTMLDivElement>(null);
+  const [indexField, setIndexField] = useState<ContactIndexField>("lastName");
+  const [indexMenuOpen, setIndexMenuOpen] = useState(false);
+  useEffect(() => {
+    if (!indexMenuOpen) return;
+    function closeIndexMenu(event: PointerEvent) {
+      if (!indexMenuRef.current?.contains(event.target as Node)) setIndexMenuOpen(false);
+    }
+    document.addEventListener("pointerdown", closeIndexMenu);
+    return () => document.removeEventListener("pointerdown", closeIndexMenu);
+  }, [indexMenuOpen]);
+  function contactSection(contact: Contact) {
+    const displayNameParts = displayValue(contact.displayName).split(/\s+/).filter(Boolean);
+    const value = indexField === "firstName" ? contact.givenName || displayNameParts[0]
+      : indexField === "lastName" ? contact.surname || displayNameParts.at(-1)
+      : contact.companyName;
+    const firstCharacter = displayValue(value).charAt(0).toUpperCase();
+    return /^[A-Z]$/.test(firstCharacter) ? firstCharacter : "#";
+  }
+  function scrollToSection(section: string) {
+    const api = gridRef.current?.api;
+    if (!api) return;
+    let targetRowIndex: number | null = null;
+    api.forEachNodeAfterFilterAndSort((node) => {
+      if (targetRowIndex == null && node.data && contactSection(node.data) === section) targetRowIndex = node.rowIndex;
+    });
+    if (targetRowIndex != null) api.ensureIndexVisible(targetRowIndex, "top");
+  }
   return <section className={`contacts-view${view === "list" ? " contacts-view-list" : ""}`}>
     {loading ? <div className="contacts-notice">Loading contacts…</div> : error ? <div className="contacts-notice error">{error}</div> : view === "list" ?
-      <div className="contacts-grid-shell"><AgGridReact className="contact-grid" columnDefs={contactColumns} defaultColDef={{ resizable: true, sortable: true, minWidth: 100 }} rowData={contacts} theme={gridTheme} /></div> :
+      <div className="contacts-grid-shell"><AgGridReact ref={gridRef} className="contact-grid" columnDefs={contactColumns} defaultColDef={{ resizable: true, sortable: true, minWidth: 100 }} rowData={contacts} theme={gridTheme} cellSelection={false} suppressCellFocus rowSelection={{ mode: "singleRow", checkboxes: false, enableClickSelection: true }} /><nav className="contacts-letter-index" style={{ "--contacts-table-background": tableBackground } as CSSProperties} aria-label="Contact alphabet index"><div className="contacts-index-menu" ref={indexMenuRef}><button className="contacts-index-menu-trigger" type="button" title="Choose index field" aria-label="Choose alphabet index field" aria-haspopup="menu" aria-expanded={indexMenuOpen} onClick={() => setIndexMenuOpen((current) => !current)}><EllipsisVertical size={15} /></button>{indexMenuOpen && <div className="contacts-index-menu-popup" role="menu">{contactIndexFields.map((field) => <button type="button" role="menuitemradio" aria-checked={field.id === indexField} key={field.id} onClick={() => { setIndexField(field.id); setIndexMenuOpen(false); }}><span>{field.id === indexField && <Check size={12} />}</span>{field.label}</button>)}</div>}</div><div className="contacts-letter-buttons">{contactIndexLetters.map((letter) => <button type="button" key={letter} onClick={() => scrollToSection(letter)} aria-label={`Scroll to contacts beginning with ${letter}`}>{letter}</button>)}</div></nav></div> :
       <div className="contact-card-grid">{contacts.map((contact) => <article className="contact-card" key={contact.id}>
         <div className="contact-avatar">{contact.displayName?.slice(0, 1) ?? "?"}</div><div className="contact-card-main"><h2>{contact.displayName ?? "Unnamed contact"}</h2>
           <p>{contact.jobTitle ?? "No title"}</p><p className="company">{contact.companyName ?? "No company"}</p><div className="contact-card-details"><span>{contactEmail(contact)}</span><span>{contactPhone(contact)}</span></div></div>
@@ -312,7 +368,8 @@ function SettingsView({ mode, accentColor, onAccentColorChange, themeFamilies, s
       style={{ "--swatch-color": color.value } as CSSProperties} onClick={() => onAccentColorChange(color.value)} aria-label={`${color.name} accent`} aria-pressed={accentColor.toLowerCase() === color.value} title={color.name}>
       <img className="swatch-platform-icon" src={`/${platform}-icon.svg`} alt="" /></button>);
   }
-  return <section className="contacts-settings-page"><div className="contacts-settings">
+  return <section className="contacts-settings-page"><div className="contacts-settings"><section className="settings-group" id="appearance-settings" aria-labelledby="appearance-settings-heading">
+    <h2 id="appearance-settings-heading">Appearance</h2>
     <div className="contacts-theme-setting"><span>Color theme</span><div className="contacts-theme-setting-row"><ThemeFamilySelect families={themeFamilies} value={selectedThemeFamilyId} onChange={onThemeFamilyChange} />{isTableLinkedTheme(selectedThemeFamilyId) && <span className="table-linked-theme-message">Application color theme is linked to table color selected below</span>}</div></div>
     <div className="contacts-setting-label">Accent color</div>
     <div className="accent-picker" role="group" aria-label="Accent color"><div className="accent-group" aria-label="macOS colors">{swatches(macAccentColors, "apple")}</div>
@@ -340,7 +397,7 @@ function SettingsView({ mode, accentColor, onAccentColorChange, themeFamilies, s
         <label><input type="checkbox" checked={tablePreferences.overrides.stripedRows} onChange={(event) => updateTableOverrides({ stripedRows: event.target.checked })} /> Striped rows</label>
       </div>
     </section>
-  </div></section>;
+  </section></div></section>;
 }
 
 function App() {

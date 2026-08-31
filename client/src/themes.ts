@@ -116,19 +116,19 @@ export function createTableLinkedThemeFamily(themeFamilyId: string, preferences:
     const palette = resolveTablePalette(linkedPreferences, mode, accentColor);
     const temperatureAnchor = linkedPreferences.overrides.temperature === "warm" ? "#a88952" : "#4c7fa8";
     const themeColor = blendHex(temperatureAnchor, palette.accent, 0.2);
-    const text = blendHex(themeColor, mode === "light" ? "#111111" : "#ffffff", mode === "light" ? 0.08 : 0.06);
-    const strongText = blendHex(themeColor, mode === "light" ? "#080808" : "#ffffff", mode === "light" ? 0.1 : 0.04);
+    const text = palette.text;
+    const strongText = palette.headerText;
     const canvas = blendHex(themeColor, mode === "light" ? "#f3f3f3" : "#191a1b", mode === "light" ? 0.07 : 0.09);
     const sidebar = blendHex(themeColor, mode === "light" ? "#f8f8f8" : "#141619", mode === "light" ? 0.05 : 0.07);
     const editor = blendHex(themeColor, mode === "light" ? "#ffffff" : "#101318", mode === "light" ? 0.025 : 0.06);
     const activeSurface = blendHex(themeColor, mode === "light" ? "#e8e8e8" : "#2d2f31", mode === "light" ? 0.09 : 0.12);
     const border = blendHex(themeColor, mode === "light" ? "#b8bcc2" : "#30343a", mode === "light" ? 0.12 : 0.16);
-    const muted = blendHex(text, editor, mode === "light" ? 0.62 : 0.66);
+    const muted = text;
     const hover = blendHex(themeColor, sidebar, mode === "light" ? 0.08 : 0.14);
     return {
       focusBorder: themeColor, foreground: text, descriptionForeground: muted,
       "activityBar.background": canvas, "activityBar.foreground": strongText,
-      "activityBar.inactiveForeground": muted, "activityBar.activeBackground": activeSurface,
+      "activityBar.inactiveForeground": text, "activityBar.activeBackground": activeSurface,
       "activityBarBadge.background": themeColor, "activityBarBadge.foreground": strongText,
       "sideBar.background": sidebar, "sideBar.foreground": text, "sideBar.border": border,
       "sideBarTitle.foreground": muted, "editor.background": editor, "editor.foreground": text,
