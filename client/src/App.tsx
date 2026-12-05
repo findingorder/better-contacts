@@ -2,13 +2,14 @@ import { createContext, useContext, useEffect, useImperativeHandle, useLayoutEff
 import { Check, ChevronDown, Contact as ContactIcon, EllipsisVertical, Funnel, LayoutGrid, Link2, List, Palette, Plus, RotateCcw, Search, Settings, Star, UserRound } from "lucide-react";
 import { AllCommunityModule, ModuleRegistry, type ColDef, type GridApi } from "ag-grid-community";
 import { AgGridReact, type CustomCellRendererProps } from "ag-grid-react";
-import { Sidebar, StandardLayout, ThemeToggle, themeForMode, useThemeFamilyPreference, useThemePreference, type ActivityItem, type ThemeFamily, type ThemeMode, type WorkbenchTab } from "@finding-order/standard-layout";
+import { Sidebar, StandardLayout, ThemeToggle, resolveTheme, themeForMode, useThemeFamilyPreference, useThemePreference, type ActivityItem, type ThemeFamily, type ThemeMode, type WorkbenchTab } from "@finding-order/standard-layout";
 import { AuthGate, AuthProvider, useAuth } from "@finding-order/standard-layout/auth/client";
 import "@finding-order/standard-layout/style.css";
 import { fetchContacts, fetchSettings, saveSettings, type Contact } from "./api";
 import { assignAvatarColors, createAvatarPalette, requestAvatarPalette, type AvatarColor } from "./avatarPalette";
 import { cardRowGap, updateCardSnapPadding, useCardDrawerLayout } from "./cardDrawerLayout";
 import { ContactAvatar } from "./ContactAvatar";
+import { AccountSettings } from "./AccountSettings";
 import { ContactDrawer } from "./ContactDrawer";
 import { betterContactsThemeFamilies, createTableLinkedThemeFamily, isTableLinkedTheme, tableLinkedThemeIds } from "./themes";
 import { blendHex, defaultTablePreferences, resolveTablePalette, resolveTableTheme, tableThemeFamilies, type FOTableOverrides, type FOTablePreferences } from "./tableThemes";
@@ -16,6 +17,7 @@ import { blendHex, defaultTablePreferences, resolveTablePalette, resolveTableThe
 ModuleRegistry.registerModules([AllCommunityModule]);
 
 type View = "list" | "cards";
+type SettingsPage = "appearance" | "account";
 type ContactIndexField = "firstName" | "lastName" | "company";
 type IndexedCard = { contact: Contact; letter: string };
 type ContactScrollAnchor = { firstContactId: string; visibleSelectedId?: string };
@@ -129,6 +131,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [activeView, setActiveView] = useState<View | "settings">("list");
+  const [settingsPage, setSettingsPage] = useState<SettingsPage>("appearance");
   const logoRef = useRef<SVGSVGElement>(null);
   const contactViewRef = useRef<ContactViewHandle>(null);
   const [selectedContactId, setSelectedContactId] = useState<string | null>(null);
@@ -139,6 +142,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
   const [sidebarWidth, setSidebarWidth] = useState(228);
   const [tablePreferences, setTablePreferences] = useState<FOTablePreferences>(defaultTablePreferences);
   const [settingsReady, setSettingsReady] = useState(false);
+  const [settingsLoading, setSettingsLoading] = useState(true);
   const contactGridTheme = useMemo(() => resolveTableTheme(tablePreferences, mode, accentColor), [accentColor, mode, tablePreferences]);
   const contactTablePalette = useMemo(() => resolveTablePalette(tablePreferences, mode, accentColor), [accentColor, mode, tablePreferences]);
   const effectiveThemeFamily = useMemo(() => isTableLinkedTheme(themeFamily.id)
@@ -146,7 +150,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
     : themeFamily, [accentColor, tablePreferences, themeFamily]);
   const effectiveTheme = themeForMode(effectiveThemeFamily, mode);
   const avatarSeed = blendHex(effectiveTheme.colors?.focusBorder?.slice(0, 7) ?? accentColor, accentColor, 0.15);
-  const needsAvatarColors = settingsReady && activeView !== "settings";
+  const needsAvatarColors = !settingsLoading && activeView !== "settings";
   const [loadedAvatarPalette, setLoadedAvatarPalette] = useState<{ seed: string; colors: AvatarColor[] }>();
   const fallbackAvatarPalette = useMemo(() => createAvatarPalette(avatarSeed), [avatarSeed]);
   const avatarPalette = loadedAvatarPalette?.seed === avatarSeed ? loadedAvatarPalette.colors : fallbackAvatarPalette;
@@ -188,7 +192,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
   useEffect(() => {
     const logo = logoRef.current;
     const favicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-    if (!settingsReady || !logo || !favicon) return;
+    if (settingsLoading || !logo || !favicon) return;
 
     const icon = logo.cloneNode(true) as SVGSVGElement;
     icon.setAttribute("width", "32");
@@ -196,7 +200,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
     icon.setAttribute("stroke", accentColor);
     const svg = new XMLSerializer().serializeToString(icon);
     favicon.href = `data:image/svg+xml,${encodeURIComponent(svg)}`;
-  }, [accentColor, settingsReady]);
+  }, [accentColor, settingsLoading]);
 
   useEffect(() => {
     if (!needsAvatarColors) return;
@@ -287,7 +291,8 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
         },
       });
       setSettingsReady(true);
-    }).catch((caughtError) => console.error("Unable to load user settings", caughtError));
+    }).catch((caughtError) => console.error("Unable to load user settings", caughtError))
+      .finally(() => setSettingsLoading(false));
   }, []);
 
   useEffect(() => {
@@ -309,7 +314,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
     return () => window.clearTimeout(timeout);
   }, [accentColor, settingsReady, sidebarWidth, tablePreferences]);
 
-  if (!settingsReady) return <div className={`contacts-startup ${mode}`} role="status">Loading contacts…</div>;
+  if (settingsLoading) return <div className={`contacts-startup ${mode}`} role="status">Loading contacts…</div>;
 
   const activities: ActivityItem[] = [
     { id: "list", label: "List view", icon: <List /> }, { id: "cards", label: "Cards view", icon: <LayoutGrid /> },
@@ -323,7 +328,9 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
     label: isSettings ? "Settings" : activeView === "list" ? "List view" : "Cards view",
     content: <div className="contacts-workspace">
       {isSettings
-        ? <SettingsView mode={mode} accentColor={accentColor} onAccentColorChange={setAccentColor} themeFamilies={betterContactsThemeFamilies} selectedThemeFamilyId={themeFamily.id} onThemeFamilyChange={changeThemeFamily} tablePreferences={tablePreferences} onTablePreferencesChange={setTablePreferences} />
+        ? settingsPage === "account"
+          ? <AccountSettings />
+          : <SettingsView mode={mode} accentColor={accentColor} onAccentColorChange={setAccentColor} themeFamilies={betterContactsThemeFamilies} selectedThemeFamilyId={themeFamily.id} onThemeFamilyChange={changeThemeFamily} tablePreferences={tablePreferences} onTablePreferencesChange={setTablePreferences} />
         : <ContactView ref={contactViewRef} view={activeView} contacts={matchingContacts} loading={loading} error={error}
           indexedCards={matchingCards} avatarColors={avatarColors} showFavorites={contacts.some((contact) => contact.favorite)}
           gridTheme={contactGridTheme} tableBackground={contactTablePalette.background} selectedBackground={contactTablePalette.selectedBackground}
@@ -340,7 +347,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
     <StandardLayout
       className="better-contacts-layout" ariaLabel="Better Contacts" logo={<ContactIcon ref={logoRef} />} logoLabel="Better Contacts home"
       activities={activities} bottomActivities={bottomActivities} activeActivityId={activeView}
-      onActivityChange={selectActivity} leftSidebar={isSettings ? <SettingsNavigation /> : <ContactsSidebar contactCount={contacts.length} />}
+      onActivityChange={selectActivity} leftSidebar={isSettings ? <SettingsNavigation page={settingsPage} onPageChange={setSettingsPage} /> : <ContactsSidebar contactCount={contacts.length} />}
       leftSidebarOpen={isSettings}
       leftSidebarWidth={sidebarWidth} onLeftSidebarWidthChange={setSidebarWidth}
       tabs={[panel]} activeTabId={activeView} onTabChange={selectActivity}
@@ -422,8 +429,11 @@ function ContactsSidebar({ contactCount }: { contactCount: number }) {
   </div></Sidebar>;
 }
 
-function SettingsNavigation() {
-  return <Sidebar title="Settings"><nav className="settings-navigation" aria-label="Settings groups"><a className="settings-navigation-link selected" href="#appearance-settings">Appearance</a></nav></Sidebar>;
+function SettingsNavigation({ page, onPageChange }: { page: SettingsPage; onPageChange: (page: SettingsPage) => void }) {
+  return <Sidebar title="Settings"><nav className="settings-navigation" aria-label="Settings groups">
+    <button className="settings-navigation-link" type="button" aria-current={page === "appearance" ? "page" : undefined} onClick={() => onPageChange("appearance")}>Appearance</button>
+    <button className="settings-navigation-link" type="button" aria-current={page === "account" ? "page" : undefined} onClick={() => onPageChange("account")}>Account</button>
+  </nav></Sidebar>;
 }
 
 function findContactCard(scrollport: HTMLElement, id: string) {
@@ -870,11 +880,36 @@ function SettingsView({ mode, accentColor, onAccentColorChange, themeFamilies, s
   </section></div></section>;
 }
 
+function ContactsSession(props: Parameters<typeof ContactsApp>[0]) {
+  const auth = useAuth();
+  const theme = themeForMode(props.themeFamily, props.mode);
+  const logo = <ContactIcon size={30} strokeWidth={1.6} />;
+  const [signInError] = useState(() => new URLSearchParams(window.location.search).get("signInError"));
+
+  useEffect(() => {
+    if (signInError) window.history.replaceState(null, "", window.location.pathname);
+  }, [signInError]);
+
+  if (auth.status === "unauthenticated") {
+    const { className, style } = resolveTheme(theme);
+    return <div className={`fo-auth-screen contacts-auth-screen ${className}`} style={style}>
+      <main className="fo-auth-panel">
+        <div className="fo-auth-logo">{logo}</div>
+        <div><p className="fo-auth-app-name">Better Contacts</p><h1>People, organized.</h1></div>
+        {(signInError ?? auth.error) && <p className="fo-auth-error" role="alert">{signInError ?? auth.error}</p>}
+        <a className="fo-auth-button" href={auth.loginUrl}>Sign in with Microsoft</a>
+        <p className="contacts-auth-hint">Use the email address and password for your Microsoft 365, Outlook.com, or Exchange account. Microsoft may also ask for a verification code.</p>
+      </main>
+    </div>;
+  }
+
+  return <AuthGate appName="Better Contacts" headline="People, organized." loadingLabel="Loading contacts" logo={logo} theme={theme}><ContactsApp {...props} /></AuthGate>;
+}
+
 function App() {
   const [mode, setMode] = useThemePreference("better-contacts-theme-mode");
   const [themeFamily, setThemeFamilyId] = useThemeFamilyPreference(betterContactsThemeFamilies, "better-contacts-theme-family");
-  const theme = themeForMode(themeFamily, mode);
-  return <AuthProvider><AuthGate appName="Better Contacts" headline="People, organized." loadingLabel="Loading contacts" logo={<ContactIcon size={30} strokeWidth={1.6} />} theme={theme}><ContactsApp mode={mode} themeFamily={themeFamily} onModeChange={setMode} onThemeFamilyChange={setThemeFamilyId} /></AuthGate></AuthProvider>;
+  return <AuthProvider><ContactsSession mode={mode} themeFamily={themeFamily} onModeChange={setMode} onThemeFamilyChange={setThemeFamilyId} /></AuthProvider>;
 }
 
 export default App;
