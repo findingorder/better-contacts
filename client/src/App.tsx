@@ -714,11 +714,14 @@ function ContactView({ ref, view, contacts, loading, error, indexedCards, avatar
             const color = avatarColors.get(contact.id);
             return <button type="button" className="contact-card" key={contact.id} data-contact-id={contact.id} data-index-letter={letter}
               data-last-selected={!selected && contact.id === lastSelectedContactId ? true : undefined}
-              aria-label={name} aria-pressed={selected}
+              aria-label={name} aria-description={contact.favorite ? "Favorite contact" : undefined} aria-pressed={selected}
               onClick={(event) => onSelectedContactChange(selected && (event.ctrlKey || event.metaKey || event.detail === 0) ? null : contact.id)}>
               {color && <ContactAvatar contact={contact} color={color} />}
               <span className="contact-card-main">
-                <span className="contact-card-name">{name}</span>
+                <span className="contact-card-heading">
+                  <span className="contact-card-name">{name}</span>
+                  {contact.favorite && <Star className="contact-favorite-icon" size={13} aria-hidden="true" />}
+                </span>
                 <span className="contact-card-title">{contact.jobTitle ?? "No title"}</span>
                 <span className="contact-card-company">{contact.companyName ?? "No company"}</span>
                 <span className="contact-card-details"><span>{contactEmail(contact)}</span><span>{contactPhone(contact)}</span></span>

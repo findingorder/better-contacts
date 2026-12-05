@@ -127,6 +127,8 @@ button { cursor: pointer; }
 .contact-favorite-icon { display: block; color: var(--fo-accent); fill: currentColor; }
 .contact-avatar-cell .contact-avatar { width: 18px; height: 18px; font-size: 10px; line-height: 1; }
 .contact-card-main { min-width: 0; }
+.contact-card-heading { display: flex; align-items: center; gap: 5px; }
+.contact-card-heading .contact-favorite-icon { flex: 0 0 auto; }
 .contact-card-name, .contact-card-title, .contact-card-company { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .contact-card-name { margin: 1px 0 2px; color: var(--fo-text-strong); font-size: 14px; font-weight: 700; }
 .contact-card-title, .contact-card-company { color: var(--fo-text); font-size: 11px; }
