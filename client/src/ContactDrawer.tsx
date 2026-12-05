@@ -1,0 +1,338 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Plus, Star, X } from "lucide-react";
+import { fetchContact, updateContact, updateContactFavorite, type Contact, type ContactAddress, type ContactChanges, type ContactDetails, type ContactEmailAddress } from "./api";
+import type { AvatarColor } from "./avatarPalette";
+import { ContactAvatar } from "./ContactAvatar";
+
+type TextField = {
+  [Key in keyof ContactChanges]-?: ContactChanges[Key] extends string | null | undefined ? Key : never;
+}[keyof ContactChanges];
+
+const nameFields = [
+  ["displayName", "Display name"], ["givenName", "First name"], ["surname", "Last name"], ["middleName", "Middle name"],
+  ["title", "Prefix"], ["generation", "Suffix"], ["initials", "Initials"], ["nickName", "Nickname"], ["fileAs", "File as"],
+] as const;
+const workFields = [
+  ["companyName", "Company"], ["jobTitle", "Job title"], ["department", "Department"], ["profession", "Profession"],
+  ["officeLocation", "Office location"], ["businessHomePage", "Website"], ["assistantName", "Assistant"], ["manager", "Manager"],
+] as const;
+const addressFields = [["homeAddress", "Home address"], ["businessAddress", "Work address"], ["otherAddress", "Other address"]] as const;
+const postalFields = [["street", "Street"], ["city", "City"], ["state", "State or province"], ["postalCode", "Postal code"], ["countryOrRegion", "Country or region"]] as const;
+const emailSlots = [["primaryEmailAddress", "Primary email"], ["secondaryEmailAddress", "Secondary email"], ["tertiaryEmailAddress", "Tertiary email"]] as const;
+const emptyChanges: ContactChanges = {};
+const emptyEmail: ContactEmailAddress = { name: "", address: "" };
+
+function completeAddress(address?: ContactAddress | null): ContactAddress {
+  return {
+    street: address?.street ?? "", city: address?.city ?? "", state: address?.state ?? "",
+    postalCode: address?.postalCode ?? "", countryOrRegion: address?.countryOrRegion ?? "",
+  };
+}
+
+function contactUpdate(details: ContactDetails, changes: ContactChanges): ContactChanges {
+  const update = { ...changes };
+  const normalizeLines = (entries: string[]) => entries.map((entry) => entry.trim()).filter(Boolean);
+  const normalizeEmail = (email?: ContactEmailAddress | null) => {
+    const address = email?.address?.trim();
+    return address ? { name: email?.name || null, address } : null;
+  };
+  const normalizeEmails = (emails: ContactEmailAddress[]) => emails.map(normalizeEmail).filter((email) => email !== null);
+
+  for (const key of ["businessPhones", "homePhones", "imAddresses", "categories", "children"] as const) {
+    if (update[key] === undefined) continue;
+    update[key] = normalizeLines(update[key]);
+    if (JSON.stringify(update[key]) === JSON.stringify(normalizeLines(details[key] ?? []))) delete update[key];
+  }
+  if (update.emailAddresses !== undefined) {
+    update.emailAddresses = normalizeEmails(update.emailAddresses);
+    if (JSON.stringify(update.emailAddresses) === JSON.stringify(normalizeEmails(details.emailAddresses ?? []))) delete update.emailAddresses;
+  }
+  for (const [key] of emailSlots) {
+    if (update[key] === undefined) continue;
+    update[key] = normalizeEmail(update[key]);
+    if (JSON.stringify(update[key]) === JSON.stringify(normalizeEmail(details[key]))) delete update[key];
+  }
+  return update;
+}
+
+function isUnauthorized(error: unknown) {
+  return error instanceof Error && error.message === "UNAUTHENTICATED";
+}
+
+function errorMessage(error: unknown, fallback: string) {
+  return error instanceof Error && error.message !== "Failed to fetch" ? error.message : fallback;
+}
+
+export function ContactDrawer({ contact, avatarColor, onClose, onSaved, onFavoriteSaved, onUnauthenticated }: {
+  contact?: Contact;
+  avatarColor?: AvatarColor;
+  onClose: () => void;
+  onSaved: (contact: ContactDetails) => void;
+  onFavoriteSaved: (id: string, favorite: boolean) => void;
+  onUnauthenticated: () => void;
+}) {
+  const [drafts, setDrafts] = useState(() => new Map<string, ContactChanges>());
+  const [savingId, setSavingId] = useState<string>();
+  const saving = useRef(false);
+  const savingFavorite = useRef(false);
+  const [pendingFavorite, setPendingFavorite] = useState<{ id: string; favorite: boolean }>();
+  const [favoriteError, setFavoriteError] = useState<{ id: string; message: string }>();
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const originRef = useRef<HTMLElement | null>(null);
+  const isOpen = contact != null;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    originRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    headingRef.current?.focus({ preventScroll: true });
+  }, [isOpen]);
+
+  function closeDrawer() {
+    if (originRef.current?.isConnected) originRef.current.focus({ preventScroll: true });
+    onClose();
+  }
+
+  function changeDraft(id: string, draft: ContactChanges) {
+    setDrafts((current) => {
+      const next = new Map(current);
+      if (Object.keys(draft).length) next.set(id, draft);
+      else next.delete(id);
+      return next;
+    });
+  }
+
+  async function save(details: ContactDetails, draft: ContactChanges) {
+    if (saving.current) return;
+    saving.current = true;
+    setSavingId(details.id);
+    try {
+      // Outlook can regenerate the display name when another property changes.
+      const updated = await updateContact(details.id, {
+        ...(details.displayName != null ? { displayName: details.displayName } : {}),
+        ...draft,
+      });
+      changeDraft(details.id, emptyChanges);
+      onSaved(updated);
+      return updated;
+    } finally {
+      saving.current = false;
+      setSavingId(undefined);
+    }
+  }
+
+  if (!contact) return null;
+
+  const personName = contact.displayName?.trim()
+    || [contact.givenName?.trim(), contact.surname?.trim()].filter(Boolean).join(" ");
+  const drawerTitle = personName || contact.companyName?.trim() || "Unnamed contact";
+  const favorite = pendingFavorite?.id === contact.id ? pendingFavorite.favorite : contact.favorite === true;
+
+  async function toggleFavorite(id: string, nextFavorite: boolean) {
+    if (savingFavorite.current) return;
+    savingFavorite.current = true;
+    setPendingFavorite({ id, favorite: nextFavorite });
+    setFavoriteError(undefined);
+    try {
+      const updated = await updateContactFavorite(id, nextFavorite);
+      onFavoriteSaved(id, updated.favorite);
+    } catch (error) {
+      if (isUnauthorized(error)) onUnauthenticated();
+      else setFavoriteError({ id, message: errorMessage(error, "Could not update the favorite. Try again.") });
+    } finally {
+      savingFavorite.current = false;
+      setPendingFavorite(undefined);
+    }
+  }
+
+  return <aside className="contact-drawer" aria-labelledby="contact-drawer-title" onKeyDown={(event) => {
+    if (event.key === "Escape") { event.stopPropagation(); closeDrawer(); }
+  }}>
+    <div className="contact-drawer-header">
+      <div className="contact-drawer-heading">
+        {avatarColor && <ContactAvatar contact={contact} color={avatarColor} />}
+        <h2 id="contact-drawer-title" tabIndex={-1} ref={headingRef}>{drawerTitle}</h2>
+        <button type="button" className="contact-drawer-favorite" aria-label="Favorite contact" aria-pressed={favorite}
+          title={favorite ? "Remove from favorites" : "Add to favorites"} aria-disabled={pendingFavorite != null}
+          onClick={() => void toggleFavorite(contact.id, !favorite)}><Star size={17} aria-hidden="true" /></button>
+      </div>
+      <button type="button" className="contact-drawer-close" aria-label="Close contact details" onClick={closeDrawer}><X size={19} /></button>
+    </div>
+    {favoriteError?.id === contact.id && <div className="contact-editor-save-status" role="alert">{favoriteError.message}</div>}
+    <ContactEditor key={contact.id} contact={contact} changes={drafts.get(contact.id) ?? emptyChanges}
+      saving={savingId === contact.id} canSave={savingId == null} onChange={(draft) => changeDraft(contact.id, draft)}
+      onSave={save} onUnauthenticated={onUnauthenticated} />
+  </aside>;
+}
+
+function ContactEditor({ contact, changes, saving, canSave, onChange, onSave, onUnauthenticated }: {
+  contact: Contact;
+  changes: ContactChanges;
+  saving: boolean;
+  canSave: boolean;
+  onChange: (draft: ContactChanges) => void;
+  onSave: (details: ContactDetails, draft: ContactChanges) => Promise<ContactDetails | undefined>;
+  onUnauthenticated: () => void;
+}) {
+  const [details, setDetails] = useState<ContactDetails>();
+  const [loadError, setLoadError] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
+  const [saveError, setSaveError] = useState<string>();
+  const [saved, setSaved] = useState(false);
+  const fieldsRef = useRef<HTMLFieldSetElement>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoadError(undefined);
+    fetchContact(contact.id, controller.signal).then((result) => {
+      if (!controller.signal.aborted) setDetails(result);
+    }).catch((error: unknown) => {
+      if (controller.signal.aborted) return;
+      if (isUnauthorized(error)) onUnauthenticated();
+      else setLoadError(errorMessage(error, "Could not load the contact details."));
+    });
+    return () => controller.abort();
+  }, [contact, attempt, onUnauthenticated]);
+
+  if (!details) return <div className="contact-drawer-message">
+    {loadError ? <><p role="alert">{loadError}</p><button type="button" onClick={() => setAttempt((value) => value + 1)}>Try again</button></>
+      : <p role="status">Loading contact details…</p>}
+  </div>;
+
+  const values = { ...details, ...changes };
+  const update = contactUpdate(details, changes);
+  const dirty = Object.keys(update).length > 0;
+  const emails = values.emailAddresses ?? [];
+  const namedEmails = emailSlots.filter(([field]) => {
+    const original = details[field];
+    return original?.address && !details.emailAddresses?.some((email) => email.address === original.address && email.name === original.name);
+  });
+
+  function change<Key extends keyof ContactChanges>(key: Key, value: ContactChanges[Key], original: ContactChanges[Key]) {
+    const draft = { ...changes };
+    if (JSON.stringify(value) === JSON.stringify(original)) delete draft[key];
+    else draft[key] = value;
+    onChange(draft);
+    setSaved(false);
+    setSaveError(undefined);
+  }
+
+  function textField(key: TextField, label: string, type = "text") {
+    return <label key={key}>{label}<input type={type === "tel" ? "tel" : "text"} inputMode={type === "url" ? "url" : undefined}
+      value={values[key] ?? ""} onChange={(event) => change(key, event.target.value, details?.[key] ?? "")} /></label>;
+  }
+
+  function linesField(key: "businessPhones" | "homePhones" | "imAddresses" | "categories" | "children", label: string) {
+    return <label>{label}<textarea rows={2} value={values[key]?.join("\n") ?? ""} onChange={(event) => {
+      const value = event.target.value;
+      change(key, value ? value.split("\n") : [], details?.[key] ?? []);
+    }} /></label>;
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!details || !canSave || !dirty) return;
+    setSaveError(undefined);
+    try {
+      const updated = await onSave(details, update);
+      if (updated) { setDetails(updated); setSaved(true); }
+    } catch (error) {
+      if (isUnauthorized(error)) onUnauthenticated();
+      else setSaveError(errorMessage(error, "Could not save the contact. Try again."));
+    }
+  }
+
+  return <form className="contact-editor" onSubmit={submit}>
+    <fieldset className="contact-editor-body" disabled={saving} tabIndex={-1} ref={fieldsRef}>
+      <legend className="contact-editor-legend">Contact details</legend>
+      <section className="contact-editor-group">
+        <h3>Name</h3>
+        <div className="contact-editor-fields">{nameFields.map(([key, label]) => textField(key, label))}</div>
+      </section>
+      <section className="contact-editor-group">
+        <h3>Email and phone</h3>
+        {emails.map((email, index) => <EmailFields key={index} label={`Email ${index + 1}`} email={email}
+          onChange={(value) => change("emailAddresses", emails.map((entry, position) => position === index ? value : entry), details.emailAddresses ?? [])}
+          onRemove={() => change("emailAddresses", emails.filter((_, position) => position !== index), details.emailAddresses ?? [])} />)}
+        {namedEmails.map(([key, label]) => <EmailFields key={key} label={label} email={values[key] ?? emptyEmail}
+          onChange={(value) => change(key, value.address || value.name ? value : null, details[key] ?? null)}
+          onRemove={() => change(key, null, details[key] ?? null)} />)}
+        <button type="button" className="contact-editor-add" onClick={() => change("emailAddresses", [...emails, emptyEmail], details.emailAddresses ?? [])}>
+          <Plus size={14} /> Add email
+        </button>
+        <div className="contact-editor-fields">
+          {textField("mobilePhone", "Mobile phone", "tel")}
+          {linesField("businessPhones", "Work phones (one per line)")}
+          {linesField("homePhones", "Home phones (one per line)")}
+          {linesField("imAddresses", "Instant messaging (one per line)")}
+        </div>
+      </section>
+      <section className="contact-editor-group">
+        <h3>Work</h3>
+        <div className="contact-editor-fields">{workFields.map(([key, label]) => textField(key, label, key === "businessHomePage" ? "url" : "text"))}</div>
+      </section>
+      <section className="contact-editor-group">
+        <h3>Addresses</h3>
+        {addressFields.map(([key, label]) => {
+          const original = completeAddress(details[key]);
+          const address = completeAddress(values[key]);
+          return <details key={key} className="contact-editor-address" open={Object.values(original).some(Boolean) || undefined}>
+            <summary>{label}</summary>
+            <div className="contact-editor-fields">{postalFields.map(([field, fieldLabel]) => {
+              const update = (value: string) => change(key, { ...address, [field]: value }, original);
+              return <label key={field} className={field === "street" ? "contact-editor-wide" : undefined}>{fieldLabel}
+                {field === "street" ? <textarea rows={2} value={address[field] ?? ""} onChange={(event) => update(event.target.value)} />
+                  : <input value={address[field] ?? ""} onChange={(event) => update(event.target.value)} />}
+              </label>;
+            })}</div>
+          </details>;
+        })}
+      </section>
+      <section className="contact-editor-group">
+        <h3>Personal</h3>
+        <div className="contact-editor-fields">
+          <label>Birthday<input type="date" value={values.birthday?.slice(0, 10) ?? ""} onChange={(event) => {
+            const date = event.target.value;
+            change("birthday", date ? `${date}T00:00:00.000Z` : null, details.birthday ? `${details.birthday.slice(0, 10)}T00:00:00.000Z` : null);
+          }} /></label>
+          {textField("spouseName", "Partner or spouse")}
+          {linesField("children", "Children (one per line)")}
+          {linesField("categories", "Categories (one per line)")}
+          <label className="contact-editor-wide">Notes<textarea rows={5} value={values.personalNotes ?? ""} onChange={(event) => change("personalNotes", event.target.value, details.personalNotes ?? "")} /></label>
+        </div>
+      </section>
+      <details className="contact-editor-group contact-editor-address" open={Boolean(details.yomiGivenName || details.yomiSurname || details.yomiCompanyName) || undefined}>
+        <summary>Phonetic names</summary>
+        <div className="contact-editor-fields">
+          {textField("yomiGivenName", "Phonetic first name")}{textField("yomiSurname", "Phonetic last name")}{textField("yomiCompanyName", "Phonetic company name")}
+        </div>
+      </details>
+    </fieldset>
+    <span className="contact-editor-save-status" role="status">{saved ? "Saved" : ""}</span>
+    {dirty && <div className="contact-editor-actions">
+      <div className="contact-editor-actions-clip">
+        <footer className="contact-editor-footer">
+          {saveError && <p role="alert" className="contact-editor-error">{saveError}</p>}
+          <button type="button" disabled={saving} onClick={() => {
+            onChange(emptyChanges);
+            setSaveError(undefined);
+            fieldsRef.current?.focus({ preventScroll: true });
+          }}>Undo Changes</button>
+          <button type="submit" disabled={!canSave}>{saving ? "Saving…" : "Save changes"}</button>
+        </footer>
+      </div>
+    </div>}
+  </form>;
+}
+
+function EmailFields({ label, email, onChange, onRemove }: {
+  label: string;
+  email: ContactEmailAddress;
+  onChange: (email: ContactEmailAddress) => void;
+  onRemove: () => void;
+}) {
+  return <div className="contact-editor-email">
+    <label>{label}<input inputMode="email" value={email.address ?? ""} onChange={(event) => onChange({ name: email.name, address: event.target.value })} /></label>
+    <label>Email display name<input value={email.name ?? ""} onChange={(event) => onChange({ name: event.target.value, address: email.address })} /></label>
+    <button type="button" aria-label={`Remove ${label.toLowerCase()}`} onClick={onRemove}><X size={16} /></button>
+  </div>;
+}

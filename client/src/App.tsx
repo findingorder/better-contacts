@@ -1,23 +1,28 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { Check, ChevronDown, Contact as ContactIcon, EllipsisVertical, LayoutGrid, Link2, List, MoreHorizontal, Palette, Plus, RotateCcw, Search, Settings, SlidersHorizontal, UserRound } from "lucide-react";
+import { createContext, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Ref } from "react";
+import { Check, ChevronDown, Contact as ContactIcon, EllipsisVertical, Funnel, LayoutGrid, Link2, List, Palette, Plus, RotateCcw, Search, Settings, Star, UserRound } from "lucide-react";
 import { AllCommunityModule, ModuleRegistry, type ColDef, type GridApi } from "ag-grid-community";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact, type CustomCellRendererProps } from "ag-grid-react";
 import { Sidebar, StandardLayout, ThemeToggle, themeForMode, useThemeFamilyPreference, useThemePreference, type ActivityItem, type ThemeFamily, type ThemeMode, type WorkbenchTab } from "@finding-order/standard-layout";
 import { AuthGate, AuthProvider, useAuth } from "@finding-order/standard-layout/auth/client";
 import "@finding-order/standard-layout/style.css";
 import { fetchContacts, fetchSettings, saveSettings, type Contact } from "./api";
+import { assignAvatarColors, createAvatarPalette, requestAvatarPalette, type AvatarColor } from "./avatarPalette";
+import { cardRowGap, updateCardSnapPadding, useCardDrawerLayout } from "./cardDrawerLayout";
+import { ContactAvatar } from "./ContactAvatar";
+import { ContactDrawer } from "./ContactDrawer";
 import { betterContactsThemeFamilies, createTableLinkedThemeFamily, isTableLinkedTheme, tableLinkedThemeIds } from "./themes";
-import { defaultTablePreferences, resolveTablePalette, resolveTableTheme, tableThemeFamilies, type FOTableOverrides, type FOTablePreferences } from "./tableThemes";
+import { blendHex, defaultTablePreferences, resolveTablePalette, resolveTableTheme, tableThemeFamilies, type FOTableOverrides, type FOTablePreferences } from "./tableThemes";
 
 ModuleRegistry.registerModules([AllCommunityModule]);
 
 type View = "list" | "cards";
-type AppTab = { id: string; kind: "contacts"; view: View } | { id: "settings"; kind: "settings" };
 type ContactIndexField = "firstName" | "lastName" | "company";
-
-const viewDetails: Record<View, { label: string; icon: ReactNode }> = {
-  list: { label: "List", icon: <List /> },
-  cards: { label: "Cards", icon: <LayoutGrid /> },
+type IndexedCard = { contact: Contact; letter: string };
+type ContactScrollAnchor = { firstContactId: string; visibleSelectedId?: string };
+type ContactViewHandle = {
+  getViewState: () => { selectedId: string | null; anchor?: ContactScrollAnchor };
+  clearSelection: () => void;
+  scrollToTop: () => void;
 };
 
 const macAccentColors = [
@@ -38,6 +43,15 @@ const windowsAccentColors = [
 function displayValue(value: unknown) { return typeof value === "string" ? value.trim() : value == null ? "" : String(value); }
 function contactEmail(contact: Contact) { return displayValue(contact.emailAddresses.find((email) => email.address?.trim())?.address); }
 function contactPhone(contact: Contact) { return displayValue([contact.mobilePhone, ...contact.businessPhones, ...contact.homePhones].find((phone) => phone?.trim())); }
+function matchesContactSearch(contact: Contact, query: string) {
+  const fields = [
+    contact.displayName, contact.givenName, contact.surname, contact.companyName, contact.jobTitle,
+    ...contact.emailAddresses.map(({ address }) => address),
+    contact.mobilePhone, ...contact.businessPhones, ...contact.homePhones,
+  ].join(" ").toLocaleLowerCase();
+  return query.split(/\s+/).every((term) => fields.includes(term));
+}
+
 function contactIndexValue(contact: Contact, field: ContactIndexField) {
   const displayNameParts = displayValue(contact.displayName).split(/\s+/).filter(Boolean);
   return displayValue(field === "firstName" ? contact.givenName || displayNameParts[0]
@@ -45,7 +59,37 @@ function contactIndexValue(contact: Contact, field: ContactIndexField) {
     : contact.companyName);
 }
 
+function contactIndexLetter(value: string) {
+  const firstCharacter = value.charAt(0).toUpperCase();
+  return /^[A-Z]$/.test(firstCharacter) ? firstCharacter : "#";
+}
+
+const avatarColumnWidth = 40;
+const favoriteAvatarColumnWidth = 64;
+const ContactAvatarContext = createContext({
+  colors: new Map() as ReadonlyMap<string, AvatarColor>,
+  showFavorites: false,
+});
+
+function ContactAvatarCell({ data, value: favorite }: CustomCellRendererProps<Contact, boolean>) {
+  const { colors, showFavorites } = useContext(ContactAvatarContext);
+  const color = data && colors.get(data.id);
+  if (!data || !color) return null;
+  return <span className="contact-avatar-group">
+    {showFavorites && <span className="contact-favorite-slot">
+      {favorite && <span role="img" aria-label="Favorite contact"><Star className="contact-favorite-icon" size={13} aria-hidden="true" /></span>}
+    </span>}
+    <ContactAvatar contact={data} color={color} />
+  </span>;
+}
+
 function contactColumns(indexField: ContactIndexField): ColDef<Contact>[] { return [
+  {
+    colId: "avatar", headerName: "", initialWidth: avatarColumnWidth, minWidth: avatarColumnWidth, maxWidth: favoriteAvatarColumnWidth, lockPosition: "left",
+    resizable: false, sortable: false, suppressMovable: true, suppressHeaderMenuButton: true,
+    headerClass: "contact-avatar-cell", cellClass: "contact-avatar-cell", cellRenderer: ContactAvatarCell,
+    valueGetter: ({ data }) => data?.favorite === true,
+  },
   { field: "displayName", headerName: "Name", width: 220, valueFormatter: ({ value }) => displayValue(value), comparator: (_left, _right, leftNode, rightNode) => contactIndexValue(leftNode.data!, indexField).localeCompare(contactIndexValue(rightNode.data!, indexField), undefined, { sensitivity: "base" }) },
   { field: "companyName", headerName: "Company", width: 190, valueFormatter: ({ value }) => displayValue(value) },
   { field: "jobTitle", headerName: "Title", width: 190, valueFormatter: ({ value }) => displayValue(value) },
@@ -79,22 +123,89 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
 }) {
   const { markUnauthenticated } = useAuth();
   const [contacts, setContacts] = useState<Contact[]>([]);
+  const [search, setSearch] = useState("");
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const query = search.trim().toLocaleLowerCase();
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [tabs, setTabs] = useState<AppTab[]>([{ id: "list", kind: "contacts", view: "list" }]);
-  const [activeTabId, setActiveTabId] = useState("list");
+  const [activeView, setActiveView] = useState<View | "settings">("list");
+  const logoRef = useRef<SVGSVGElement>(null);
+  const contactViewRef = useRef<ContactViewHandle>(null);
+  const [selectedContactId, setSelectedContactId] = useState<string | null>(null);
+  const [lastSelectedContactId, setLastSelectedContactId] = useState<string | null>(null);
+  const [scrollAnchor, setScrollAnchor] = useState<ContactScrollAnchor>();
+  const [indexField, setIndexField] = useState<ContactIndexField>("lastName");
   const [accentColor, setAccentColor] = useState("#8f8f8f");
   const [sidebarWidth, setSidebarWidth] = useState(228);
   const [tablePreferences, setTablePreferences] = useState<FOTablePreferences>(defaultTablePreferences);
   const [settingsReady, setSettingsReady] = useState(false);
-  const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0];
-  const activeView = activeTab.kind === "contacts" ? activeTab.view : null;
   const contactGridTheme = useMemo(() => resolveTableTheme(tablePreferences, mode, accentColor), [accentColor, mode, tablePreferences]);
   const contactTablePalette = useMemo(() => resolveTablePalette(tablePreferences, mode, accentColor), [accentColor, mode, tablePreferences]);
   const effectiveThemeFamily = useMemo(() => isTableLinkedTheme(themeFamily.id)
     ? createTableLinkedThemeFamily(themeFamily.id, tablePreferences, accentColor)
     : themeFamily, [accentColor, tablePreferences, themeFamily]);
   const effectiveTheme = themeForMode(effectiveThemeFamily, mode);
+  const avatarSeed = blendHex(effectiveTheme.colors?.focusBorder?.slice(0, 7) ?? accentColor, accentColor, 0.15);
+  const needsAvatarColors = settingsReady && activeView !== "settings";
+  const [loadedAvatarPalette, setLoadedAvatarPalette] = useState<{ seed: string; colors: AvatarColor[] }>();
+  const fallbackAvatarPalette = useMemo(() => createAvatarPalette(avatarSeed), [avatarSeed]);
+  const avatarPalette = loadedAvatarPalette?.seed === avatarSeed ? loadedAvatarPalette.colors : fallbackAvatarPalette;
+  const indexedCards = useMemo(() => {
+    if (!needsAvatarColors) return [];
+    return contacts.map((contact) => {
+      const value = contactIndexValue(contact, indexField);
+      return { contact, value, letter: contactIndexLetter(value) };
+    }).sort((left, right) =>
+      left.letter.localeCompare(right.letter) || left.value.localeCompare(right.value, undefined, { sensitivity: "base" })
+    );
+  }, [contacts, indexField, needsAvatarColors]);
+  const avatarColors = useMemo(() => {
+    const contactIds = indexedCards.map(({ contact }) => contact.id);
+    const colors = assignAvatarColors(contactIds, avatarPalette);
+    return new Map(contactIds.map((id, index) => [id, colors[index]]));
+  }, [indexedCards, avatarPalette]);
+  const matchingContacts = useMemo(
+    () => query || favoritesOnly ? contacts.filter((contact) =>
+      (!favoritesOnly || contact.favorite) && (!query || matchesContactSearch(contact, query))) : contacts,
+    [contacts, favoritesOnly, query],
+  );
+  const matchingCards = useMemo(() => {
+    if (matchingContacts === contacts) return indexedCards;
+    const matchingIds = new Set(matchingContacts.map(({ id }) => id));
+    return indexedCards.filter(({ contact }) => matchingIds.has(contact.id));
+  }, [contacts, indexedCards, matchingContacts]);
+  const selectedContact = needsAvatarColors && selectedContactId != null
+    ? matchingContacts.find(({ id }) => id === selectedContactId)
+    : undefined;
+
+  useEffect(() => {
+    if (needsAvatarColors && (query || favoritesOnly) && selectedContactId != null && !selectedContact) {
+      contactViewRef.current?.clearSelection();
+      setSelectedContactId(null);
+    }
+  }, [favoritesOnly, needsAvatarColors, query, selectedContact, selectedContactId]);
+
+  useEffect(() => {
+    const logo = logoRef.current;
+    const favicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (!settingsReady || !logo || !favicon) return;
+
+    const icon = logo.cloneNode(true) as SVGSVGElement;
+    icon.setAttribute("width", "32");
+    icon.setAttribute("height", "32");
+    icon.setAttribute("stroke", accentColor);
+    const svg = new XMLSerializer().serializeToString(icon);
+    favicon.href = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+  }, [accentColor, settingsReady]);
+
+  useEffect(() => {
+    if (!needsAvatarColors) return;
+    let active = true;
+    void requestAvatarPalette(avatarSeed).then((colors) => {
+      if (active && colors) setLoadedAvatarPalette({ seed: avatarSeed, colors });
+    });
+    return () => { active = false; };
+  }, [needsAvatarColors, avatarSeed]);
 
   useEffect(() => {
     const linkedTableFamilyId = tableLinkedThemeIds[themeFamily.id];
@@ -123,32 +234,41 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
     onThemeFamilyChange(themeFamilyId);
   }
 
-  function openView(view: View) {
-    const existing = tabs.find((tab) => tab.kind === "contacts" && tab.view === view);
-    if (existing) setActiveTabId(existing.id);
-    else {
-      const tab = { id: `${view}-${Date.now()}`, kind: "contacts" as const, view };
-      setTabs((current) => [...current, tab]);
-      setActiveTabId(tab.id);
+  function selectContact(id: string | null) {
+    setSelectedContactId(id);
+    if (id !== null) setLastSelectedContactId(id);
+  }
+
+  function changeSearch(value: string) {
+    setSearch(value);
+    if (value.trim().toLocaleLowerCase() !== query) {
+      contactViewRef.current?.scrollToTop();
+      setScrollAnchor(undefined);
     }
   }
 
-  function openSettings() {
-    if (!tabs.some((tab) => tab.kind === "settings")) setTabs((current) => [...current, { id: "settings", kind: "settings" }]);
-    setActiveTabId("settings");
+  function toggleFavorites() {
+    setFavoritesOnly((current) => !current);
+    contactViewRef.current?.scrollToTop();
+    setScrollAnchor(undefined);
   }
 
-  function closeTab(tabId: string) {
-    if (tabs.length === 1) return;
-    const index = tabs.findIndex((tab) => tab.id === tabId);
-    const remaining = tabs.filter((tab) => tab.id !== tabId);
-    setTabs(remaining);
-    if (activeTabId === tabId) setActiveTabId(remaining[Math.max(0, index - 1)].id);
+  function selectActivity(id: string) {
+    if ((id !== "list" && id !== "cards" && id !== "settings") || id === activeView) return;
+    const viewState = contactViewRef.current?.getViewState();
+    if (viewState) {
+      selectContact(viewState.selectedId);
+      if (viewState.anchor) setScrollAnchor(viewState.anchor);
+    }
+    setActiveView(id);
   }
 
   useEffect(() => {
     setLoading(true);
-    fetchContacts().then(setContacts).catch((caughtError) => {
+    fetchContacts().then((loadedContacts) => {
+      setContacts(loadedContacts);
+      setSelectedContactId((id) => loadedContacts.some((contact) => contact.id === id) ? id : null);
+    }).catch((caughtError) => {
       if (caughtError.message === "UNAUTHENTICATED") markUnauthenticated();
       else setError(caughtError.message);
     }).finally(() => setLoading(false));
@@ -195,57 +315,100 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
     { id: "list", label: "List view", icon: <List /> }, { id: "cards", label: "Cards view", icon: <LayoutGrid /> },
   ];
   const bottomActivities: ActivityItem[] = [
-    { id: "account", label: "Account", icon: <UserRound /> }, { id: "settings", label: "Settings", icon: <Settings /> },
+    { id: "settings", label: "Settings", icon: <Settings /> },
   ];
-  const workbenchTabs: WorkbenchTab[] = tabs.map((tab) => tab.kind === "settings" ? {
-    id: tab.id, label: "Settings", icon: <Settings />, closeable: tabs.length > 1,
-    content: <SettingsView mode={mode} accentColor={accentColor} onAccentColorChange={setAccentColor} themeFamilies={betterContactsThemeFamilies} selectedThemeFamilyId={themeFamily.id} onThemeFamilyChange={changeThemeFamily} tablePreferences={tablePreferences} onTablePreferencesChange={setTablePreferences} />,
-  } : {
-    id: tab.id, label: viewDetails[tab.view].label, icon: viewDetails[tab.view].icon, closeable: tabs.length > 1,
-    content: <ContactView view={tab.view} contacts={contacts} loading={loading} error={error} gridTheme={contactGridTheme} tableBackground={contactTablePalette.background} />,
-  });
-
-  function selectActivity(id: string) {
-    if (id === "list" || id === "cards") openView(id);
-    else if (id === "settings") openSettings();
-  }
+  const isSettings = activeView === "settings";
+  const panel: WorkbenchTab = {
+    id: activeView,
+    label: isSettings ? "Settings" : activeView === "list" ? "List view" : "Cards view",
+    content: <div className="contacts-workspace">
+      {isSettings
+        ? <SettingsView mode={mode} accentColor={accentColor} onAccentColorChange={setAccentColor} themeFamilies={betterContactsThemeFamilies} selectedThemeFamilyId={themeFamily.id} onThemeFamilyChange={changeThemeFamily} tablePreferences={tablePreferences} onTablePreferencesChange={setTablePreferences} />
+        : <ContactView ref={contactViewRef} view={activeView} contacts={matchingContacts} loading={loading} error={error}
+          indexedCards={matchingCards} avatarColors={avatarColors} showFavorites={contacts.some((contact) => contact.favorite)}
+          gridTheme={contactGridTheme} tableBackground={contactTablePalette.background} selectedBackground={contactTablePalette.selectedBackground}
+          indexField={indexField} onIndexFieldChange={setIndexField} scrollAnchor={scrollAnchor}
+          selectedContactId={selectedContact?.id ?? null} lastSelectedContactId={lastSelectedContactId} onSelectedContactChange={selectContact} />}
+      <ContactDrawer contact={selectedContact} avatarColor={selectedContact && avatarColors.get(selectedContact.id)} onUnauthenticated={markUnauthenticated}
+        onClose={() => { contactViewRef.current?.clearSelection(); selectContact(null); }}
+        onFavoriteSaved={(id, favorite) => setContacts((current) => current.map((contact) => contact.id === id ? { ...contact, favorite } : contact))}
+        onSaved={(updated) => setContacts((current) => current.map((contact) => contact.id === updated.id ? { ...contact, ...updated } : contact))} />
+    </div>,
+  };
 
   return (
     <StandardLayout
-      className="better-contacts-layout" ariaLabel="Better Contacts" logo={<ContactIcon />} logoLabel="Better Contacts home"
-      activities={activities} bottomActivities={bottomActivities} activeActivityId={activeTab.kind === "settings" ? "settings" : activeView ?? "list"}
-      onActivityChange={selectActivity} leftSidebar={activeTab.kind === "settings" ? <SettingsNavigation /> : <ContactsSidebar contactCount={contacts.length} />}
-      leftSidebarWidth={sidebarWidth} onLeftSidebarWidthChange={setSidebarWidth} tabs={workbenchTabs} activeTabId={activeTabId}
-      onTabChange={setActiveTabId} onTabClose={closeTab}
-      tabActions={activeTab.kind === "contacts" ? <><button type="button" aria-label="Filter contacts" title="Filter contacts"><SlidersHorizontal size={17} /></button>
-        <button type="button" aria-label="More actions" title="More actions"><MoreHorizontal size={18} /></button></> : undefined}
-      editorToolbar={activeTab.kind === "contacts" ? <ContactsToolbar selectedRowColor={contactTablePalette.selectedBackground} /> : undefined}
+      className="better-contacts-layout" ariaLabel="Better Contacts" logo={<ContactIcon ref={logoRef} />} logoLabel="Better Contacts home"
+      activities={activities} bottomActivities={bottomActivities} activeActivityId={activeView}
+      onActivityChange={selectActivity} leftSidebar={isSettings ? <SettingsNavigation /> : <ContactsSidebar contactCount={contacts.length} />}
+      leftSidebarOpen={isSettings}
+      leftSidebarWidth={sidebarWidth} onLeftSidebarWidthChange={setSidebarWidth}
+      tabs={[panel]} activeTabId={activeView} onTabChange={selectActivity}
+      editorToolbar={isSettings ? undefined : <ContactsToolbar selectedRowColor={contactTablePalette.selectedBackground} search={search}
+        onSearchChange={changeSearch} favoritesOnly={favoritesOnly} onToggleFavorites={toggleFavorites} />}
       accentColor={accentColor} theme={effectiveTheme} minSidebarWidth={180} maxSidebarWidth={440}
       style={isTableLinkedTheme(themeFamily.id) ? { "--fo-canvas": effectiveTheme.colors?.["activityBar.background"] } as CSSProperties : undefined}
       statusLeftAlignment="editor"
-      statusLeft={[{ id: "contacts", content: loading ? "Loading contacts…" : `${contacts.length} contacts` }]}
-      statusRight={[{ id: "theme", label: "Color mode", content: <ThemeToggle theme={mode} onThemeChange={onModeChange} /> }]}
+      statusLeft={[
+        { id: "theme", label: "Color mode", content: <ThemeToggle theme={mode} onThemeChange={onModeChange} /> },
+        { id: "contacts", content: loading ? "Loading contacts…" : `${contacts.length} contacts` },
+      ]}
     />
   );
 }
 
-function ContactsToolbar({ selectedRowColor }: { selectedRowColor: string }) {
-  return <><button className="contacts-new-button" style={{ "--contacts-selected-row": selectedRowColor } as CSSProperties} type="button" title="New contact" aria-label="New contact"><span className="contacts-new-icon"><ContactIcon size={17} /><span className="contacts-new-badge"><Plus size={8} strokeWidth={2.5} /></span></span><span>New contact</span></button><ContactsSearch /></>;
+function ContactsToolbar({ selectedRowColor, search, onSearchChange, favoritesOnly, onToggleFavorites }: {
+  selectedRowColor: string;
+  search: string;
+  onSearchChange: (value: string) => void;
+  favoritesOnly: boolean;
+  onToggleFavorites: () => void;
+}) {
+  return <div className="contacts-toolbar">
+    <button className="contacts-new-button" style={{ "--contacts-selected-row": selectedRowColor } as CSSProperties} type="button" title="New contact" aria-label="New contact"><span className="contacts-new-icon"><ContactIcon size={17} /><span className="contacts-new-badge"><Plus size={8} strokeWidth={2.5} /></span></span><span>New contact</span></button>
+    <ContactsSearch value={search} onChange={onSearchChange} />
+    <button className="contacts-icon-button contacts-favorites-button" type="button" title="Favorites" aria-label="Favorites"
+      aria-pressed={favoritesOnly} onClick={onToggleFavorites}>
+      <span className="contacts-favorites-icon" aria-hidden="true"><Funnel size={17} /><Star size={13} className="contacts-favorites-star" /></span>
+    </button>
+  </div>;
 }
 
-function ContactsSearch() {
+function ContactsSearch({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const minimumWidth = 220;
   const maximumWidth = 720;
   const [width, setWidth] = useState(360);
+  const inputRef = useRef<HTMLInputElement>(null);
   const drag = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
+
+  useEffect(() => {
+    function focusSearch(event: KeyboardEvent) {
+      if (event.key.toLowerCase() !== "f" || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      inputRef.current?.focus();
+    }
+    window.addEventListener("keydown", focusSearch);
+    return () => window.removeEventListener("keydown", focusSearch);
+  }, []);
+
   return <div className="contacts-search" style={{ width, maxWidth: "100%" }}>
+    <label className="contacts-search-label">
+      <Search size={15} aria-hidden="true" />
+      <input ref={inputRef} type="search" aria-label="Search contacts" placeholder="Search contacts" value={value}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && value) {
+            event.preventDefault();
+            onChange("");
+          }
+        }} />
+    </label>
     <span className="contacts-search-resizer" role="separator" aria-label="Resize contact search" aria-orientation="vertical" aria-valuemin={minimumWidth} aria-valuemax={maximumWidth} aria-valuenow={width} tabIndex={0}
       onPointerDown={(event) => { drag.current = { pointerId: event.pointerId, startX: event.clientX, startWidth: width }; event.currentTarget.setPointerCapture(event.pointerId); }}
-      onPointerMove={(event) => { if (drag.current?.pointerId === event.pointerId) setWidth(Math.max(minimumWidth, Math.min(maximumWidth, drag.current.startWidth + drag.current.startX - event.clientX))); }}
+      onPointerMove={(event) => { if (drag.current?.pointerId === event.pointerId) setWidth(Math.max(minimumWidth, Math.min(maximumWidth, drag.current.startWidth + (event.clientX - drag.current.startX)))); }}
       onPointerUp={(event) => { if (drag.current?.pointerId === event.pointerId) drag.current = null; }}
       onPointerCancel={() => { drag.current = null; }}
-      onKeyDown={(event) => { if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); setWidth((current) => Math.max(minimumWidth, Math.min(maximumWidth, current + (event.key === "ArrowLeft" ? 20 : -20)))); } }} />
-    <Search size={15} /><span>Search contacts</span>
+      onKeyDown={(event) => { if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); setWidth((current) => Math.max(minimumWidth, Math.min(maximumWidth, current + (event.key === "ArrowRight" ? 20 : -20)))); } }} />
   </div>;
 }
 
@@ -263,18 +426,204 @@ function SettingsNavigation() {
   return <Sidebar title="Settings"><nav className="settings-navigation" aria-label="Settings groups"><a className="settings-navigation-link selected" href="#appearance-settings">Appearance</a></nav></Sidebar>;
 }
 
-function ContactView({ view, contacts, loading, error, gridTheme, tableBackground }: { view: View; contacts: Contact[]; loading: boolean; error: string | null; gridTheme: ReturnType<typeof resolveTableTheme>; tableBackground: string }) {
+function findContactCard(scrollport: HTMLElement, id: string) {
+  return scrollport.querySelector<HTMLButtonElement>(`[data-contact-id="${CSS.escape(id)}"]`);
+}
+
+function ContactView({ ref, view, contacts, loading, error, indexedCards, avatarColors, showFavorites, gridTheme, tableBackground, selectedBackground, indexField, onIndexFieldChange, scrollAnchor, selectedContactId, lastSelectedContactId, onSelectedContactChange }: {
+  ref: Ref<ContactViewHandle>;
+  view: View;
+  contacts: Contact[];
+  loading: boolean;
+  error: string | null;
+  indexedCards: readonly IndexedCard[];
+  avatarColors: ReadonlyMap<string, AvatarColor>;
+  showFavorites: boolean;
+  gridTheme: ReturnType<typeof resolveTableTheme>;
+  tableBackground: string;
+  selectedBackground: string;
+  indexField: ContactIndexField;
+  onIndexFieldChange: (field: ContactIndexField) => void;
+  scrollAnchor?: ContactScrollAnchor;
+  selectedContactId: string | null;
+  lastSelectedContactId: string | null;
+  onSelectedContactChange: (id: string | null) => void;
+}) {
   const gridRef = useRef<AgGridReact<Contact>>(null);
-  const indexMenuRef = useRef<HTMLDivElement>(null);
-  const [indexField, setIndexField] = useState<ContactIndexField>("lastName");
-  const [indexMenuOpen, setIndexMenuOpen] = useState(false);
+  const readyGridRef = useRef<GridApi<Contact>>(null);
+  const cardsScrollRef = useRef<HTMLDivElement>(null);
+  const previousIndexField = useRef(indexField);
+  const restoredScroll = useRef<{ view: View; top: number } | undefined>(undefined);
+  const scrollTimeout = useRef<number | undefined>(undefined);
+  const cardSnap = useRef<{ frame: number; top: number } | undefined>(undefined);
+  const [isScrolling, setIsScrolling] = useState(false);
   const indexedContactColumns = useMemo(() => contactColumns(indexField), [indexField]);
-  function applyIndexSort(api: GridApi<Contact>, field: ContactIndexField) {
+  const avatarContext = useMemo(() => ({ colors: avatarColors, showFavorites }), [avatarColors, showFavorites]);
+  const listAvatarWidth = showFavorites ? favoriteAvatarColumnWidth : avatarColumnWidth;
+
+  useLayoutEffect(() => {
+    const api = gridRef.current?.api;
+    if (api && !api.isDestroyed()) api.setColumnWidths([{ key: "avatar", newWidth: listAvatarWidth }]);
+  }, [listAvatarWidth]);
+
+  useEffect(() => () => {
+    window.clearTimeout(scrollTimeout.current);
+    cancelCardSnap();
+  }, []);
+
+  function getScrollAnchor(selectedId: string | null) {
+    const savedPosition = restoredScroll.current;
+    function restoredContactId(top: number) {
+      // Keep the original contact when the card grid aligns it with neighboring cards or clamps at the bottom.
+      if (savedPosition?.view === view && Math.abs(savedPosition.top - top) < 1) return scrollAnchor?.firstContactId;
+    }
+
+    const scrollport = cardsScrollRef.current;
+    if (scrollport) {
+      const top = scrollport.scrollTop;
+      const firstCard = Array.from(scrollport.querySelectorAll<HTMLElement>("[data-contact-id]"))
+        .find((card) => card.offsetTop + card.offsetHeight > top);
+      const firstContactId = restoredContactId(top) ?? firstCard?.dataset.contactId;
+      const selectedCard = selectedId == null ? null : findContactCard(scrollport, selectedId);
+      const visibleSelectedId = selectedCard && selectedCard.offsetTop < top + scrollport.clientHeight
+        && selectedCard.offsetTop + selectedCard.offsetHeight > top ? selectedId ?? undefined : undefined;
+      return firstContactId == null ? undefined : { firstContactId, visibleSelectedId };
+    }
+
+    const api = gridRef.current?.api;
+    if (!api || api.isDestroyed()) return;
+    const { top, bottom } = api.getVerticalPixelRange();
+    let firstContactId = restoredContactId(top);
+    // AG Grid's first rendered row can be above the viewport in the row buffer.
+    for (let index = api.getFirstDisplayedRowIndex(); firstContactId == null && index <= api.getLastDisplayedRowIndex(); index++) {
+      const row = api.getDisplayedRowAtIndex(index);
+      if (row?.rowTop != null && row.rowTop + (row.rowHeight ?? 0) > top) firstContactId = row.data?.id;
+    }
+    const selectedRow = selectedId == null ? undefined : api.getRowNode(selectedId);
+    const visibleSelectedId = selectedRow?.rowTop != null && selectedRow.rowTop < bottom
+      && selectedRow.rowTop + (selectedRow.rowHeight ?? 0) > top ? selectedId ?? undefined : undefined;
+    return firstContactId == null ? undefined : { firstContactId, visibleSelectedId };
+  }
+
+  useImperativeHandle(ref, () => ({
+    clearSelection() {
+      gridRef.current?.api?.deselectAll();
+    },
+    scrollToTop() {
+      cancelCardSnap();
+      restoredScroll.current = undefined;
+      cardsScrollRef.current?.scrollTo({ top: 0, behavior: "instant" });
+      gridRef.current?.api?.ensureIndexVisible(0, "top");
+    },
+    getViewState() {
+      const api = gridRef.current?.api;
+      const selectedId = api && readyGridRef.current === api && !api.isDestroyed()
+        ? api.getSelectedRows()[0]?.id ?? null
+        : selectedContactId;
+      return { selectedId, anchor: getScrollAnchor(selectedId) };
+    },
+  }));
+
+  useLayoutEffect(() => {
+    const scrollport = cardsScrollRef.current;
+    const grid = scrollport?.querySelector<HTMLElement>(".contact-card-grid");
+    if (!scrollport || !grid) return;
+
+    const updateBottomPadding = () => updateCardSnapPadding(scrollport, grid);
+    updateBottomPadding();
+    const observer = new ResizeObserver(updateBottomPadding);
+    observer.observe(scrollport, { box: "border-box" });
+    observer.observe(grid);
+    return () => {
+      observer.disconnect();
+      scrollport.style.removeProperty("--card-snap-padding");
+    };
+  }, [view, loading, error, indexedCards]);
+
+  useLayoutEffect(() => {
+    const scrollport = cardsScrollRef.current;
+    if (view !== "cards" || !scrollport || !scrollAnchor) return;
+    const gap = cardRowGap(scrollport);
+    const firstCard = findContactCard(scrollport, scrollAnchor.firstContactId);
+    if (firstCard) scrollport.scrollTop = firstCard.offsetTop - gap;
+    if (scrollAnchor.visibleSelectedId != null) {
+      const selectedCard = findContactCard(scrollport, scrollAnchor.visibleSelectedId);
+      if (selectedCard) {
+        const top = selectedCard.offsetTop;
+        const bottom = top + selectedCard.offsetHeight;
+        if (top < scrollport.scrollTop || bottom > scrollport.scrollTop + scrollport.clientHeight) {
+          scrollport.scrollTop = top - gap;
+        }
+      }
+    }
+    restoredScroll.current = { view, top: scrollport.scrollTop };
+  }, [view, loading, error, scrollAnchor]);
+
+  const selectedIndex = indexedCards.findIndex(({ contact }) => contact.id === selectedContactId);
+  const leadingPlaceholders = useCardDrawerLayout(cardsScrollRef, view === "cards" && !loading && !error, selectedIndex);
+
+  function cancelCardSnap() {
+    if (!cardSnap.current) return;
+    window.cancelAnimationFrame(cardSnap.current.frame);
+    cardSnap.current = undefined;
+  }
+
+  function settleCards(scrollport: HTMLElement) {
+    const top = scrollport.scrollTop;
+    if (cardSnap.current && Math.abs(cardSnap.current.top - top) < 1) return;
+    cancelCardSnap();
+
+    const gap = cardRowGap(scrollport);
+    let nearest = 0;
+    for (const card of scrollport.querySelectorAll<HTMLElement>(".contact-card")) {
+      const cardTop = card.offsetTop - gap;
+      if (Math.abs(cardTop - top) < Math.abs(nearest - top)) nearest = cardTop;
+      if (cardTop >= top) break;
+    }
+    const target = Math.min(nearest, scrollport.scrollHeight - scrollport.clientHeight);
+    if (Math.abs(target - top) < 1) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      scrollport.scrollTo({ top: target, behavior: "instant" });
+      return;
+    }
+
+    let startTime: number | undefined;
+    const snap = { frame: 0, top };
+    function animate(time: number) {
+      if (cardsScrollRef.current !== scrollport || Math.abs(scrollport.scrollTop - snap.top) >= 1) {
+        cardSnap.current = undefined;
+        return;
+      }
+
+      startTime ??= time;
+      const progress = Math.min((time - startTime) / 220, 1);
+      const easedProgress = 1 - (1 - progress) ** 3;
+      scrollport.scrollTo({ top: top + (target - top) * easedProgress, behavior: "instant" });
+      snap.top = scrollport.scrollTop;
+      if (progress < 1) snap.frame = window.requestAnimationFrame(animate);
+      else cardSnap.current = undefined;
+    }
+
+    snap.frame = window.requestAnimationFrame(animate);
+    cardSnap.current = snap;
+  }
+
+  function showScrollbar(onIdle?: () => void) {
+    setIsScrolling(true);
+    window.clearTimeout(scrollTimeout.current);
+    scrollTimeout.current = window.setTimeout(() => {
+      setIsScrolling(false);
+      onIdle?.();
+    }, 200);
+  }
+
+  function applyIndexSort(api: GridApi<Contact>, field: ContactIndexField, scrollToCompany = true) {
     api.applyColumnState({
       defaultState: { sort: null },
       state: [{ colId: field === "company" ? "companyName" : "displayName", hide: false, sort: "asc" }],
     });
-    if (field === "company") window.requestAnimationFrame(() => {
+    if (field === "company" && scrollToCompany) window.requestAnimationFrame(() => {
+      if (api.isDestroyed()) return;
       let firstCompanyRow: number | null = null;
       api.forEachNodeAfterFilterAndSort((node) => {
         if (firstCompanyRow == null && displayValue(node.data?.companyName)) firstCompanyRow = node.rowIndex;
@@ -283,8 +632,115 @@ function ContactView({ view, contacts, loading, error, gridTheme, tableBackgroun
     });
   }
   useEffect(() => {
+    if (previousIndexField.current === indexField) return;
+    previousIndexField.current = indexField;
     if (gridRef.current?.api) applyIndexSort(gridRef.current.api, indexField);
   }, [indexField]);
+
+  function restoreList(api: GridApi<Contact>) {
+    readyGridRef.current = api;
+    if (selectedContactId != null) api.getRowNode(selectedContactId)?.setSelected(true, true);
+    if (!scrollAnchor) return;
+    const firstIndex = api.getRowNode(scrollAnchor.firstContactId)?.rowIndex;
+    if (firstIndex != null) api.ensureIndexVisible(firstIndex, "top");
+    if (scrollAnchor.visibleSelectedId != null) {
+      const selectedIndex = api.getRowNode(scrollAnchor.visibleSelectedId)?.rowIndex;
+      if (selectedIndex != null) api.ensureIndexVisible(selectedIndex);
+    }
+    restoredScroll.current = { view: "list", top: api.getVerticalPixelRange().top };
+  }
+
+  function changeIndexField(field: ContactIndexField) {
+    if (field !== indexField) {
+      cancelCardSnap();
+      restoredScroll.current = undefined;
+      cardsScrollRef.current?.scrollTo({ top: 0 });
+      onIndexFieldChange(field);
+    }
+  }
+
+  function scrollToSection(letter: string) {
+    const cardsScroll = cardsScrollRef.current;
+    if (cardsScroll) {
+      cancelCardSnap();
+      const card = cardsScroll.querySelector<HTMLElement>(`[data-index-letter="${letter}"]`);
+      if (card) cardsScroll.scrollTo({ top: card.offsetTop - cardRowGap(cardsScroll) });
+      return;
+    }
+
+    const api = gridRef.current?.api;
+    if (!api) return;
+    let targetRowIndex: number | null = null;
+    api.forEachNodeAfterFilterAndSort((node) => {
+      if (targetRowIndex == null && node.data && contactIndexLetter(contactIndexValue(node.data, indexField)) === letter) {
+        targetRowIndex = node.rowIndex;
+      }
+    });
+    if (targetRowIndex != null) api.ensureIndexVisible(targetRowIndex, "top");
+  }
+
+  return <section className="contacts-view">
+    {loading ? <div className="contacts-notice">Loading contacts…</div> : error ? <div className="contacts-notice error">{error}</div> : <>
+      {view === "list" ? <div className="contacts-grid-shell" data-scrolling={isScrolling}>
+        <ContactAvatarContext.Provider value={avatarContext}>
+          <AgGridReact ref={gridRef} className="contact-grid" columnDefs={indexedContactColumns} defaultColDef={{ resizable: true, sortable: true, minWidth: 100 }} rowData={contacts} theme={gridTheme} cellSelection={false} suppressCellFocus rowSelection={{ mode: "singleRow", checkboxes: false, enableClickSelection: true }}
+            overlayNoRowsTemplate="No contacts found."
+            getRowId={({ data }) => data.id}
+            onBodyScroll={() => showScrollbar()}
+            onGridReady={({ api }) => {
+              api.setColumnWidths([{ key: "avatar", newWidth: listAvatarWidth }]);
+              applyIndexSort(api, indexField, !scrollAnchor);
+            }}
+            onFirstDataRendered={({ api }) => restoreList(api)}
+            onSortChanged={({ source }) => {
+              if (source === "uiColumnSorted") restoredScroll.current = undefined;
+            }}
+            onSelectionChanged={({ api, source, selectedNodes }) => {
+              if (gridRef.current?.api === api && (source === "rowClicked" || source === "spaceKey")) {
+                onSelectedContactChange(selectedNodes?.[0]?.data?.id ?? null);
+              }
+            }} />
+        </ContactAvatarContext.Provider>
+      </div> : <div className="contacts-cards-scroll" ref={cardsScrollRef} data-scrolling={isScrolling}
+        onScroll={({ currentTarget }) => showScrollbar("onscrollend" in currentTarget ? undefined : () => settleCards(currentTarget))}
+        onScrollEnd={({ currentTarget }) => settleCards(currentTarget)}
+        onWheel={cancelCardSnap} onPointerDown={cancelCardSnap} onKeyDown={cancelCardSnap}
+        style={{ "--contacts-selected-row": selectedBackground } as CSSProperties}>
+        <div className="contact-card-grid">
+          {Array.from({ length: leadingPlaceholders }, (_, index) => <span className="contact-card-placeholder" aria-hidden="true" key={index} />)}
+          {indexedCards.map(({ contact, letter }) => {
+            const name = contact.displayName ?? "Unnamed contact";
+            const selected = selectedContactId === contact.id;
+            const color = avatarColors.get(contact.id);
+            return <button type="button" className="contact-card" key={contact.id} data-contact-id={contact.id} data-index-letter={letter}
+              data-last-selected={!selected && contact.id === lastSelectedContactId ? true : undefined}
+              aria-label={name} aria-pressed={selected}
+              onClick={(event) => onSelectedContactChange(selected && (event.ctrlKey || event.metaKey || event.detail === 0) ? null : contact.id)}>
+              {color && <ContactAvatar contact={contact} color={color} />}
+              <span className="contact-card-main">
+                <span className="contact-card-name">{name}</span>
+                <span className="contact-card-title">{contact.jobTitle ?? "No title"}</span>
+                <span className="contact-card-company">{contact.companyName ?? "No company"}</span>
+                <span className="contact-card-details"><span>{contactEmail(contact)}</span><span>{contactPhone(contact)}</span></span>
+              </span>
+            </button>;
+          })}
+          {!contacts.length && <div className="contacts-notice">No contacts found.</div>}
+        </div>
+      </div>}
+      <ContactAlphabetIndex field={indexField} onFieldChange={changeIndexField} onLetterSelect={scrollToSection} background={tableBackground} />
+    </>}
+  </section>;
+}
+
+function ContactAlphabetIndex({ field, onFieldChange, onLetterSelect, background }: {
+  field: ContactIndexField;
+  onFieldChange: (field: ContactIndexField) => void;
+  onLetterSelect: (letter: string) => void;
+  background: string;
+}) {
+  const indexMenuRef = useRef<HTMLDivElement>(null);
+  const [indexMenuOpen, setIndexMenuOpen] = useState(false);
   useEffect(() => {
     if (!indexMenuOpen) return;
     function closeIndexMenu(event: PointerEvent) {
@@ -293,28 +749,20 @@ function ContactView({ view, contacts, loading, error, gridTheme, tableBackgroun
     document.addEventListener("pointerdown", closeIndexMenu);
     return () => document.removeEventListener("pointerdown", closeIndexMenu);
   }, [indexMenuOpen]);
-  function contactSection(contact: Contact) {
-    const firstCharacter = contactIndexValue(contact, indexField).charAt(0).toUpperCase();
-    return /^[A-Z]$/.test(firstCharacter) ? firstCharacter : "#";
-  }
-  function scrollToSection(section: string) {
-    const api = gridRef.current?.api;
-    if (!api) return;
-    let targetRowIndex: number | null = null;
-    api.forEachNodeAfterFilterAndSort((node) => {
-      if (targetRowIndex == null && node.data && contactSection(node.data) === section) targetRowIndex = node.rowIndex;
-    });
-    if (targetRowIndex != null) api.ensureIndexVisible(targetRowIndex, "top");
-  }
-  return <section className={`contacts-view${view === "list" ? " contacts-view-list" : ""}`}>
-    {loading ? <div className="contacts-notice">Loading contacts…</div> : error ? <div className="contacts-notice error">{error}</div> : view === "list" ?
-      <div className="contacts-grid-shell"><AgGridReact ref={gridRef} className="contact-grid" columnDefs={indexedContactColumns} defaultColDef={{ resizable: true, sortable: true, minWidth: 100 }} rowData={contacts} theme={gridTheme} cellSelection={false} suppressCellFocus rowSelection={{ mode: "singleRow", checkboxes: false, enableClickSelection: true }} onGridReady={(event) => applyIndexSort(event.api, indexField)} /><nav className="contacts-letter-index" style={{ "--contacts-table-background": tableBackground } as CSSProperties} aria-label="Contact alphabet index"><div className="contacts-index-menu" ref={indexMenuRef}><button className="contacts-index-menu-trigger" type="button" title="Choose index field" aria-label="Choose alphabet index field" aria-haspopup="menu" aria-expanded={indexMenuOpen} onClick={() => setIndexMenuOpen((current) => !current)}><EllipsisVertical size={15} /></button>{indexMenuOpen && <div className="contacts-index-menu-popup" role="menu">{contactIndexFields.map((field) => <button type="button" role="menuitemradio" aria-checked={field.id === indexField} key={field.id} onClick={() => { setIndexField(field.id); setIndexMenuOpen(false); }}><span>{field.id === indexField && <Check size={12} />}</span>{field.label}</button>)}</div>}</div><div className="contacts-letter-buttons">{contactIndexLetters.map((letter) => <button type="button" key={letter} onClick={() => scrollToSection(letter)} aria-label={`Scroll to contacts beginning with ${letter}`}>{letter}</button>)}</div></nav></div> :
-      <div className="contact-card-grid">{contacts.map((contact) => <article className="contact-card" key={contact.id}>
-        <div className="contact-avatar">{contact.displayName?.slice(0, 1) ?? "?"}</div><div className="contact-card-main"><h2>{contact.displayName ?? "Unnamed contact"}</h2>
-          <p>{contact.jobTitle ?? "No title"}</p><p className="company">{contact.companyName ?? "No company"}</p><div className="contact-card-details"><span>{contactEmail(contact)}</span><span>{contactPhone(contact)}</span></div></div>
-        <button type="button" className="contact-card-menu" aria-label={`More actions for ${contact.displayName ?? "contact"}`}><MoreHorizontal size={18} /></button></article>)}
-        {!contacts.length && <div className="contacts-notice">No contacts found.</div>}</div>}
-  </section>;
+
+  return <nav className="contacts-letter-index" style={{ "--contacts-table-background": background } as CSSProperties} aria-label="Contact alphabet index">
+    <div className="contacts-index-menu" ref={indexMenuRef}>
+      <button className="contacts-index-menu-trigger" type="button" title="Choose index field" aria-label="Choose alphabet index field" aria-haspopup="menu" aria-expanded={indexMenuOpen} onClick={() => setIndexMenuOpen((current) => !current)}><EllipsisVertical size={15} /></button>
+      {indexMenuOpen && <div className="contacts-index-menu-popup" role="menu">
+        {contactIndexFields.map(({ id, label }) => <button type="button" role="menuitemradio" aria-checked={id === field} key={id} onClick={() => { onFieldChange(id); setIndexMenuOpen(false); }}>
+          <span>{id === field && <Check size={12} />}</span>{label}
+        </button>)}
+      </div>}
+    </div>
+    <div className="contacts-letter-buttons">
+      {contactIndexLetters.map((letter) => <button type="button" key={letter} onClick={() => onLetterSelect(letter)} aria-label={`Scroll to contacts beginning with ${letter}`}>{letter}</button>)}
+    </div>
+  </nav>;
 }
 
 function ThemeFamilySelect({ families, value, onChange }: { families: readonly ThemeFamily[]; value: string; onChange: (familyId: string) => void }) {
