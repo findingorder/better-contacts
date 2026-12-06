@@ -1,0 +1,117 @@
+//! The local HTTP server the window talks to: the same `/auth/*` and `/api/*` endpoints the React client has always
+//! used, plus the bundled client files. It listens on the loopback interface only.
+
+use std::sync::Arc;
+
+use axum::body::Bytes;
+use axum::extract::State;
+use axum::http::{header, Method, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post, put};
+use axum::{Json, Router};
+use serde_json::{json, Value};
+use tauri::AppHandle;
+
+use crate::auth::{self, Auth};
+use crate::graph::Graph;
+use crate::{contacts, settings};
+
+#[derive(Clone)]
+pub struct AppState {
+    pub app: AppHandle,
+    pub auth: Arc<Auth>,
+    pub graph: Graph,
+}
+
+#[derive(Debug)]
+pub enum ApiError {
+    NotSignedIn,
+    BadRequest(&'static str),
+    /// Microsoft Graph answered with an error status.
+    Graph { status: StatusCode, body: String },
+    /// A Graph failure reported to the client with a specific status and message.
+    Failed(StatusCode, &'static str),
+    Internal(String),
+}
+
+impl ApiError {
+    /// Reports a Graph error with Graph's own status and a friendly message, as the contact endpoints do.
+    pub fn graph_as(self, message: &'static str) -> Self {
+        match self {
+            ApiError::Graph { status, .. } if status == StatusCode::UNAUTHORIZED => ApiError::NotSignedIn,
+            ApiError::Graph { status, .. } => ApiError::Failed(status, message),
+            other => other,
+        }
+    }
+
+    pub fn is_graph_status(&self, expected: StatusCode) -> bool {
+        matches!(self, ApiError::Graph { status, .. } if *status == expected)
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let (status, message) = match self {
+            ApiError::NotSignedIn => (StatusCode::UNAUTHORIZED, "Not signed in".to_string()),
+            ApiError::Graph { status, .. } if status == StatusCode::UNAUTHORIZED => {
+                (StatusCode::UNAUTHORIZED, "Not signed in".to_string())
+            }
+            ApiError::Graph { status, body } => {
+                eprintln!("Graph API error {status}: {body}");
+                (StatusCode::INTERNAL_SERVER_ERROR, format!("Graph API error {status}: {body}"))
+            }
+            ApiError::BadRequest(message) => (StatusCode::BAD_REQUEST, message.to_string()),
+            ApiError::Failed(status, message) => (status, message.to_string()),
+            ApiError::Internal(message) => {
+                eprintln!("{message}");
+                (StatusCode::INTERNAL_SERVER_ERROR, message)
+            }
+        };
+        (status, Json(json!({ "error": message }))).into_response()
+    }
+}
+
+pub type ApiResult = Result<Response, ApiError>;
+
+pub fn json_body(body: &Bytes) -> Result<Value, ApiError> {
+    if body.is_empty() {
+        return Ok(Value::Object(Default::default()));
+    }
+    serde_json::from_slice(body).map_err(|_| ApiError::BadRequest("The request body is not valid JSON."))
+}
+
+pub fn no_store(value: Value) -> Response {
+    ([(header::CACHE_CONTROL, "no-store")], Json(value)).into_response()
+}
+
+async fn me(State(state): State<AppState>) -> ApiResult {
+    Ok(Json(state.graph.get("/me").await?).into_response())
+}
+
+/// Serves the client bundled into the app. Tauri falls back to `index.html` for client-side routes.
+async fn client_files(State(state): State<AppState>, method: Method, uri: Uri) -> Response {
+    let path = uri.path();
+    if (method != Method::GET && method != Method::HEAD) || path.starts_with("/api/") || path.starts_with("/auth/") {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": "Not found" }))).into_response();
+    }
+    match state.app.asset_resolver().get(path.to_string()) {
+        Some(asset) => ([(header::CONTENT_TYPE, asset.mime_type().to_string())], asset.bytes).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::io::Result<()> {
+    let router = Router::new()
+        .route("/auth/login", get(auth::login))
+        .route("/auth/callback", get(auth::callback))
+        .route("/auth/status", get(auth::status))
+        .route("/auth/logout", post(auth::logout))
+        .route("/api/me", get(me))
+        .route("/api/contacts", get(contacts::list))
+        .route("/api/contacts/{id}", get(contacts::details).patch(contacts::update))
+        .route("/api/contacts/{id}/favorite", put(contacts::set_favorite))
+        .route("/api/settings", get(settings::load).put(settings::save))
+        .fallback(client_files)
+        .with_state(state);
+    axum::serve(listener, router).await
+}

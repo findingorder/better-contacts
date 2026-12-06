@@ -1,0 +1,151 @@
+//! `/api/contacts`: the signed-in user's Outlook contacts, with favorites kept in an open extension on each contact.
+
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::{Method, StatusCode};
+use axum::response::IntoResponse;
+use axum::Json;
+use serde_json::{json, Map, Value};
+
+use crate::graph::GRAPH_BASE;
+use crate::server::{json_body, no_store, ApiError, ApiResult, AppState};
+
+const FAVORITE_EXTENSION: &str = "com.bettercontacts.favorite";
+const FAVORITE_EXTENSION_ID: &str = "Microsoft.OutlookServices.OpenTypeExtension.com.bettercontacts.favorite";
+const TEXT_FIELDS: &[&str] = &[
+    "displayName", "title", "givenName", "middleName", "surname", "generation", "initials", "nickName", "fileAs",
+    "yomiGivenName", "yomiSurname", "yomiCompanyName", "companyName", "jobTitle", "department", "profession",
+    "officeLocation", "businessHomePage", "assistantName", "manager", "spouseName", "personalNotes", "mobilePhone",
+];
+const STRING_LIST_FIELDS: &[&str] = &["businessPhones", "homePhones", "imAddresses", "categories", "children"];
+const ADDRESS_FIELDS: &[&str] = &["homeAddress", "businessAddress", "otherAddress"];
+const SINGLE_EMAIL_FIELDS: &[&str] = &["primaryEmailAddress", "secondaryEmailAddress", "tertiaryEmailAddress"];
+const ADDRESS_PARTS: &[&str] = &["street", "city", "state", "postalCode", "countryOrRegion"];
+
+fn contact_path(id: &str) -> Result<String, ApiError> {
+    if id.is_empty() || id == "." || id == ".." {
+        return Err(ApiError::BadRequest("Invalid contact ID."));
+    }
+    Ok(format!("/me/contacts/{}", urlencoding::encode(id)))
+}
+
+pub async fn list(State(state): State<AppState>) -> ApiResult {
+    let expand = urlencoding::encode(&format!("extensions($filter=id eq '{FAVORITE_EXTENSION_ID}')")).into_owned();
+    let mut next = Some(format!(
+        "/me/contacts?$top=200&$select=id,displayName,givenName,surname,companyName,jobTitle,emailAddresses,\
+         businessPhones,homePhones,mobilePhone&$orderby=displayName&$expand={expand}"
+    ));
+    let mut contacts = Vec::new();
+    while let Some(path) = next.take() {
+        let mut page = state.graph.get(&path).await?;
+        for mut contact in page["value"].as_array_mut().map(std::mem::take).unwrap_or_default() {
+            let Some(fields) = contact.as_object_mut() else { continue };
+            let favorite = fields
+                .remove("extensions")
+                .and_then(|extensions| extensions.as_array().cloned())
+                .is_some_and(|extensions| extensions.iter().any(|extension| extension["favorite"] == Value::Bool(true)));
+            fields.insert("favorite".into(), Value::Bool(favorite));
+            contacts.push(contact);
+        }
+        next = page["@odata.nextLink"].as_str().filter(|link| link.starts_with(GRAPH_BASE)).map(str::to_string);
+    }
+    Ok(Json(Value::Array(contacts)).into_response())
+}
+
+pub async fn details(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    let contact = state.graph.get(&contact_path(&id)?).await.map_err(|error| error.graph_as("Could not load the contact details."))?;
+    Ok(no_store(contact))
+}
+
+pub async fn update(State(state): State<AppState>, Path(id): Path<String>, body: Bytes) -> ApiResult {
+    let path = contact_path(&id)?;
+    let changes = contact_changes(json_body(&body)?).ok_or(ApiError::BadRequest("Invalid contact update."))?;
+    let saved = state
+        .graph
+        .send(Method::PATCH, &path, Some(&Value::Object(changes)))
+        .await
+        .map_err(|error| error.graph_as("Could not save the contact."))?;
+    Ok(no_store(saved))
+}
+
+pub async fn set_favorite(State(state): State<AppState>, Path(id): Path<String>, body: Bytes) -> ApiResult {
+    let extensions_path = format!("{}/extensions", contact_path(&id)?);
+    let favorite = match json_body(&body)? {
+        Value::Object(fields) if fields.len() == 1 => fields.get("favorite").and_then(Value::as_bool),
+        _ => None,
+    }
+    .ok_or(ApiError::BadRequest("Invalid favorite update."))?;
+    let extension_path = format!("{extensions_path}/{FAVORITE_EXTENSION_ID}");
+    let extension = json!({
+        "@odata.type": "#microsoft.graph.openTypeExtension",
+        "extensionName": FAVORITE_EXTENSION,
+        "favorite": favorite,
+    });
+
+    let graph = &state.graph;
+    let mut result = graph.send(Method::PATCH, &extension_path, Some(&extension)).await;
+    if result.as_ref().is_err_and(|error| error.is_graph_status(StatusCode::NOT_FOUND)) {
+        result = graph.send(Method::POST, &extensions_path, Some(&extension)).await;
+        // Another request may have created the extension in the meantime.
+        if result.as_ref().is_err_and(|error| error.is_graph_status(StatusCode::CONFLICT)) {
+            result = graph.send(Method::PATCH, &extension_path, Some(&extension)).await;
+        }
+    }
+    result.map_err(|error| error.graph_as("Could not update the favorite."))?;
+    Ok(no_store(json!({ "favorite": favorite })))
+}
+
+/// Accepts only the contact fields the editor may change, each with the right shape. Returns `None` if anything
+/// is unknown or malformed, or if there are no changes.
+fn contact_changes(body: Value) -> Option<Map<String, Value>> {
+    let Value::Object(input) = body else { return None };
+    if input.is_empty() {
+        return None;
+    }
+    let mut changes = Map::new();
+    for (field, value) in input {
+        let name = field.as_str();
+        let valid = if TEXT_FIELDS.contains(&name) {
+            (value.is_string() || value.is_null()).then_some(value)
+        } else if name == "birthday" {
+            match &value {
+                Value::Null => Some(value),
+                Value::String(date) if chrono::DateTime::parse_from_rfc3339(date).is_ok() => Some(value),
+                _ => None,
+            }
+        } else if ADDRESS_FIELDS.contains(&name) {
+            address(value)
+        } else if SINGLE_EMAIL_FIELDS.contains(&name) {
+            if value.is_null() { Some(value) } else { email(value) }
+        } else if name == "emailAddresses" {
+            match value {
+                Value::Array(items) => items.into_iter().map(email).collect::<Option<Vec<_>>>().map(Value::Array),
+                _ => None,
+            }
+        } else if STRING_LIST_FIELDS.contains(&name) {
+            value.as_array().is_some_and(|items| items.iter().all(Value::is_string)).then_some(value)
+        } else {
+            None
+        }?;
+        changes.insert(field, valid);
+    }
+    Some(changes)
+}
+
+fn address(value: Value) -> Option<Value> {
+    let fields = value.as_object()?;
+    let complete = fields.len() == ADDRESS_PARTS.len()
+        && ADDRESS_PARTS.iter().all(|part| fields.get(*part).is_some_and(Value::is_string));
+    complete.then_some(value)
+}
+
+/// An email address needs a non-blank address, which is saved trimmed.
+fn email(value: Value) -> Option<Value> {
+    let fields = value.as_object()?;
+    if fields.len() != 2 {
+        return None;
+    }
+    let name = fields.get("name").filter(|name| name.is_string() || name.is_null())?.clone();
+    let address = fields.get("address")?.as_str()?.trim();
+    (!address.is_empty()).then(|| json!({ "name": name, "address": address }))
+}

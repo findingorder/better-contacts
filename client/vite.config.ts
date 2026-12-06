@@ -18,8 +18,13 @@ export default defineConfig(({ command }) => {
         { find: /^@finding-order\/standard-layout$/, replacement: `${localLayoutRoot}/src/lib/index.ts` },
       ] : [],
     },
-    server: useLocalLayout ? {
-      fs: { allow: [fileURLToPath(new URL('..', import.meta.url)), localLayoutRoot] },
-    } : undefined,
+    // `npm run dev` runs this server inside Tauri; the app's Rust server (src-tauri) handles /api and /auth on 3001.
+    // The Host header is passed through so Microsoft sign-in returns to this port.
+    server: {
+      port: 5173,
+      strictPort: true,
+      proxy: { '/api': 'http://localhost:3001', '/auth': 'http://localhost:3001' },
+      ...(useLocalLayout ? { fs: { allow: [fileURLToPath(new URL('..', import.meta.url)), localLayoutRoot] } } : {}),
+    },
   }
 })

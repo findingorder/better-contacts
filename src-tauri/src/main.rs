@@ -1,28 +1,21 @@
-// Better Contacts desktop shell: starts the bundled Express server on a free loopback port, then shows it in a window.
-use std::net::TcpListener;
-use std::sync::Mutex;
+// Better Contacts desktop app: serves the contacts API and client from a loopback HTTP server inside this process
+// and shows it in a WebKitGTK window.
+mod auth;
+mod contacts;
+mod graph;
+mod server;
+mod settings;
 
-use tauri::path::BaseDirectory;
-use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
-use tauri_plugin_shell::process::{CommandChild, CommandEvent};
-use tauri_plugin_shell::ShellExt;
+use std::sync::Arc;
 
-struct Server(Mutex<Option<CommandChild>>);
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
-/// Entra accepts any port on a localhost redirect URI for desktop apps, so the app never needs a fixed port.
-fn free_port() -> std::io::Result<u16> {
-    Ok(TcpListener::bind("127.0.0.1:0")?.local_addr()?.port())
-}
-
-fn open_window(app: &AppHandle, port: u16) -> tauri::Result<()> {
-    let url = format!("http://localhost:{port}").parse().expect("valid loopback URL");
-    WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
-        .title("Better Contacts")
-        .inner_size(1280.0, 820.0)
-        .min_inner_size(720.0, 480.0)
-        .build()?;
-    Ok(())
-}
+/// In development the Vite dev server (devUrl) proxies `/api` and `/auth` here; see client/vite.config.ts.
+#[cfg(dev)]
+const SERVER_PORT: u16 = 3001;
+/// Packaged builds take any free port: Entra accepts any port on a localhost redirect URI for desktop apps.
+#[cfg(not(dev))]
+const SERVER_PORT: u16 = 0;
 
 fn main() {
     tauri::Builder::default()
@@ -32,55 +25,37 @@ fn main() {
                 let _ = window.set_focus();
             }
         }))
-        .plugin(tauri_plugin_shell::init())
         .setup(|app| {
-            let port = free_port()?;
-            let data_dir = app.path().app_data_dir()?;
-            let client_dir = app.path().resolve("client-dist", BaseDirectory::Resource)?;
-            let (mut events, child) = app
-                .shell()
-                .sidecar("better-contacts-server")?
-                .env("NODE_ENV", "production")
-                .env("PORT", port.to_string())
-                .env("BETTER_CONTACTS_DATA_DIR", data_dir)
-                .env("BETTER_CONTACTS_CLIENT_DIR", client_dir)
-                .spawn()?;
-            app.manage(Server(Mutex::new(Some(child))));
+            let listener = std::net::TcpListener::bind(("127.0.0.1", SERVER_PORT))?;
+            listener.set_nonblocking(true)?;
+            let port = listener.local_addr()?.port();
 
-            let handle = app.handle().clone();
+            let http = reqwest::Client::builder().user_agent("BetterContacts").build()?;
+            let auth = Arc::new(auth::Auth::new(app.path().app_data_dir()?, port, http.clone()));
+            let state = server::AppState { app: app.handle().clone(), graph: graph::Graph::new(http, auth.clone()), auth };
             tauri::async_runtime::spawn(async move {
-                let mut opened = false;
-                while let Some(event) = events.recv().await {
-                    match event {
-                        CommandEvent::Stdout(line) => {
-                            let text = String::from_utf8_lossy(&line);
-                            print!("{text}");
-                            if !opened && text.contains("listening on") {
-                                opened = true;
-                                if let Err(error) = open_window(&handle, port) {
-                                    eprintln!("Could not open the Better Contacts window: {error}");
-                                    handle.exit(1);
-                                }
-                            }
-                        }
-                        CommandEvent::Stderr(line) => eprint!("{}", String::from_utf8_lossy(&line)),
-                        CommandEvent::Terminated(status) => {
-                            eprintln!("The Better Contacts server stopped: {status:?}");
-                            handle.exit(1);
-                        }
-                        _ => {}
-                    }
+                let result = match tokio::net::TcpListener::from_std(listener) {
+                    Ok(listener) => server::serve(listener, state).await,
+                    Err(error) => Err(error),
+                };
+                if let Err(error) = result {
+                    eprintln!("The Better Contacts server stopped: {error}");
+                    std::process::exit(1);
                 }
             });
+
+            let url = if cfg!(dev) {
+                WebviewUrl::App("index.html".into())
+            } else {
+                WebviewUrl::External(format!("http://localhost:{port}").parse()?)
+            };
+            WebviewWindowBuilder::new(app, "main", url)
+                .title("Better Contacts")
+                .inner_size(1280.0, 820.0)
+                .min_inner_size(720.0, 480.0)
+                .build()?;
             Ok(())
         })
-        .build(tauri::generate_context!())
-        .expect("error while starting Better Contacts")
-        .run(|app, event| {
-            if let RunEvent::Exit = event {
-                if let Some(child) = app.state::<Server>().0.lock().unwrap().take() {
-                    let _ = child.kill();
-                }
-            }
-        });
+        .run(tauri::generate_context!())
+        .expect("error while starting Better Contacts");
 }

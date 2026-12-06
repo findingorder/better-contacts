@@ -7,16 +7,12 @@
   "author": "Finding Order Software LLC",
   "license": "UNLICENSED",
   "scripts": {
-    "dev": "npm --prefix server run dev",
-    "build": "npm --prefix client run build && npm --prefix server run build",
-    "start": "npm --prefix server run start",
-    "sidecar": "npm --prefix client run build && node scripts/build-server-sidecar.mjs",
-    "desktop": "tauri build --no-bundle && ./src-tauri/target/release/better-contacts",
+    "dev": "tauri dev",
+    "build": "tauri build --no-bundle",
     "dist:appimage": "tauri build --bundles appimage",
     "tauri": "tauri"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.13.0",
-    "esbuild": "^0.28.2"
+    "@tauri-apps/cli": "^2.13.0"
   }
 }
