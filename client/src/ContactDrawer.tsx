@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Plus, Star, X } from "lucide-react";
-import { fetchContact, updateContact, updateContactFavorite, type Contact, type ContactAddress, type ContactChanges, type ContactDetails, type ContactEmailAddress } from "./api";
+import { createContact, fetchContact, updateContact, updateContactFavorite, type Contact, type ContactAddress, type ContactChanges, type ContactDetails, type ContactEmailAddress } from "./api";
 import type { AvatarColor } from "./avatarPalette";
 import { ContactAvatar } from "./ContactAvatar";
+import { emptyDetails, newContactId } from "./newContact";
 
 type TextField = {
   [Key in keyof ContactChanges]-?: ContactChanges[Key] extends string | null | undefined ? Key : never;
@@ -20,6 +21,15 @@ const addressFields = [["homeAddress", "Home address"], ["businessAddress", "Wor
 const postalFields = [["street", "Street"], ["city", "City"], ["state", "State or province"], ["postalCode", "Postal code"], ["countryOrRegion", "Country or region"]] as const;
 const emailSlots = [["primaryEmailAddress", "Primary email"], ["secondaryEmailAddress", "Secondary email"], ["tertiaryEmailAddress", "Tertiary email"]] as const;
 const emptyChanges: ContactChanges = {};
+
+
+/** Outlook lists contacts by display name, so a new contact gets one from its name, company, or email. */
+function withDisplayName(contact: ContactChanges): ContactChanges {
+  if (contact.displayName?.trim()) return contact;
+  const name = [contact.givenName, contact.middleName, contact.surname].map((part) => part?.trim()).filter(Boolean).join(" ");
+  const displayName = name || contact.companyName?.trim() || contact.emailAddresses?.[0]?.address || null;
+  return displayName ? { ...contact, displayName } : contact;
+}
 const emptyEmail: ContactEmailAddress = { name: "", address: "" };
 
 function completeAddress(address?: ContactAddress | null): ContactAddress {
@@ -63,11 +73,12 @@ function errorMessage(error: unknown, fallback: string) {
   return error instanceof Error && error.message !== "Failed to fetch" ? error.message : fallback;
 }
 
-export function ContactDrawer({ contact, avatarColor, onClose, onSaved, onFavoriteSaved, onUnauthenticated }: {
+export function ContactDrawer({ contact, avatarColor, onClose, onSaved, onCreated, onFavoriteSaved, onUnauthenticated }: {
   contact?: Contact;
   avatarColor?: AvatarColor;
   onClose: () => void;
   onSaved: (contact: ContactDetails) => void;
+  onCreated: (contact: ContactDetails) => void;
   onFavoriteSaved: (id: string, favorite: boolean) => void;
   onUnauthenticated: () => void;
 }) {
@@ -106,6 +117,12 @@ export function ContactDrawer({ contact, avatarColor, onClose, onSaved, onFavori
     saving.current = true;
     setSavingId(details.id);
     try {
+      if (details.id === newContactId) {
+        const created = await createContact(withDisplayName(draft));
+        changeDraft(newContactId, emptyChanges);
+        onCreated(created);
+        return undefined;
+      }
       // Outlook can regenerate the display name when another property changes.
       const updated = await updateContact(details.id, {
         ...(details.displayName != null ? { displayName: details.displayName } : {}),
@@ -124,7 +141,8 @@ export function ContactDrawer({ contact, avatarColor, onClose, onSaved, onFavori
 
   const personName = contact.displayName?.trim()
     || [contact.givenName?.trim(), contact.surname?.trim()].filter(Boolean).join(" ");
-  const drawerTitle = personName || contact.companyName?.trim() || "Unnamed contact";
+  const isNew = contact.id === newContactId;
+  const drawerTitle = isNew ? "New contact" : personName || contact.companyName?.trim() || "Unnamed contact";
   const favorite = pendingFavorite?.id === contact.id ? pendingFavorite.favorite : contact.favorite === true;
 
   async function toggleFavorite(id: string, nextFavorite: boolean) {
@@ -149,11 +167,11 @@ export function ContactDrawer({ contact, avatarColor, onClose, onSaved, onFavori
   }}>
     <div className="contact-drawer-header">
       <div className="contact-drawer-heading">
-        {avatarColor && <ContactAvatar contact={contact} color={avatarColor} />}
+        {avatarColor && !isNew && <ContactAvatar contact={contact} color={avatarColor} />}
         <h2 id="contact-drawer-title" tabIndex={-1} ref={headingRef}>{drawerTitle}</h2>
-        <button type="button" className="contact-drawer-favorite" aria-label="Favorite contact" aria-pressed={favorite}
+        {!isNew && <button type="button" className="contact-drawer-favorite" aria-label="Favorite contact" aria-pressed={favorite}
           title={favorite ? "Remove from favorites" : "Add to favorites"} aria-disabled={pendingFavorite != null}
-          onClick={() => void toggleFavorite(contact.id, !favorite)}><Star size={17} aria-hidden="true" /></button>
+          onClick={() => void toggleFavorite(contact.id, !favorite)}><Star size={17} aria-hidden="true" /></button>}
       </div>
       <button type="button" className="contact-drawer-close" aria-label="Close contact details" onClick={closeDrawer}><X size={19} /></button>
     </div>
@@ -173,7 +191,8 @@ function ContactEditor({ contact, changes, saving, canSave, onChange, onSave, on
   onSave: (details: ContactDetails, draft: ContactChanges) => Promise<ContactDetails | undefined>;
   onUnauthenticated: () => void;
 }) {
-  const [details, setDetails] = useState<ContactDetails>();
+  const isNew = contact.id === newContactId;
+  const [details, setDetails] = useState<ContactDetails | undefined>(isNew ? emptyDetails : undefined);
   const [loadError, setLoadError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
   const [saveError, setSaveError] = useState<string>();
@@ -181,6 +200,7 @@ function ContactEditor({ contact, changes, saving, canSave, onChange, onSave, on
   const fieldsRef = useRef<HTMLFieldSetElement>(null);
 
   useEffect(() => {
+    if (isNew) return;
     const controller = new AbortController();
     setLoadError(undefined);
     fetchContact(contact.id, controller.signal).then((result) => {
@@ -191,7 +211,7 @@ function ContactEditor({ contact, changes, saving, canSave, onChange, onSave, on
       else setLoadError(errorMessage(error, "Could not load the contact details."));
     });
     return () => controller.abort();
-  }, [contact, attempt, onUnauthenticated]);
+  }, [contact, attempt, isNew, onUnauthenticated]);
 
   if (!details) return <div className="contact-drawer-message">
     {loadError ? <><p role="alert">{loadError}</p><button type="button" onClick={() => setAttempt((value) => value + 1)}>Try again</button></>
@@ -317,7 +337,7 @@ function ContactEditor({ contact, changes, saving, canSave, onChange, onSave, on
             setSaveError(undefined);
             fieldsRef.current?.focus({ preventScroll: true });
           }}>Undo Changes</button>
-          <button type="submit" disabled={!canSave}>{saving ? "Saving…" : "Save changes"}</button>
+          <button type="submit" disabled={!canSave}>{saving ? "Saving…" : isNew ? "Create contact" : "Save changes"}</button>
         </footer>
       </div>
     </div>}

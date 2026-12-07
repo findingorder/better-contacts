@@ -2,8 +2,8 @@ import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 type CardLayout = {
   count: number;
-  positions: Map<HTMLButtonElement, DOMRect>;
-  anchor?: { card: HTMLButtonElement; viewportTop: number };
+  positions: Map<HTMLElement, DOMRect>;
+  anchor?: { card: HTMLElement; viewportTop: number };
   drawerDismissed: boolean;
 };
 
@@ -14,7 +14,7 @@ export function cardRowGap(scrollport: HTMLElement) {
 export function updateCardSnapPadding(scrollport: HTMLElement, grid: HTMLElement) {
   const lastCard = grid.lastElementChild;
   // Allow the last row to align at the top without adding scroll space to short grids.
-  const padding = lastCard instanceof HTMLButtonElement && grid.offsetHeight > scrollport.clientHeight
+  const padding = lastCard instanceof HTMLElement && lastCard.classList.contains("contact-card") && grid.offsetHeight > scrollport.clientHeight
     ? Math.max(0, scrollport.clientHeight - lastCard.offsetHeight - cardRowGap(scrollport))
     : 0;
   scrollport.style.setProperty("--card-snap-padding", `${padding}px`);
@@ -47,7 +47,7 @@ function placeholderCountFor(grid: HTMLElement, selectedIndex: number, drawerLef
   return columnFits(selectedColumn) ? 0 : columns.length - selectedColumn;
 }
 
-function revealCard(scrollport: HTMLElement, cards: NodeListOf<HTMLButtonElement>, selected: HTMLButtonElement) {
+function revealCard(scrollport: HTMLElement, cards: NodeListOf<HTMLElement>, selected: HTMLElement) {
   const gap = cardRowGap(scrollport);
   const selectedTop = selected.offsetTop - gap;
   const minimumTop = selected.offsetTop + selected.offsetHeight + gap - scrollport.clientHeight;
@@ -62,7 +62,7 @@ function revealCard(scrollport: HTMLElement, cards: NodeListOf<HTMLButtonElement
 export function useCardDrawerLayout(scrollRef: RefObject<HTMLDivElement | null>, active: boolean, selectedIndex: number) {
   const [placeholderCount, setPlaceholderCount] = useState(0);
   const pendingLayout = useRef<CardLayout | undefined>(undefined);
-  const rearrangedCard = useRef<HTMLButtonElement | undefined>(undefined);
+  const rearrangedCard = useRef<HTMLElement | undefined>(undefined);
   const animations = useRef<Animation[]>([]);
 
   useLayoutEffect(() => () => {
@@ -88,7 +88,7 @@ export function useCardDrawerLayout(scrollRef: RefObject<HTMLDivElement | null>,
     animations.current = [];
 
     updateCardSnapPadding(scrollport, grid);
-    const cards = grid.querySelectorAll<HTMLButtonElement>(".contact-card");
+    const cards = grid.querySelectorAll<HTMLElement>(".contact-card");
     const viewport = scrollport.getBoundingClientRect();
     const selected = cards[selectedIndex];
     const oldSelection = previous.positions.get(selected);
@@ -128,7 +128,7 @@ export function useCardDrawerLayout(scrollRef: RefObject<HTMLDivElement | null>,
 
     const drawer = workspace.querySelector<HTMLElement>(".contact-drawer");
     const update = () => {
-      const cards = grid.querySelectorAll<HTMLButtonElement>(".contact-card");
+      const cards = grid.querySelectorAll<HTMLElement>(".contact-card");
       const selected = cards[selectedIndex];
       const viewport = scrollport.getBoundingClientRect();
       const selectedBounds = selected?.getBoundingClientRect();

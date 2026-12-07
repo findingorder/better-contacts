@@ -1,12 +1,8 @@
 // Better Contacts desktop app: serves the contacts API and client from a loopback HTTP server inside this process
 // and shows it in a WebKitGTK window.
-mod auth;
-mod contacts;
-mod graph;
-mod server;
-mod settings;
-
 use std::sync::Arc;
+
+use better_contacts::{auth, graph, server};
 
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
@@ -32,7 +28,7 @@ fn main() {
 
             let http = reqwest::Client::builder().user_agent("BetterContacts").build()?;
             let auth = Arc::new(auth::Auth::new(app.path().app_data_dir()?, port, http.clone()));
-            let state = server::AppState { app: app.handle().clone(), graph: graph::Graph::new(http, auth.clone()), auth };
+            let state = server::AppState { app: Some(app.handle().clone()), graph: graph::Graph::new(http, auth.clone()), auth };
             tauri::async_runtime::spawn(async move {
                 let result = match tokio::net::TcpListener::from_std(listener) {
                     Ok(listener) => server::serve(listener, state).await,

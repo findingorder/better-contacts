@@ -52,6 +52,61 @@ pub async fn list(State(state): State<AppState>) -> ApiResult {
     Ok(Json(Value::Array(contacts)).into_response())
 }
 
+/// Graph's full contact plus the `favorite` flag the list uses; new contacts are never favorites.
+fn new_contact(mut contact: Value) -> Value {
+    if let Some(fields) = contact.as_object_mut() {
+        fields.insert("favorite".into(), Value::Bool(false));
+    }
+    contact
+}
+
+pub async fn create(State(state): State<AppState>, body: Bytes) -> ApiResult {
+    let contact = contact_changes(json_body(&body)?).ok_or(ApiError::BadRequest("Invalid new contact."))?;
+    let created = state
+        .graph
+        .send(Method::POST, "/me/contacts", Some(&Value::Object(contact)))
+        .await
+        .map_err(|error| error.graph_as("Could not create the contact."))?;
+    Ok((StatusCode::CREATED, no_store(new_contact(created))).into_response())
+}
+
+pub async fn remove(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    state
+        .graph
+        .send(Method::DELETE, &contact_path(&id)?, None)
+        .await
+        .map_err(|error| error.graph_as("Could not delete the contact."))?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// Creates a copy of a contact from every field the editor can write. Favorites and photos are not copied.
+pub async fn duplicate(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    let original = state
+        .graph
+        .get(&contact_path(&id)?)
+        .await
+        .map_err(|error| error.graph_as("Could not load the contact to duplicate."))?;
+    let copy: Map<String, Value> = original
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(field, value)| is_writable(field) && !value.is_null())
+        .map(|(field, value)| (field.clone(), value.clone()))
+        .collect();
+    let created = state
+        .graph
+        .send(Method::POST, "/me/contacts", Some(&Value::Object(copy)))
+        .await
+        .map_err(|error| error.graph_as("Could not duplicate the contact."))?;
+    Ok((StatusCode::CREATED, no_store(new_contact(created))).into_response())
+}
+
+fn is_writable(field: &str) -> bool {
+    [TEXT_FIELDS, STRING_LIST_FIELDS, ADDRESS_FIELDS, SINGLE_EMAIL_FIELDS].iter().any(|fields| fields.contains(&field))
+        || field == "birthday"
+        || field == "emailAddresses"
+}
+
 pub async fn details(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     let contact = state.graph.get(&contact_path(&id)?).await.map_err(|error| error.graph_as("Could not load the contact details."))?;
     Ok(no_store(contact))

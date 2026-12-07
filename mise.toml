@@ -1,0 +1,7 @@
+[tasks.dev]
+description = "Run Better Contacts in a browser at http://localhost:5173 (Ctrl+C to stop)"
+run = "npm run web"
+
+[tasks.build]
+description = "Build the AppImage into src-tauri/target/release/bundle/appimage/"
+run = "npm run dist:appimage"

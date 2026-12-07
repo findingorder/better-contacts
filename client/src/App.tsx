@@ -1,16 +1,18 @@
-import { createContext, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Ref } from "react";
-import { Check, ChevronDown, Contact as ContactIcon, EllipsisVertical, Funnel, LayoutGrid, Link2, List, Palette, Plus, RotateCcw, Search, Settings, Star, UserRound } from "lucide-react";
+import { createContext, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type Ref } from "react";
+import { Check, ChevronDown, Contact as ContactIcon, Copy, EllipsisVertical, Funnel, LayoutGrid, Link2, List, Palette, Plus, RotateCcw, Search, Settings, SquarePen, Star, Trash2, UserRound, X } from "lucide-react";
 import { AllCommunityModule, ModuleRegistry, type ColDef, type GridApi } from "ag-grid-community";
 import { AgGridReact, type CustomCellRendererProps } from "ag-grid-react";
 import { Sidebar, StandardLayout, ThemeToggle, resolveTheme, themeForMode, useThemeFamilyPreference, useThemePreference, type ActivityItem, type ThemeFamily, type ThemeMode, type WorkbenchTab } from "@finding-order/standard-layout";
 import { AuthGate, AuthProvider, useAuth } from "@finding-order/standard-layout/auth/client";
 import "@finding-order/standard-layout/style.css";
-import { fetchContacts, fetchSettings, saveSettings, type Contact } from "./api";
+import { deleteContact, duplicateContact, fetchContacts, fetchSettings, saveSettings, updateContactFavorite, type Contact, type ContactDetails } from "./api";
 import { assignAvatarColors, createAvatarPalette, requestAvatarPalette, type AvatarColor } from "./avatarPalette";
 import { cardRowGap, updateCardSnapPadding, useCardDrawerLayout } from "./cardDrawerLayout";
 import { ContactAvatar } from "./ContactAvatar";
 import { AccountSettings } from "./AccountSettings";
 import { ContactDrawer } from "./ContactDrawer";
+import { newContact } from "./newContact";
+import { ConfirmDialog, ContextMenu, type ContextMenuItem } from "./ContactMenus";
 import { betterContactsThemeFamilies, createTableLinkedThemeFamily, isTableLinkedTheme, tableLinkedThemeIds } from "./themes";
 import { blendHex, defaultTablePreferences, resolveTablePalette, resolveTableTheme, tableThemeFamilies, type FOTableOverrides, type FOTablePreferences } from "./tableThemes";
 
@@ -21,6 +23,9 @@ type SettingsPage = "appearance" | "account";
 type ContactIndexField = "firstName" | "lastName" | "company";
 type IndexedCard = { contact: Contact; letter: string };
 type ContactScrollAnchor = { firstContactId: string; visibleSelectedId?: string };
+/** Asks the contact view to select and scroll to a contact; a new object each time, even for the same contact. */
+type RevealRequest = { id: string };
+type ContactMenuRequest = { x: number; y: number; contactId: string | null };
 type ContactViewHandle = {
   getViewState: () => { selectedId: string | null; anchor?: ContactScrollAnchor };
   clearSelection: () => void;
@@ -41,6 +46,15 @@ const windowsAccentColors = [
   { name: "Crimson", value: "#a4262c" }, { name: "Magenta", value: "#c239b3" }, { name: "Purple", value: "#8764b8" },
   { name: "Dark purple", value: "#5c2d91" }, { name: "Slate", value: "#69797e" }, { name: "Charcoal", value: "#4c4a48" },
 ];
+
+function contactName(contact: Contact) {
+  return contact.displayName?.trim() || [contact.givenName?.trim(), contact.surname?.trim()].filter(Boolean).join(" ")
+    || contact.companyName?.trim() || "Unnamed contact";
+}
+
+function errorMessage(error: unknown, fallback: string) {
+  return error instanceof Error && error.message !== "Failed to fetch" ? error.message : fallback;
+}
 
 function displayValue(value: unknown) { return typeof value === "string" ? value.trim() : value == null ? "" : String(value); }
 function contactEmail(contact: Contact) { return displayValue(contact.emailAddresses.find((email) => email.address?.trim())?.address); }
@@ -143,6 +157,12 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
   const [tablePreferences, setTablePreferences] = useState<FOTablePreferences>(defaultTablePreferences);
   const [settingsReady, setSettingsReady] = useState(false);
   const [settingsLoading, setSettingsLoading] = useState(true);
+  const [creatingContact, setCreatingContact] = useState(false);
+  const [contactMenu, setContactMenu] = useState<{ x: number; y: number; contact?: Contact }>();
+  const [pendingDelete, setPendingDelete] = useState<{ contact: Contact; busy: boolean; error?: string }>();
+  const [actionError, setActionError] = useState<string>();
+  const [revealRequest, setRevealRequest] = useState<RevealRequest>();
+  const duplicating = useRef(false);
   const contactGridTheme = useMemo(() => resolveTableTheme(tablePreferences, mode, accentColor), [accentColor, mode, tablePreferences]);
   const contactTablePalette = useMemo(() => resolveTablePalette(tablePreferences, mode, accentColor), [accentColor, mode, tablePreferences]);
   const effectiveThemeFamily = useMemo(() => isTableLinkedTheme(themeFamily.id)
@@ -240,7 +260,102 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
 
   function selectContact(id: string | null) {
     setSelectedContactId(id);
-    if (id !== null) setLastSelectedContactId(id);
+    if (id !== null) {
+      setLastSelectedContactId(id);
+      setCreatingContact(false);
+    }
+  }
+
+  function closeDrawer() {
+    if (creatingContact) setCreatingContact(false);
+    else { contactViewRef.current?.clearSelection(); selectContact(null); }
+  }
+
+  function revealContact(id: string) {
+    selectContact(id);
+    setRevealRequest({ id });
+  }
+
+  function reportActionError(error: unknown, fallback: string) {
+    if (error instanceof Error && error.message === "UNAUTHENTICATED") markUnauthenticated();
+    else setActionError(errorMessage(error, fallback));
+  }
+
+  function openNewContact() {
+    contactViewRef.current?.clearSelection();
+    setSelectedContactId(null);
+    setActionError(undefined);
+    setCreatingContact(true);
+  }
+
+  /** Adds a contact the server just created and opens it, making sure the current filters show it. */
+  function showAddedContact(contact: ContactDetails) {
+    setContacts((current) => [...current, contact]);
+    if (query && !matchesContactSearch(contact, query)) setSearch("");
+    if (favoritesOnly && !contact.favorite) setFavoritesOnly(false);
+    revealContact(contact.id);
+  }
+
+  async function duplicate(contact: Contact) {
+    if (duplicating.current) return;
+    duplicating.current = true;
+    setActionError(undefined);
+    try {
+      showAddedContact(await duplicateContact(contact.id));
+    } catch (caughtError) {
+      reportActionError(caughtError, "Could not duplicate the contact. Try again.");
+    } finally {
+      duplicating.current = false;
+    }
+  }
+
+  async function toggleFavorite(contact: Contact) {
+    setActionError(undefined);
+    try {
+      const { favorite } = await updateContactFavorite(contact.id, !contact.favorite);
+      setContacts((current) => current.map((entry) => entry.id === contact.id ? { ...entry, favorite } : entry));
+    } catch (caughtError) {
+      reportActionError(caughtError, "Could not update the favorite. Try again.");
+    }
+  }
+
+  function requestDelete(contact: Contact) {
+    setActionError(undefined);
+    setPendingDelete({ contact, busy: false });
+  }
+
+  async function confirmDelete() {
+    if (!pendingDelete || pendingDelete.busy) return;
+    const { contact } = pendingDelete;
+    setPendingDelete({ contact, busy: true });
+    try {
+      await deleteContact(contact.id);
+      setContacts((current) => current.filter((entry) => entry.id !== contact.id));
+      if (selectedContactId === contact.id) { contactViewRef.current?.clearSelection(); selectContact(null); }
+      if (lastSelectedContactId === contact.id) setLastSelectedContactId(null);
+      setPendingDelete(undefined);
+    } catch (caughtError) {
+      if (caughtError instanceof Error && caughtError.message === "UNAUTHENTICATED") {
+        setPendingDelete(undefined);
+        markUnauthenticated();
+      } else setPendingDelete({ contact, busy: false, error: errorMessage(caughtError, "Could not delete the contact. Try again.") });
+    }
+  }
+
+  function openContactMenu({ x, y, contactId }: ContactMenuRequest) {
+    const contact = contactId == null ? undefined : contacts.find(({ id }) => id === contactId);
+    setContactMenu({ x, y, contact });
+  }
+
+  function contactMenuItems(contact?: Contact): ContextMenuItem[] {
+    if (!contact) return [{ id: "new", label: "New contact", icon: <Plus size={14} />, onSelect: openNewContact }];
+    return [
+      { id: "open", label: "Open", icon: <SquarePen size={14} />, onSelect: () => revealContact(contact.id) },
+      { id: "favorite", label: contact.favorite ? "Remove from favorites" : "Add to favorites", icon: <Star size={14} />, onSelect: () => void toggleFavorite(contact) },
+      "separator",
+      { id: "duplicate", label: "Duplicate", icon: <Copy size={14} />, onSelect: () => void duplicate(contact) },
+      { id: "delete", label: "Delete…", icon: <Trash2 size={14} />, danger: true, onSelect: () => requestDelete(contact) },
+    ];
   }
 
   function changeSearch(value: string) {
@@ -266,6 +381,20 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
     }
     setActiveView(id);
   }
+
+  useEffect(() => {
+    if (!selectedContact || pendingDelete || contactMenu) return;
+    const contact = selectedContact;
+    function deleteSelected(event: KeyboardEvent) {
+      if (event.key !== "Delete" || event.defaultPrevented) return;
+      if ((event.target as HTMLElement).closest?.("input, textarea, select, [contenteditable], dialog")) return;
+      event.preventDefault();
+      setActionError(undefined);
+      setPendingDelete({ contact, busy: false });
+    }
+    window.addEventListener("keydown", deleteSelected);
+    return () => window.removeEventListener("keydown", deleteSelected);
+  }, [contactMenu, pendingDelete, selectedContact]);
 
   useEffect(() => {
     setLoading(true);
@@ -335,9 +464,19 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
           indexedCards={matchingCards} avatarColors={avatarColors} showFavorites={contacts.some((contact) => contact.favorite)}
           gridTheme={contactGridTheme} tableBackground={contactTablePalette.background} selectedBackground={contactTablePalette.selectedBackground}
           indexField={indexField} onIndexFieldChange={setIndexField} scrollAnchor={scrollAnchor}
-          selectedContactId={selectedContact?.id ?? null} lastSelectedContactId={lastSelectedContactId} onSelectedContactChange={selectContact} />}
-      <ContactDrawer contact={selectedContact} avatarColor={selectedContact && avatarColors.get(selectedContact.id)} onUnauthenticated={markUnauthenticated}
-        onClose={() => { contactViewRef.current?.clearSelection(); selectContact(null); }}
+          selectedContactId={selectedContact?.id ?? null} lastSelectedContactId={lastSelectedContactId} onSelectedContactChange={selectContact}
+          revealRequest={revealRequest} onContactMenu={openContactMenu} onDuplicate={(contact) => void duplicate(contact)} onDelete={requestDelete} />}
+      {actionError && !isSettings && <div className="contacts-action-error" role="alert">
+        <span>{actionError}</span>
+        <button type="button" aria-label="Dismiss" onClick={() => setActionError(undefined)}><X size={14} /></button>
+      </div>}
+      {contactMenu && <ContextMenu x={contactMenu.x} y={contactMenu.y} items={contactMenuItems(contactMenu.contact)}
+        label={contactMenu.contact ? `Actions for ${contactName(contactMenu.contact)}` : "Contacts"} onClose={() => setContactMenu(undefined)} />}
+      {pendingDelete && <ConfirmDialog title={`Delete ${contactName(pendingDelete.contact)}?`}
+        message="This deletes the contact from your Microsoft account." confirmLabel="Delete" busyLabel="Deleting…"
+        busy={pendingDelete.busy} error={pendingDelete.error} onConfirm={() => void confirmDelete()} onCancel={() => setPendingDelete(undefined)} />}
+      <ContactDrawer contact={isSettings ? undefined : creatingContact ? newContact : selectedContact} avatarColor={selectedContact && avatarColors.get(selectedContact.id)} onUnauthenticated={markUnauthenticated}
+        onClose={closeDrawer} onCreated={showAddedContact}
         onFavoriteSaved={(id, favorite) => setContacts((current) => current.map((contact) => contact.id === id ? { ...contact, favorite } : contact))}
         onSaved={(updated) => setContacts((current) => current.map((contact) => contact.id === updated.id ? { ...contact, ...updated } : contact))} />
     </div>,
@@ -351,7 +490,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
       leftSidebarOpen={isSettings}
       leftSidebarWidth={sidebarWidth} onLeftSidebarWidthChange={setSidebarWidth}
       tabs={[panel]} activeTabId={activeView} onTabChange={selectActivity}
-      editorToolbar={isSettings ? undefined : <ContactsToolbar selectedRowColor={contactTablePalette.selectedBackground} search={search}
+      editorToolbar={isSettings ? undefined : <ContactsToolbar selectedRowColor={contactTablePalette.selectedBackground} search={search} onNewContact={openNewContact}
         onSearchChange={changeSearch} favoritesOnly={favoritesOnly} onToggleFavorites={toggleFavorites} />}
       accentColor={accentColor} theme={effectiveTheme} minSidebarWidth={180} maxSidebarWidth={440}
       style={isTableLinkedTheme(themeFamily.id) ? { "--fo-canvas": effectiveTheme.colors?.["activityBar.background"] } as CSSProperties : undefined}
@@ -364,15 +503,16 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
   );
 }
 
-function ContactsToolbar({ selectedRowColor, search, onSearchChange, favoritesOnly, onToggleFavorites }: {
+function ContactsToolbar({ selectedRowColor, search, onNewContact, onSearchChange, favoritesOnly, onToggleFavorites }: {
   selectedRowColor: string;
+  onNewContact: () => void;
   search: string;
   onSearchChange: (value: string) => void;
   favoritesOnly: boolean;
   onToggleFavorites: () => void;
 }) {
   return <div className="contacts-toolbar">
-    <button className="contacts-new-button" style={{ "--contacts-selected-row": selectedRowColor } as CSSProperties} type="button" title="New contact" aria-label="New contact"><span className="contacts-new-icon"><ContactIcon size={17} /><span className="contacts-new-badge"><Plus size={8} strokeWidth={2.5} /></span></span><span>New contact</span></button>
+    <button className="contacts-new-button" style={{ "--contacts-selected-row": selectedRowColor } as CSSProperties} type="button" title="New contact" aria-label="New contact" onClick={onNewContact}><span className="contacts-new-icon"><ContactIcon size={17} /><span className="contacts-new-badge"><Plus size={8} strokeWidth={2.5} /></span></span><span>New contact</span></button>
     <ContactsSearch value={search} onChange={onSearchChange} />
     <button className="contacts-icon-button contacts-favorites-button" type="button" title="Favorites" aria-label="Favorites"
       aria-pressed={favoritesOnly} onClick={onToggleFavorites}>
@@ -437,10 +577,10 @@ function SettingsNavigation({ page, onPageChange }: { page: SettingsPage; onPage
 }
 
 function findContactCard(scrollport: HTMLElement, id: string) {
-  return scrollport.querySelector<HTMLButtonElement>(`[data-contact-id="${CSS.escape(id)}"]`);
+  return scrollport.querySelector<HTMLElement>(`[data-contact-id="${CSS.escape(id)}"]`);
 }
 
-function ContactView({ ref, view, contacts, loading, error, indexedCards, avatarColors, showFavorites, gridTheme, tableBackground, selectedBackground, indexField, onIndexFieldChange, scrollAnchor, selectedContactId, lastSelectedContactId, onSelectedContactChange }: {
+function ContactView({ ref, view, contacts, loading, error, indexedCards, avatarColors, showFavorites, gridTheme, tableBackground, selectedBackground, indexField, onIndexFieldChange, scrollAnchor, selectedContactId, lastSelectedContactId, onSelectedContactChange, revealRequest, onContactMenu, onDuplicate, onDelete }: {
   ref: Ref<ContactViewHandle>;
   view: View;
   contacts: Contact[];
@@ -458,6 +598,10 @@ function ContactView({ ref, view, contacts, loading, error, indexedCards, avatar
   selectedContactId: string | null;
   lastSelectedContactId: string | null;
   onSelectedContactChange: (id: string | null) => void;
+  revealRequest?: RevealRequest;
+  onContactMenu: (request: ContactMenuRequest) => void;
+  onDuplicate: (contact: Contact) => void;
+  onDelete: (contact: Contact) => void;
 }) {
   const gridRef = useRef<AgGridReact<Contact>>(null);
   const readyGridRef = useRef<GridApi<Contact>>(null);
@@ -689,8 +833,42 @@ function ContactView({ ref, view, contacts, loading, error, indexedCards, avatar
     if (targetRowIndex != null) api.ensureIndexVisible(targetRowIndex, "top");
   }
 
-  return <section className="contacts-view">
-    {loading ? <div className="contacts-notice">Loading contacts…</div> : error ? <div className="contacts-notice error">{error}</div> : <>
+  useEffect(() => {
+    if (!revealRequest) return;
+    // Wait a frame so the grid has the contact's row after a contact is added.
+    const frame = window.requestAnimationFrame(() => {
+      const api = gridRef.current?.api;
+      const node = api && !api.isDestroyed() ? api.getRowNode(revealRequest.id) : undefined;
+      if (api && node) {
+        node.setSelected(true, true);
+        api.ensureNodeVisible(node);
+      }
+      const scrollport = cardsScrollRef.current;
+      if (scrollport) findContactCard(scrollport, revealRequest.id)?.scrollIntoView({ block: "nearest" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [revealRequest]);
+
+  function requestContactMenu(event: ReactMouseEvent<HTMLElement>) {
+    const target = event.target as HTMLElement;
+    // Text fields keep the browser's own menu for copy and paste.
+    if (target.closest("input, textarea")) return;
+    event.preventDefault();
+    if (target.closest(".contacts-letter-index, .ag-header")) return;
+    const contactId = target.closest<HTMLElement>("[data-contact-id]")?.dataset.contactId
+      ?? target.closest("[row-id]")?.getAttribute("row-id") ?? null;
+    // The keyboard's menu key reports no pointer position, so open the menu beside the focused contact.
+    const bounds = target.getBoundingClientRect();
+    const fromKeyboard = event.clientX === 0 && event.clientY === 0;
+    onContactMenu({
+      x: fromKeyboard ? bounds.left + Math.min(24, bounds.width / 2) : event.clientX,
+      y: fromKeyboard ? bounds.top + Math.min(24, bounds.height / 2) : event.clientY,
+      contactId,
+    });
+  }
+
+  return <section className="contacts-view" onContextMenu={requestContactMenu}>
+    {loading ? <div className="contacts-loading" role="status" aria-label="Loading contacts"><span className="contacts-spinner" aria-hidden="true" /></div> : error ? <div className="contacts-notice error">{error}</div> : <>
       {view === "list" ? <div className="contacts-grid-shell" data-scrolling={isScrolling}>
         <ContactAvatarContext.Provider value={avatarContext}>
           <AgGridReact ref={gridRef} className="contact-grid" columnDefs={indexedContactColumns} defaultColDef={{ resizable: true, sortable: true, minWidth: 100 }} rowData={contacts} theme={gridTheme} cellSelection={false} suppressCellFocus rowSelection={{ mode: "singleRow", checkboxes: false, enableClickSelection: true }}
@@ -722,10 +900,15 @@ function ContactView({ ref, view, contacts, loading, error, indexedCards, avatar
             const name = contact.displayName ?? "Unnamed contact";
             const selected = selectedContactId === contact.id;
             const color = avatarColors.get(contact.id);
-            return <button type="button" className="contact-card" key={contact.id} data-contact-id={contact.id} data-index-letter={letter}
+            return <div role="button" tabIndex={0} className="contact-card" key={contact.id} data-contact-id={contact.id} data-index-letter={letter}
               data-last-selected={!selected && contact.id === lastSelectedContactId ? true : undefined}
               aria-label={name} aria-description={contact.favorite ? "Favorite contact" : undefined} aria-pressed={selected}
-              onClick={(event) => onSelectedContactChange(selected && (event.ctrlKey || event.metaKey || event.detail === 0) ? null : contact.id)}>
+              onClick={(event) => onSelectedContactChange(selected && (event.ctrlKey || event.metaKey) ? null : contact.id)}
+              onKeyDown={(event) => {
+                if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
+                event.preventDefault();
+                onSelectedContactChange(selected ? null : contact.id);
+              }}>
               {color && <ContactAvatar contact={contact} color={color} />}
               <span className="contact-card-main">
                 <span className="contact-card-heading">
@@ -736,7 +919,13 @@ function ContactView({ ref, view, contacts, loading, error, indexedCards, avatar
                 <span className="contact-card-company">{contact.companyName ?? "No company"}</span>
                 <span className="contact-card-details"><span>{contactEmail(contact)}</span><span>{contactPhone(contact)}</span></span>
               </span>
-            </button>;
+              <span className="contact-card-actions">
+                <button type="button" title="Duplicate" aria-label={`Duplicate ${name}`}
+                  onClick={(event) => { event.stopPropagation(); onDuplicate(contact); }}><Copy size={14} aria-hidden="true" /></button>
+                <button type="button" className="danger" title="Delete" aria-label={`Delete ${name}`}
+                  onClick={(event) => { event.stopPropagation(); onDelete(contact); }}><Trash2 size={14} aria-hidden="true" /></button>
+              </span>
+            </div>;
           })}
           {!contacts.length && <div className="contacts-notice">No contacts found.</div>}
         </div>

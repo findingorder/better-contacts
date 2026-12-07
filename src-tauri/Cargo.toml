@@ -3,6 +3,7 @@ name = "better-contacts"
 version = "0.1.0"
 description = "Browse and edit your Microsoft 365 and Outlook.com contacts"
 edition = "2021"
+default-run = "better-contacts"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -11,7 +12,7 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 tauri-plugin-single-instance = "2"
 axum = "0.8"
-tokio = { version = "1", features = ["net", "sync"] }
+tokio = { version = "1", features = ["net", "sync", "macros", "rt-multi-thread"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "http2"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

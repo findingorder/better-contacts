@@ -101,6 +101,27 @@ export async function updateContact(id: string, changes: ContactChanges): Promis
   return contactResponse(response, "Could not save the contact. Check the details and try again.");
 }
 
+export async function createContact(contact: ContactChanges): Promise<ContactDetails> {
+  const response = await fetch("/api/contacts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(contact),
+  });
+  return contactResponse(response, "Could not create the contact. Check the details and try again.");
+}
+
+export async function duplicateContact(id: string): Promise<ContactDetails> {
+  const response = await fetch(`/api/contacts/${encodeURIComponent(id)}/duplicate`, { method: "POST" });
+  return contactResponse(response, "Could not duplicate the contact. Try again.");
+}
+
+export async function deleteContact(id: string): Promise<void> {
+  const response = await fetch(`/api/contacts/${encodeURIComponent(id)}`, { method: "DELETE" });
+  if (response.status === 401) throw new Error("UNAUTHENTICATED");
+  // Already gone is as good as deleted.
+  if (!response.ok && response.status !== 404) throw new Error("Could not delete the contact. Try again.");
+}
+
 export async function updateContactFavorite(id: string, favorite: boolean): Promise<{ favorite: boolean }> {
   const response = await fetch(`/api/contacts/${encodeURIComponent(id)}/favorite`, {
     method: "PUT",

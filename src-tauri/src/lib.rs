@@ -1,0 +1,7 @@
+//! The Better Contacts server: Microsoft sign-in and the contacts API. The desktop app (`main.rs`) runs it inside
+//! its window process; the `web` binary runs it alone for testing in a browser.
+pub mod auth;
+mod contacts;
+pub mod graph;
+pub mod server;
+mod settings;

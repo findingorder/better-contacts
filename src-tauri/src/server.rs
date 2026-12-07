@@ -18,7 +18,8 @@ use crate::{contacts, settings};
 
 #[derive(Clone)]
 pub struct AppState {
-    pub app: AppHandle,
+    /// Serves the client bundled into the desktop app. `None` in browser mode, where Vite serves the client.
+    pub app: Option<AppHandle>,
     pub auth: Arc<Auth>,
     pub graph: Graph,
 }
@@ -94,7 +95,10 @@ async fn client_files(State(state): State<AppState>, method: Method, uri: Uri) -
     if (method != Method::GET && method != Method::HEAD) || path.starts_with("/api/") || path.starts_with("/auth/") {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "Not found" }))).into_response();
     }
-    match state.app.asset_resolver().get(path.to_string()) {
+    let Some(app) = &state.app else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match app.asset_resolver().get(path.to_string()) {
         Some(asset) => ([(header::CONTENT_TYPE, asset.mime_type().to_string())], asset.bytes).into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
@@ -107,8 +111,9 @@ pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::i
         .route("/auth/status", get(auth::status))
         .route("/auth/logout", post(auth::logout))
         .route("/api/me", get(me))
-        .route("/api/contacts", get(contacts::list))
-        .route("/api/contacts/{id}", get(contacts::details).patch(contacts::update))
+        .route("/api/contacts", get(contacts::list).post(contacts::create))
+        .route("/api/contacts/{id}", get(contacts::details).patch(contacts::update).delete(contacts::remove))
+        .route("/api/contacts/{id}/duplicate", post(contacts::duplicate))
         .route("/api/contacts/{id}/favorite", put(contacts::set_favorite))
         .route("/api/settings", get(settings::load).put(settings::save))
         .fallback(client_files)

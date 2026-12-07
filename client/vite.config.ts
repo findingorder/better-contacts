@@ -23,7 +23,10 @@ export default defineConfig(({ command }) => {
     server: {
       port: 5173,
       strictPort: true,
-      proxy: { '/api': 'http://localhost:3001', '/auth': 'http://localhost:3001' },
+      proxy: {
+        '/api': { target: 'http://localhost:3001', changeOrigin: false },
+        '/auth': { target: 'http://localhost:3001', changeOrigin: false },
+      },
       ...(useLocalLayout ? { fs: { allow: [fileURLToPath(new URL('..', import.meta.url)), localLayoutRoot] } } : {}),
     },
   }

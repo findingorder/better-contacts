@@ -14,9 +14,18 @@ sudo apt install build-essential curl file libwebkit2gtk-4.1-dev libssl-dev liba
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 npm install
 npm --prefix client install
+curl https://mise.run | sh   # optional: for `mise run dev` and `mise run build`
 ```
 
-## Development
+## Testing in a browser
+
+```sh
+mise run dev        # or: npm run web
+```
+
+This is the fastest way to try changes. Open <http://localhost:5173> in your browser. The Rust server runs without the app window on port 3001, and Vite serves the client with hot module replacement, so client changes appear immediately. After changing Rust code, stop the command with Ctrl+C and run it again. Browser mode uses the desktop app's data folder, so both share one Microsoft sign-in.
+
+## Development in the app window
 
 ```sh
 npm run dev
@@ -29,8 +38,8 @@ When a sibling `../fo-standard-layout` checkout is present, development mode res
 ## Building
 
 ```sh
-npm run build            # src-tauri/target/release/better-contacts
-npm run dist:appimage    # src-tauri/target/release/bundle/appimage/Better Contacts_<version>_amd64.AppImage
+mise run build           # or: npm run dist:appimage → src-tauri/target/release/bundle/appimage/Better Contacts_<version>_amd64.AppImage
+npm run build            # the app binary only: src-tauri/target/release/better-contacts
 ```
 
 Release builds embed the client and serve it from a free loopback port.
