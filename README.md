@@ -59,6 +59,18 @@ The app ships with its own Microsoft Entra client ID, set in `src-tauri/src/auth
 
 To use a different app registration, or to restrict sign-in to one tenant, set the `AZURE_CLIENT_ID` and `AZURE_TENANT_ID` environment variables before starting the app.
 
+## AI model
+
+Features that need a large language model use the user's own Claude (Anthropic) or ChatGPT (OpenAI) account. In **Settings → AI model** the user picks a provider, pastes an API key, and chooses a model. Both providers require an API key for third-party apps: a Claude Pro/Max or ChatGPT Plus/Pro subscription does not include API access. Keys come from console.anthropic.com (Settings → API keys) or platform.openai.com (API keys).
+
+Keys are saved in `language-model.json` in the app's data folder, readable by the owner only. They are never stored in the Microsoft account and never returned to the client. The Rust server (`src-tauri/src/llm.rs`) calls the providers directly:
+
+- `GET /api/llm` and `PUT /api/llm`: the chosen provider, whether each provider has a key (with its last four characters), and the model
+- `GET /api/llm/models?provider=anthropic|openai`: the models the saved key can use
+- `POST /api/llm/chat` with `{ system?, messages: [{ role, content }] }`: one reply from the chosen provider. In the client, call `chatWithLanguageModel()` from `client/src/api.ts`.
+
+Claude requests use the Messages API with `claude-opus-5-5` by default, and turn on Anthropic's server-side refusal fallback for models that support it. ChatGPT requests use the Chat Completions API with the model the user picks.
+
 ## App icon
 
 The desktop icon is the same lucide `Contact` icon used for the window logo and favicon, drawn in blue (`src-tauri/icons/app-icon.svg`). To regenerate the icon files after changing the SVG, run `npx tauri icon src-tauri/icons/app-icon.svg`, then delete the generated `android/`, `ios/`, `Square*.png`, and `StoreLogo.png`.

@@ -221,6 +221,30 @@ button { cursor: pointer; }
 .account-actions button:disabled { opacity: .65; cursor: default; }
 .account-note { font-size: 12px; line-height: 1.5; opacity: .8; }
 :is(.settings-navigation, .account-settings) :is(input, button, a):focus-visible { outline: 1px solid var(--fo-accent); outline-offset: 1px; }
+.ai-settings { max-width: 560px; }
+.ai-provider-choice { display: grid; gap: 8px; margin: 0 0 18px; padding: 0; border: 0; }
+.ai-provider-choice legend, .ai-field > span { margin-bottom: 6px; color: var(--fo-text-strong); font-size: 12px; font-weight: 500; }
+.ai-provider-option { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--fo-border); border-radius: 6px; background: var(--fo-editor); cursor: pointer; }
+.ai-provider-option:has(input:checked) { border-color: var(--fo-accent); background: var(--fo-selection); }
+.ai-provider-option strong { color: var(--fo-text-strong); font-weight: 600; }
+.ai-provider-company { font-size: 12px; opacity: .75; }
+.ai-provider-badge { margin-left: auto; padding: 2px 8px; border-radius: 10px; color: var(--fo-text-strong); background: var(--fo-hover); font-size: 11px; }
+.ai-account-form { margin-bottom: 28px; }
+.ai-settings .ai-key-status { margin-bottom: 12px; }
+.ai-field { display: grid; margin-bottom: 14px; }
+.ai-field input, .ai-compose textarea { width: 100%; padding: 7px 9px; border: 1px solid var(--fo-border); border-radius: 4px; color: var(--fo-text-strong); background: var(--fo-editor); font: inherit; }
+.ai-compose textarea { margin-bottom: 8px; resize: vertical; }
+.ai-settings .ai-message { font-size: 12px; }
+.ai-settings .ai-message-error { color: var(--fo-error, #d9534f); }
+.ai-conversation { padding-top: 20px; border-top: 1px solid var(--fo-border); }
+.ai-conversation h3 { margin: 0 0 8px; color: var(--fo-text-strong); font-size: 14px; font-weight: 500; }
+.ai-transcript { display: grid; gap: 10px; margin: 0 0 14px; padding: 0; list-style: none; }
+.ai-turn { padding: 10px 12px; border: 1px solid var(--fo-border); border-radius: 6px; background: var(--fo-editor); }
+.ai-turn-user { background: var(--fo-selection); }
+.ai-turn-speaker { display: block; margin-bottom: 4px; color: var(--fo-text-strong); font-size: 11px; font-weight: 600; }
+.ai-settings .ai-turn p { margin: 0; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ai-turn-waiting p { opacity: .7; }
+.ai-settings :is(textarea, input[type="radio"]):focus-visible { outline: 1px solid var(--fo-accent); outline-offset: 1px; }
 .contacts-auth-screen.fo-auth-screen { --fo-auth-bg: var(--fo-status-background, var(--fo-editor)); --fo-auth-panel: var(--fo-sidebar); --fo-auth-border: var(--fo-editor-group-border, var(--fo-border)); --fo-auth-text: var(--fo-editor-foreground, var(--fo-text)); }
 .contacts-auth-hint { grid-column: 1 / -1; margin: 0; color: var(--fo-auth-text); font-size: 12px; line-height: 1.5; text-align: center; opacity: .8; }
 .contacts-setting-label { margin-bottom: 11px; color: var(--fo-text); font-size: 12px; font-weight: 600; }

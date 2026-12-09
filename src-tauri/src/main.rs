@@ -2,7 +2,7 @@
 // and shows it in a WebKitGTK window.
 use std::sync::Arc;
 
-use better_contacts::{auth, graph, server};
+use better_contacts::{auth, graph, llm, server};
 
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
@@ -27,8 +27,11 @@ fn main() {
             let port = listener.local_addr()?.port();
 
             let http = reqwest::Client::builder().user_agent("BetterContacts").build()?;
-            let auth = Arc::new(auth::Auth::new(app.path().app_data_dir()?, port, http.clone()));
-            let state = server::AppState { app: Some(app.handle().clone()), graph: graph::Graph::new(http, auth.clone()), auth };
+            let data_dir = app.path().app_data_dir()?;
+            let auth = Arc::new(auth::Auth::new(data_dir.clone(), port, http.clone()));
+            let llm = Arc::new(llm::Llm::new(data_dir, http.clone()));
+            let state =
+                server::AppState { app: Some(app.handle().clone()), graph: graph::Graph::new(http, auth.clone()), auth, llm };
             tauri::async_runtime::spawn(async move {
                 let result = match tokio::net::TcpListener::from_std(listener) {
                     Ok(listener) => server::serve(listener, state).await,

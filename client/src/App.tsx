@@ -10,6 +10,7 @@ import { assignAvatarColors, createAvatarPalette, requestAvatarPalette, type Ava
 import { cardRowGap, updateCardSnapPadding, useCardDrawerLayout } from "./cardDrawerLayout";
 import { ContactAvatar } from "./ContactAvatar";
 import { AccountSettings } from "./AccountSettings";
+import { AiSettings } from "./AiSettings";
 import { ContactDrawer } from "./ContactDrawer";
 import { newContact } from "./newContact";
 import { ConfirmDialog, ContextMenu, type ContextMenuItem } from "./ContactMenus";
@@ -19,7 +20,7 @@ import { blendHex, defaultTablePreferences, resolveTablePalette, resolveTableThe
 ModuleRegistry.registerModules([AllCommunityModule]);
 
 type View = "list" | "cards";
-type SettingsPage = "appearance" | "account";
+type SettingsPage = "appearance" | "ai" | "account";
 type ContactIndexField = "firstName" | "lastName" | "company";
 type IndexedCard = { contact: Contact; letter: string };
 type ContactScrollAnchor = { firstContactId: string; visibleSelectedId?: string };
@@ -459,6 +460,8 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
       {isSettings
         ? settingsPage === "account"
           ? <AccountSettings />
+          : settingsPage === "ai"
+          ? <AiSettings />
           : <SettingsView mode={mode} accentColor={accentColor} onAccentColorChange={setAccentColor} themeFamilies={betterContactsThemeFamilies} selectedThemeFamilyId={themeFamily.id} onThemeFamilyChange={changeThemeFamily} tablePreferences={tablePreferences} onTablePreferencesChange={setTablePreferences} />
         : <ContactView ref={contactViewRef} view={activeView} contacts={matchingContacts} loading={loading} error={error}
           indexedCards={matchingCards} avatarColors={avatarColors} showFavorites={contacts.some((contact) => contact.favorite)}
@@ -572,6 +575,7 @@ function ContactsSidebar({ contactCount }: { contactCount: number }) {
 function SettingsNavigation({ page, onPageChange }: { page: SettingsPage; onPageChange: (page: SettingsPage) => void }) {
   return <Sidebar title="Settings"><nav className="settings-navigation" aria-label="Settings groups">
     <button className="settings-navigation-link" type="button" aria-current={page === "appearance" ? "page" : undefined} onClick={() => onPageChange("appearance")}>Appearance</button>
+    <button className="settings-navigation-link" type="button" aria-current={page === "ai" ? "page" : undefined} onClick={() => onPageChange("ai")}>AI model</button>
     <button className="settings-navigation-link" type="button" aria-current={page === "account" ? "page" : undefined} onClick={() => onPageChange("account")}>Account</button>
   </nav></Sidebar>;
 }

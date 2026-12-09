@@ -145,3 +145,78 @@ export async function saveSettings(settings: UserSettings): Promise<void> {
   });
   if (!res.ok) throw new Error("Failed to save settings");
 }
+
+export type LanguageModelProvider = "anthropic" | "openai";
+
+export interface LanguageModelAccount {
+  configured: boolean;
+  /** The last characters of the saved key, such as "…a1b2". The key itself never leaves the server. */
+  keyHint: string | null;
+  model: string | null;
+}
+
+export interface LanguageModelSettings {
+  provider: LanguageModelProvider | null;
+  anthropic: LanguageModelAccount;
+  openai: LanguageModelAccount;
+}
+
+export interface LanguageModelChanges {
+  provider?: LanguageModelProvider;
+  /** `apiKey: ""` removes the saved key; `model: ""` returns to the provider's default. */
+  anthropic?: { apiKey?: string; model?: string };
+  openai?: { apiKey?: string; model?: string };
+}
+
+export interface LanguageModelOption {
+  id: string;
+  name: string;
+}
+
+export interface ChatTurn {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface ChatReply {
+  provider: LanguageModelProvider;
+  model: string;
+  text: string;
+  truncated: boolean;
+}
+
+async function languageModelResponse<T>(response: Response, failureMessage: string): Promise<T> {
+  if (response.ok) return response.json();
+  const body = await response.json().catch(() => undefined) as { error?: string } | undefined;
+  throw new Error(body?.error || failureMessage);
+}
+
+export async function fetchLanguageModelSettings(): Promise<LanguageModelSettings> {
+  return languageModelResponse(await fetch("/api/llm"), "Could not load the AI model settings.");
+}
+
+export async function saveLanguageModelSettings(changes: LanguageModelChanges): Promise<LanguageModelSettings> {
+  const response = await fetch("/api/llm", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(changes),
+  });
+  return languageModelResponse(response, "Could not save the AI model settings.");
+}
+
+export async function fetchLanguageModels(provider: LanguageModelProvider): Promise<LanguageModelOption[]> {
+  const response = await fetch(`/api/llm/models?provider=${provider}`);
+  const body = await languageModelResponse<{ models: LanguageModelOption[] }>(response, "Could not list the models.");
+  return body.models;
+}
+
+/** Sends the conversation so far to the chosen provider and returns its reply. */
+export async function chatWithLanguageModel(messages: ChatTurn[], system?: string, signal?: AbortSignal): Promise<ChatReply> {
+  const response = await fetch("/api/llm/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ system, messages }),
+    signal,
+  });
+  return languageModelResponse(response, "The AI model did not answer.");
+}

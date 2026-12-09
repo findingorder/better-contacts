@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use better_contacts::{auth::Auth, graph::Graph, server};
+use better_contacts::{auth::Auth, graph::Graph, llm::Llm, server};
 
 fn data_dir() -> PathBuf {
     let data_home = std::env::var_os("XDG_DATA_HOME")
@@ -21,7 +21,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     let http = reqwest::Client::builder().user_agent("BetterContacts").build()?;
     let auth = Arc::new(Auth::new(data_dir(), port, http.clone()));
-    let state = server::AppState { app: None, graph: Graph::new(http, auth.clone()), auth };
+    let llm = Arc::new(Llm::new(data_dir(), http.clone()));
+    let state = server::AppState { app: None, graph: Graph::new(http, auth.clone()), auth, llm };
     println!("Better Contacts server on http://localhost:{port}. Open http://localhost:5173 in a browser.");
     server::serve(listener, state).await?;
     Ok(())

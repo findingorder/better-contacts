@@ -14,6 +14,7 @@ use tauri::AppHandle;
 
 use crate::auth::{self, Auth};
 use crate::graph::Graph;
+use crate::llm::{self, Llm};
 use crate::{contacts, settings};
 
 #[derive(Clone)]
@@ -22,6 +23,8 @@ pub struct AppState {
     pub app: Option<AppHandle>,
     pub auth: Arc<Auth>,
     pub graph: Graph,
+    /// The user's own Claude or ChatGPT account.
+    pub llm: Arc<Llm>,
 }
 
 #[derive(Debug)]
@@ -32,6 +35,8 @@ pub enum ApiError {
     Graph { status: StatusCode, body: String },
     /// A Graph failure reported to the client with a specific status and message.
     Failed(StatusCode, &'static str),
+    /// A language model provider failed, with a message for the user.
+    Upstream(StatusCode, String),
     Internal(String),
 }
 
@@ -63,6 +68,7 @@ impl IntoResponse for ApiError {
             }
             ApiError::BadRequest(message) => (StatusCode::BAD_REQUEST, message.to_string()),
             ApiError::Failed(status, message) => (status, message.to_string()),
+            ApiError::Upstream(status, message) => (status, message),
             ApiError::Internal(message) => {
                 eprintln!("{message}");
                 (StatusCode::INTERNAL_SERVER_ERROR, message)
@@ -116,6 +122,9 @@ pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::i
         .route("/api/contacts/{id}/duplicate", post(contacts::duplicate))
         .route("/api/contacts/{id}/favorite", put(contacts::set_favorite))
         .route("/api/settings", get(settings::load).put(settings::save))
+        .route("/api/llm", get(llm::load).put(llm::save))
+        .route("/api/llm/models", get(llm::models))
+        .route("/api/llm/chat", post(llm::chat))
         .fallback(client_files)
         .with_state(state);
     axum::serve(listener, router).await

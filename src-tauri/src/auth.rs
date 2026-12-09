@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::Write;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -161,19 +160,7 @@ impl Auth {
     }
 
     fn save(&self, stored: &StoredSession) -> std::io::Result<()> {
-        let directory = self.store_path.parent().expect("sign-in file has a folder");
-        fs::create_dir_all(directory)?;
-        let temporary = self.store_path.with_extension("json.tmp");
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-            fs::set_permissions(directory, fs::Permissions::from_mode(0o700))?;
-            options.mode(0o600);
-        }
-        options.open(&temporary)?.write_all(&serde_json::to_vec(stored)?)?;
-        fs::rename(temporary, &self.store_path)
+        crate::storage::write_private(&self.store_path, &serde_json::to_vec(stored)?)
     }
 }
 
