@@ -131,6 +131,49 @@ export async function updateContactFavorite(id: string, favorite: boolean): Prom
   return contactResponse(response, "Could not update the favorite. Try again.");
 }
 
+/** A scan of a contact's business card, kept in the user's OneDrive app folder or, without OneDrive, the mailbox. */
+export interface CardScan {
+  id: string;
+  contentType: string;
+  added: string;
+  store: "oneDrive" | "mailbox";
+}
+
+function cardScansPath(contactId: string) {
+  return `/api/contacts/${encodeURIComponent(contactId)}/scans`;
+}
+
+/** The scan image, for an <img> source. */
+export function cardScanUrl(contactId: string, scanId: string) {
+  return `${cardScansPath(contactId)}/${encodeURIComponent(scanId)}`;
+}
+
+async function serverMessage(response: Response, fallback: string) {
+  const body = await response.json().catch(() => undefined) as { error?: unknown } | undefined;
+  return typeof body?.error === "string" && response.status < 500 ? body.error : fallback;
+}
+
+export async function fetchCardScans(contactId: string, signal: AbortSignal): Promise<CardScan[]> {
+  const response = await fetch(cardScansPath(contactId), { signal });
+  if (response.status === 401) throw new Error("UNAUTHENTICATED");
+  if (!response.ok) throw new Error("Could not load the card scans.");
+  return response.json();
+}
+
+/** Uploads a JPEG, PNG, or WebP image of at most 2.5 MB. */
+export async function addCardScan(contactId: string, image: Blob): Promise<CardScan> {
+  const response = await fetch(cardScansPath(contactId), { method: "POST", headers: { "Content-Type": image.type }, body: image });
+  if (response.status === 401) throw new Error("UNAUTHENTICATED");
+  if (!response.ok) throw new Error(await serverMessage(response, "Could not save the card scan. Try again."));
+  return response.json();
+}
+
+export async function deleteCardScan(contactId: string, scanId: string): Promise<void> {
+  const response = await fetch(cardScanUrl(contactId, scanId), { method: "DELETE" });
+  if (response.status === 401) throw new Error("UNAUTHENTICATED");
+  if (!response.ok && response.status !== 404) throw new Error("Could not delete the card scan. Try again.");
+}
+
 export async function fetchSettings(): Promise<UserSettings> {
   const res = await fetch("/api/settings");
   if (!res.ok) throw new Error("Failed to fetch settings");

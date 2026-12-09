@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Plus, Star, X } from "lucide-react";
 import { createContact, fetchContact, updateContact, updateContactFavorite, type Contact, type ContactAddress, type ContactChanges, type ContactDetails, type ContactEmailAddress } from "./api";
 import type { AvatarColor } from "./avatarPalette";
+import { CardScans } from "./CardScans";
 import { ContactAvatar } from "./ContactAvatar";
 import { emptyDetails, newContactId } from "./newContact";
 
@@ -264,6 +265,7 @@ function ContactEditor({ contact, changes, saving, canSave, onChange, onSave, on
   return <form className="contact-editor" onSubmit={submit}>
     <fieldset className="contact-editor-body" disabled={saving} tabIndex={-1} ref={fieldsRef}>
       <legend className="contact-editor-legend">Contact details</legend>
+      {!isNew && <CardScans contactId={contact.id} contactName={details.displayName?.trim() || "this contact"} onUnauthenticated={onUnauthenticated} />}
       <section className="contact-editor-group">
         <h3>Name</h3>
         <div className="contact-editor-fields">{nameFields.map(([key, label]) => textField(key, label))}</div>

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{header, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
@@ -15,7 +15,7 @@ use tauri::AppHandle;
 use crate::auth::{self, Auth};
 use crate::graph::Graph;
 use crate::llm::{self, Llm};
-use crate::{contacts, settings};
+use crate::{card_scans, contacts, settings};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -121,6 +121,11 @@ pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::i
         .route("/api/contacts/{id}", get(contacts::details).patch(contacts::update).delete(contacts::remove))
         .route("/api/contacts/{id}/duplicate", post(contacts::duplicate))
         .route("/api/contacts/{id}/favorite", put(contacts::set_favorite))
+        .route(
+            "/api/contacts/{id}/scans",
+            get(card_scans::list).post(card_scans::add).layer(DefaultBodyLimit::max(card_scans::MAX_SCAN_BYTES + 1)),
+        )
+        .route("/api/contacts/{id}/scans/{scan_id}", get(card_scans::image).delete(card_scans::remove))
         .route("/api/settings", get(settings::load).put(settings::save))
         .route("/api/llm", get(llm::load).put(llm::save))
         .route("/api/llm/models", get(llm::models))

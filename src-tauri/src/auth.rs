@@ -21,8 +21,10 @@ use crate::server::{ApiError, AppState};
 
 /// Better Contacts' own multi-tenant Entra app registration. Users never see or enter it.
 const BETTER_CONTACTS_CLIENT_ID: &str = "425356f9-aa68-4a92-aacb-b768fee3a8b9";
-const SCOPES: &str = "https://graph.microsoft.com/Contacts.ReadWrite https://graph.microsoft.com/Mail.Read \
-                      https://graph.microsoft.com/User.ReadWrite offline_access openid profile";
+/// Mail.ReadWrite and Files.ReadWrite.AppFolder keep business card scans in the mailbox or the app's OneDrive folder.
+const SCOPES: &str = "https://graph.microsoft.com/Contacts.ReadWrite https://graph.microsoft.com/Mail.ReadWrite \
+                      https://graph.microsoft.com/Files.ReadWrite.AppFolder https://graph.microsoft.com/User.ReadWrite \
+                      offline_access openid profile";
 /// Sign-ins not finished within this time are forgotten.
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// Access tokens this close to expiry are refreshed before use.

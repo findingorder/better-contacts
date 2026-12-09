@@ -1,4 +1,5 @@
 //! `/api/contacts`: the signed-in user's Outlook contacts, with favorites kept in an open extension on each contact.
+//! Card scans are in `card_scans`.
 
 use axum::body::Bytes;
 use axum::extract::{Path, State};
@@ -7,11 +8,11 @@ use axum::response::IntoResponse;
 use axum::Json;
 use serde_json::{json, Map, Value};
 
-use crate::graph::GRAPH_BASE;
+use crate::card_scans;
+use crate::graph::{Graph, GRAPH_BASE};
 use crate::server::{json_body, no_store, ApiError, ApiResult, AppState};
 
 const FAVORITE_EXTENSION: &str = "com.bettercontacts.favorite";
-const FAVORITE_EXTENSION_ID: &str = "Microsoft.OutlookServices.OpenTypeExtension.com.bettercontacts.favorite";
 const TEXT_FIELDS: &[&str] = &[
     "displayName", "title", "givenName", "middleName", "surname", "generation", "initials", "nickName", "fileAs",
     "yomiGivenName", "yomiSurname", "yomiCompanyName", "companyName", "jobTitle", "department", "profession",
@@ -22,7 +23,7 @@ const ADDRESS_FIELDS: &[&str] = &["homeAddress", "businessAddress", "otherAddres
 const SINGLE_EMAIL_FIELDS: &[&str] = &["primaryEmailAddress", "secondaryEmailAddress", "tertiaryEmailAddress"];
 const ADDRESS_PARTS: &[&str] = &["street", "city", "state", "postalCode", "countryOrRegion"];
 
-fn contact_path(id: &str) -> Result<String, ApiError> {
+pub(crate) fn contact_path(id: &str) -> Result<String, ApiError> {
     if id.is_empty() || id == "." || id == ".." {
         return Err(ApiError::BadRequest("Invalid contact ID."));
     }
@@ -30,7 +31,8 @@ fn contact_path(id: &str) -> Result<String, ApiError> {
 }
 
 pub async fn list(State(state): State<AppState>) -> ApiResult {
-    let expand = urlencoding::encode(&format!("extensions($filter=id eq '{FAVORITE_EXTENSION_ID}')")).into_owned();
+    let favorite_id = extension_id(FAVORITE_EXTENSION);
+    let expand = urlencoding::encode(&format!("extensions($filter=id eq '{favorite_id}')")).into_owned();
     let mut next = Some(format!(
         "/me/contacts?$top=200&$select=id,displayName,givenName,surname,companyName,jobTitle,emailAddresses,\
          businessPhones,homePhones,mobilePhone&$orderby=displayName&$expand={expand}"
@@ -71,15 +73,18 @@ pub async fn create(State(state): State<AppState>, body: Bytes) -> ApiResult {
 }
 
 pub async fn remove(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    let path = contact_path(&id)?;
+    // The scans would be left behind in OneDrive or the mailbox if the contact went first.
+    card_scans::delete_all(&state.graph, &id).await;
     state
         .graph
-        .send(Method::DELETE, &contact_path(&id)?, None)
+        .send(Method::DELETE, &path, None)
         .await
         .map_err(|error| error.graph_as("Could not delete the contact."))?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-/// Creates a copy of a contact from every field the editor can write. Favorites and photos are not copied.
+/// Creates a copy of a contact from every field the editor can write. Favorites, photos, and card scans are not copied.
 pub async fn duplicate(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     let original = state
         .graph
@@ -124,20 +129,39 @@ pub async fn update(State(state): State<AppState>, Path(id): Path<String>, body:
 }
 
 pub async fn set_favorite(State(state): State<AppState>, Path(id): Path<String>, body: Bytes) -> ApiResult {
-    let extensions_path = format!("{}/extensions", contact_path(&id)?);
     let favorite = match json_body(&body)? {
         Value::Object(fields) if fields.len() == 1 => fields.get("favorite").and_then(Value::as_bool),
         _ => None,
     }
     .ok_or(ApiError::BadRequest("Invalid favorite update."))?;
-    let extension_path = format!("{extensions_path}/{FAVORITE_EXTENSION_ID}");
-    let extension = json!({
-        "@odata.type": "#microsoft.graph.openTypeExtension",
-        "extensionName": FAVORITE_EXTENSION,
-        "favorite": favorite,
-    });
+    let mut fields = Map::new();
+    fields.insert("favorite".into(), Value::Bool(favorite));
+    save_extension(&state.graph, &id, FAVORITE_EXTENSION, fields)
+        .await
+        .map_err(|error| error.graph_as("Could not update the favorite."))?;
+    Ok(no_store(json!({ "favorite": favorite })))
+}
 
-    let graph = &state.graph;
+/// Graph's ID for the open extension named `name` on a contact.
+pub(crate) fn extension_id(name: &str) -> String {
+    format!("Microsoft.OutlookServices.OpenTypeExtension.{name}")
+}
+
+/// The URL path of a contact's open extension, which may not exist yet.
+pub(crate) fn extension_path(contact_id: &str, name: &str) -> Result<String, ApiError> {
+    Ok(format!("{}/extensions/{}", contact_path(contact_id)?, extension_id(name)))
+}
+
+/// Creates or updates the open extension `name` on a contact with `fields`.
+pub(crate) async fn save_extension(graph: &Graph, contact_id: &str, name: &str, fields: Map<String, Value>) -> Result<(), ApiError> {
+    let extensions_path = format!("{}/extensions", contact_path(contact_id)?);
+    let extension_path = extension_path(contact_id, name)?;
+    let mut extension = Map::new();
+    extension.insert("@odata.type".into(), json!("#microsoft.graph.openTypeExtension"));
+    extension.insert("extensionName".into(), json!(name));
+    extension.extend(fields);
+    let extension = Value::Object(extension);
+
     let mut result = graph.send(Method::PATCH, &extension_path, Some(&extension)).await;
     if result.as_ref().is_err_and(|error| error.is_graph_status(StatusCode::NOT_FOUND)) {
         result = graph.send(Method::POST, &extensions_path, Some(&extension)).await;
@@ -146,8 +170,7 @@ pub async fn set_favorite(State(state): State<AppState>, Path(id): Path<String>,
             result = graph.send(Method::PATCH, &extension_path, Some(&extension)).await;
         }
     }
-    result.map_err(|error| error.graph_as("Could not update the favorite."))?;
-    Ok(no_store(json!({ "favorite": favorite })))
+    result.map(|_| ())
 }
 
 /// Accepts only the contact fields the editor may change, each with the right shape. Returns `None` if anything

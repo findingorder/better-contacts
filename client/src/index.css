@@ -331,3 +331,28 @@ button { cursor: pointer; }
 .contacts-loading { display: grid; flex: 1; place-items: center; }
 .contacts-spinner { width: 44px; height: 44px; border: 4px solid color-mix(in srgb, var(--fo-muted) 30%, transparent); border-top-color: var(--fo-accent); border-radius: 50%; animation: contacts-spin 800ms linear infinite; }
 @keyframes contacts-spin { to { transform: rotate(360deg); } }
+
+/* Business card scans in the contact drawer. */
+.card-scans { margin: -4px -6px 0; padding: 4px 6px 0; border-radius: 6px; }
+.card-scans.dragging { outline: 2px dashed var(--fo-accent); outline-offset: 2px; }
+.card-scans-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.card-scans-message { margin: 0; color: var(--fo-muted); }
+.card-scans-message + .card-scans-message, .card-scans-grid + .card-scans-message { margin-top: 8px; }
+.card-scan { position: relative; aspect-ratio: 1.75; border: 1px solid var(--fo-border); border-radius: 6px; background: var(--fo-editor); overflow: hidden; }
+.contact-drawer .card-scan-image { width: 100%; height: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; cursor: zoom-in; }
+.card-scan-image img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.contact-drawer .card-scan-delete { position: absolute; right: 5px; bottom: 5px; padding: 5px; color: var(--fo-text); background: color-mix(in srgb, var(--fo-tabbar) 88%, transparent); opacity: .5; transition: opacity 120ms; }
+.card-scan:hover .card-scan-delete, .contact-drawer .card-scan-delete:focus-visible { opacity: 1; }
+.contact-drawer .card-scan-delete:not(:disabled):hover { color: var(--contacts-danger); }
+.card-scan-uploading { display: grid; place-items: center; }
+.card-scan-uploading .contacts-spinner { width: 28px; height: 28px; border-width: 3px; }
+.contact-drawer .card-scan-add { aspect-ratio: 1.75; flex-direction: column; gap: 4px; border-style: dashed; color: var(--fo-muted); background: transparent; }
+.contact-drawer .card-scan-add:not(:disabled):hover { color: var(--fo-text-strong); }
+.card-scan-add span:not(.card-scan-hint) { color: var(--fo-text-strong); font-weight: 600; }
+.card-scan-hint { font-size: 11px; }
+.card-scan-viewer { max-width: 94vw; max-height: 92vh; padding: 0; border: 0; border-radius: 6px; background: transparent; overflow: visible; }
+.card-scan-viewer::backdrop { background: rgb(0 0 0 / 75%); }
+.card-scan-viewer img { display: block; max-width: 94vw; max-height: 92vh; border-radius: 6px; background: #fff; box-shadow: 0 12px 40px rgb(0 0 0 / 45%); }
+.card-scan-viewer-close { position: absolute; top: 8px; right: 8px; display: inline-flex; padding: 6px; border: 0; border-radius: 50%; color: #fff; background: rgb(0 0 0 / 55%); cursor: pointer; }
+.card-scan-viewer-close:hover { background: rgb(0 0 0 / 75%); }
+.card-scan-viewer-close:focus-visible { outline: 2px solid var(--fo-accent); outline-offset: 2px; }

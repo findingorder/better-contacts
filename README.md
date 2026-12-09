@@ -55,7 +55,7 @@ The app ships with its own Microsoft Entra client ID, set in `src-tauri/src/auth
 - set **Supported account types** to accounts in any organizational directory and personal Microsoft accounts.
 - add a **Mobile and desktop applications** redirect URI on `localhost` with the path `/auth/callback`. Entra ignores the port on loopback redirect URIs, and the app sends `http://localhost:<port>/auth/callback`.
 - turn on **Allow public client flows**, with no client secret.
-- list the delegated Microsoft Graph permissions `Contacts.ReadWrite`, `Mail.Read`, and `User.ReadWrite`.
+- list the delegated Microsoft Graph permissions `Contacts.ReadWrite`, `Mail.ReadWrite`, `Files.ReadWrite.AppFolder`, and `User.ReadWrite`.
 
 To use a different app registration, or to restrict sign-in to one tenant, set the `AZURE_CLIENT_ID` and `AZURE_TENANT_ID` environment variables before starting the app.
 
@@ -70,6 +70,12 @@ Keys are saved in `language-model.json` in the app's data folder, readable by th
 - `POST /api/llm/chat` with `{ system?, messages: [{ role, content }] }`: one reply from the chosen provider. In the client, call `chatWithLanguageModel()` from `client/src/api.ts`.
 
 Claude requests use the Messages API with `claude-opus-5-5` by default, and turn on Anthropic's server-side refusal fallback for models that support it. ChatGPT requests use the Chat Completions API with the model the user picks.
+
+## Business card scans
+
+The contact drawer's **Business card** section holds scans of a contact's card. Outlook contacts have nowhere to keep them, so each scan is saved as a file in the user's OneDrive app folder (`Apps/Better Contacts/Card scans`). Accounts without OneDrive keep them instead as attachments on messages in a **Better Contacts card scans** mail folder, one message per scan. An open extension on the contact (`com.bettercontacts.cardScans`) lists its scans and where each one is. The client shrinks each image to at most 2400 pixels and re-encodes it as a JPEG, which also removes camera metadata such as location. Deleting a contact deletes its scans; duplicating one does not copy them.
+
+Users who signed in before scans were added are asked to sign in again once, to approve the new permissions.
 
 ## App icon
 
