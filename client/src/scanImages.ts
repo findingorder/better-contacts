@@ -56,13 +56,40 @@ export function isPdf(file: File) {
   return file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
 }
 
-/** Draws the first pages of a PDF, each at the size of a card scan. pdf.js is loaded only when a PDF is opened. */
-async function pdfPictures(file: File): Promise<Picture[]> {
+/** pdf.js is loaded only when a PDF is opened. */
+async function loadPdfjs() {
   const [pdfjs, { default: workerSrc }] = await Promise.all([
     import("pdfjs-dist"),
     import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
   ]);
   pdfjs.GlobalWorkerOptions.workerSrc = workerSrc;
+  return pdfjs;
+}
+
+/** A JPEG of a PDF's first page, at most `maxEdge` pixels on its long edge, for a thumbnail. */
+export async function pdfThumbnail(url: string, maxEdge: number): Promise<Blob> {
+  const pdfjs = await loadPdfjs();
+  const loading = pdfjs.getDocument({ url });
+  try {
+    const document = await loading.promise;
+    const page = await document.getPage(1);
+    const size = page.getViewport({ scale: 1 });
+    const viewport = page.getViewport({ scale: maxEdge / Math.max(size.width, size.height) });
+    const canvas = window.document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(viewport.width));
+    canvas.height = Math.max(1, Math.round(viewport.height));
+    await page.render({ canvas, viewport }).promise;
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.8));
+    if (!blob) throw new Error("Could not draw the thumbnail.");
+    return blob;
+  } finally {
+    void loading.destroy();
+  }
+}
+
+/** Draws the first pages of a PDF, each at the size of a card scan. */
+async function pdfPictures(file: File): Promise<Picture[]> {
+  const pdfjs = await loadPdfjs();
   const loading = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
   try {
     let document;

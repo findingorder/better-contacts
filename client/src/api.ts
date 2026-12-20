@@ -71,7 +71,11 @@ export interface UserSettings {
   tableUseAccentColor: boolean;
   tableCustomColor: string;
   tableTemperature: "warm" | "cool";
+  cardFileDialog: CardFileDialog;
 }
+
+/** How New contact from card chooses a file: the app's own picker with thumbnails, or the system file dialog. */
+export type CardFileDialog = "app" | "system";
 
 export async function fetchContacts(): Promise<Contact[]> {
   const res = await fetch("/api/contacts");
@@ -291,4 +295,62 @@ export async function readBusinessCard(images: Blob[], signal?: AbortSignal): Pr
   });
   if (response.status === 401) throw new Error("UNAUTHENTICATED");
   return languageModelResponse(response, "The AI model could not read the card.");
+}
+
+/** A folder the file picker starts from, such as Downloads or a mounted drive. */
+export interface FilePlace {
+  name: string;
+  path: string;
+}
+
+export interface FilePlaces {
+  places: FilePlace[];
+  drives: FilePlace[];
+  /** Where the picker opens the first time: Downloads, or the home folder. */
+  start: string | null;
+}
+
+export interface FolderEntry {
+  kind: "folder" | "pdf" | "image";
+  name: string;
+  path: string;
+  /** Milliseconds since 1970. */
+  modified: number;
+  size: number;
+}
+
+export interface FolderListing {
+  path: string;
+  /** The folders from the top of the drive or home folder down to this one. */
+  crumbs: FilePlace[];
+  /** Folders, PDFs, and JPEG, PNG and WebP images; hidden files are left out. */
+  entries: FolderEntry[];
+  /** True when the folder held more entries than were listed: the newest are kept. */
+  truncated: boolean;
+}
+
+export async function fetchFilePlaces(): Promise<FilePlaces> {
+  return languageModelResponse(await fetch("/api/files/places"), "Could not find your folders.");
+}
+
+export async function fetchFolder(path: string, signal?: AbortSignal): Promise<FolderListing> {
+  return languageModelResponse(await fetch(`/api/files/list?path=${encodeURIComponent(path)}`, { signal }), "Could not open the folder.");
+}
+
+/** The bytes of a PDF or image on this computer, for an <img> source or for reading the card. */
+export function fileContentUrl(path: string) {
+  return `/api/files/content?path=${encodeURIComponent(path)}`;
+}
+
+/** The operating system's thumbnail of a PDF or image. The modification time makes a changed file a new address. */
+export function fileThumbnailUrl(path: string, modified: number) {
+  return `/api/files/thumbnail?path=${encodeURIComponent(path)}&modified=${modified}`;
+}
+
+/** Reads a PDF or image on this computer as a File, as if it had been picked in the system file dialog. */
+export async function openLocalFile(entry: FolderEntry): Promise<File> {
+  const response = await fetch(fileContentUrl(entry.path));
+  if (!response.ok) await languageModelResponse(response, `Could not open ${entry.name}.`);
+  const blob = await response.blob();
+  return new File([blob], entry.name, { type: blob.type, lastModified: entry.modified });
 }

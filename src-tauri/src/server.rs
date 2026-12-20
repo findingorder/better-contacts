@@ -8,14 +8,14 @@ use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{header, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
-use axum::{Json, Router};
+use axum::{middleware, Json, Router};
 use serde_json::{json, Value};
 use tauri::AppHandle;
 
 use crate::auth::{self, Auth};
 use crate::graph::Graph;
 use crate::llm::{self, Llm};
-use crate::{card_reader, card_scans, contacts, settings};
+use crate::{card_reader, card_scans, contacts, files, settings, thumbnails};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -133,6 +133,15 @@ pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::i
         .route(
             "/api/llm/read-card",
             post(card_reader::read_card).layer(DefaultBodyLimit::max(card_reader::MAX_REQUEST_BYTES)),
+        )
+        .nest(
+            "/api/files",
+            Router::new()
+                .route("/places", get(files::places))
+                .route("/list", get(files::list))
+                .route("/content", get(files::content))
+                .route("/thumbnail", get(thumbnails::thumbnail))
+                .layer(middleware::from_fn(files::only_this_app)),
         )
         .fallback(client_files)
         .with_state(state);

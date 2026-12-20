@@ -5,13 +5,15 @@ import { AgGridReact, type CustomCellRendererProps } from "ag-grid-react";
 import { Sidebar, StandardLayout, ThemeToggle, resolveTheme, themeForMode, useThemeFamilyPreference, useThemePreference, type ActivityItem, type ThemeFamily, type ThemeMode, type WorkbenchTab } from "@finding-order/standard-layout";
 import { AuthGate, AuthProvider, useAuth } from "@finding-order/standard-layout/auth/client";
 import "@finding-order/standard-layout/style.css";
-import { deleteContact, duplicateContact, fetchContacts, fetchSettings, saveSettings, updateContactFavorite, type Contact, type ContactDetails } from "./api";
+import { deleteContact, duplicateContact, fetchContacts, fetchSettings, saveSettings, updateContactFavorite, type CardFileDialog, type Contact, type ContactDetails } from "./api";
 import { assignAvatarColors, createAvatarPalette, requestAvatarPalette, type AvatarColor } from "./avatarPalette";
 import { cardRowGap, updateCardSnapPadding, useCardDrawerLayout } from "./cardDrawerLayout";
 import { ContactAvatar } from "./ContactAvatar";
 import { AccountSettings } from "./AccountSettings";
 import { AiSettings } from "./AiSettings";
+import { CardSettings } from "./CardSettings";
 import { ContactDrawer } from "./ContactDrawer";
+import { FilePicker } from "./FilePicker";
 import { newContact, type CardImport } from "./newContact";
 import { ConfirmDialog, ContextMenu, type ContextMenuItem } from "./ContactMenus";
 import { betterContactsThemeFamilies, createTableLinkedThemeFamily, isTableLinkedTheme, tableLinkedThemeIds } from "./themes";
@@ -20,7 +22,7 @@ import { blendHex, defaultTablePreferences, resolveTablePalette, resolveTableThe
 ModuleRegistry.registerModules([AllCommunityModule]);
 
 type View = "list" | "cards";
-type SettingsPage = "appearance" | "ai" | "account";
+type SettingsPage = "appearance" | "cards" | "ai" | "account";
 type ContactIndexField = "firstName" | "lastName" | "company";
 type IndexedCard = { contact: Contact; letter: string };
 type ContactScrollAnchor = { firstContactId: string; visibleSelectedId?: string };
@@ -162,6 +164,8 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
   const [cardImport, setCardImport] = useState<CardImport>();
   const cardImportCount = useRef(0);
   const cardInputRef = useRef<HTMLInputElement>(null);
+  const [cardPickerOpen, setCardPickerOpen] = useState(false);
+  const [cardFileDialog, setCardFileDialog] = useState<CardFileDialog>("app");
   const [contactMenu, setContactMenu] = useState<{ x: number; y: number; contact?: Contact }>();
   const [pendingDelete, setPendingDelete] = useState<{ contact: Contact; busy: boolean; error?: string }>();
   const [actionError, setActionError] = useState<string>();
@@ -293,6 +297,12 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
     setCardImport(undefined);
   }
 
+  /** Asks for a business card scan, in the file dialog chosen in Settings → Business cards. */
+  function chooseCardFile() {
+    if (cardFileDialog === "system") cardInputRef.current?.click();
+    else setCardPickerOpen(true);
+  }
+
   /** Opens the new contact form filled in from a scanned business card. */
   function openNewContactFromCard(file: File) {
     openNewContact();
@@ -362,7 +372,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
   function contactMenuItems(contact?: Contact): ContextMenuItem[] {
     if (!contact) return [
       { id: "new", label: "New contact", icon: <Plus size={14} />, onSelect: openNewContact },
-      { id: "new-from-card", label: "New contact from card…", icon: <IdCard size={14} />, onSelect: () => cardInputRef.current?.click() },
+      { id: "new-from-card", label: "New contact from card…", icon: <IdCard size={14} />, onSelect: chooseCardFile },
     ];
     return [
       { id: "open", label: "Open", icon: <SquarePen size={14} />, onSelect: () => revealContact(contact.id) },
@@ -425,6 +435,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
   useEffect(() => {
     fetchSettings().then((settings) => {
       setAccentColor(settings.accentColor); setSidebarWidth(settings.leftSidebarWidth);
+      setCardFileDialog(settings.cardFileDialog === "system" ? "system" : "app");
       setTablePreferences({
         themeFamilyId: settings.tableThemeFamilyId,
         overrides: {
@@ -452,11 +463,12 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
         tableUseAccentColor: tablePreferences.overrides.useAccentColor,
         tableCustomColor: tablePreferences.overrides.customColor,
         tableTemperature: tablePreferences.overrides.temperature,
+        cardFileDialog,
       })
         .catch((caughtError) => console.error("Unable to save user settings", caughtError));
     }, 400);
     return () => window.clearTimeout(timeout);
-  }, [accentColor, settingsReady, sidebarWidth, tablePreferences]);
+  }, [accentColor, cardFileDialog, settingsReady, sidebarWidth, tablePreferences]);
 
   if (settingsLoading) return <div className={`contacts-startup ${mode}`} role="status">Loading contacts…</div>;
 
@@ -476,6 +488,8 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
           ? <AccountSettings />
           : settingsPage === "ai"
           ? <AiSettings />
+          : settingsPage === "cards"
+          ? <CardSettings fileDialog={cardFileDialog} onFileDialogChange={setCardFileDialog} />
           : <SettingsView mode={mode} accentColor={accentColor} onAccentColorChange={setAccentColor} themeFamilies={betterContactsThemeFamilies} selectedThemeFamilyId={themeFamily.id} onThemeFamilyChange={changeThemeFamily} tablePreferences={tablePreferences} onTablePreferencesChange={setTablePreferences} />
         : <ContactView ref={contactViewRef} view={activeView} contacts={matchingContacts} loading={loading} error={error}
           indexedCards={matchingCards} avatarColors={avatarColors} showFavorites={contacts.some((contact) => contact.favorite)}
@@ -497,6 +511,9 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
         event.target.value = "";
         if (file) openNewContactFromCard(file);
       }} />
+      {cardPickerOpen && <FilePicker onClose={() => setCardPickerOpen(false)}
+        onPick={(file) => { setCardPickerOpen(false); openNewContactFromCard(file); }}
+        onSystemDialog={() => { setCardPickerOpen(false); cardInputRef.current?.click(); }} />}
       <ContactDrawer contact={isSettings ? undefined : creatingContact ? newContact : selectedContact} cardImport={creatingContact ? cardImport : undefined} avatarColor={selectedContact && avatarColors.get(selectedContact.id)} onUnauthenticated={markUnauthenticated}
         onClose={closeDrawer} onCreated={showAddedContact}
         onFavoriteSaved={(id, favorite) => setContacts((current) => current.map((contact) => contact.id === id ? { ...contact, favorite } : contact))}
@@ -513,7 +530,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
       leftSidebarWidth={sidebarWidth} onLeftSidebarWidthChange={setSidebarWidth}
       tabs={[panel]} activeTabId={activeView} onTabChange={selectActivity}
       editorToolbar={isSettings ? undefined : <ContactsToolbar selectedRowColor={contactTablePalette.selectedBackground} search={search} onNewContact={openNewContact}
-        onNewContactFromCard={() => cardInputRef.current?.click()}
+        onNewContactFromCard={chooseCardFile}
         onSearchChange={changeSearch} favoritesOnly={favoritesOnly} onToggleFavorites={toggleFavorites} />}
       accentColor={accentColor} theme={effectiveTheme} minSidebarWidth={180} maxSidebarWidth={440}
       style={isTableLinkedTheme(themeFamily.id) ? { "--fo-canvas": effectiveTheme.colors?.["activityBar.background"] } as CSSProperties : undefined}
@@ -598,6 +615,7 @@ function ContactsSidebar({ contactCount }: { contactCount: number }) {
 function SettingsNavigation({ page, onPageChange }: { page: SettingsPage; onPageChange: (page: SettingsPage) => void }) {
   return <Sidebar title="Settings"><nav className="settings-navigation" aria-label="Settings groups">
     <button className="settings-navigation-link" type="button" aria-current={page === "appearance" ? "page" : undefined} onClick={() => onPageChange("appearance")}>Appearance</button>
+    <button className="settings-navigation-link" type="button" aria-current={page === "cards" ? "page" : undefined} onClick={() => onPageChange("cards")}>Business cards</button>
     <button className="settings-navigation-link" type="button" aria-current={page === "ai" ? "page" : undefined} onClick={() => onPageChange("ai")}>AI model</button>
     <button className="settings-navigation-link" type="button" aria-current={page === "account" ? "page" : undefined} onClick={() => onPageChange("account")}>Account</button>
   </nav></Sidebar>;

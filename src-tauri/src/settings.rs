@@ -1,4 +1,4 @@
-//! `/api/settings`: appearance preferences, stored in an open extension on the user's Microsoft account so they
+//! `/api/settings`: appearance and other preferences, stored in an open extension on the user's Microsoft account so they
 //! follow the user between computers.
 
 use axum::body::Bytes;
@@ -54,6 +54,8 @@ fn settings_from(candidate: &Value) -> Value {
         "tableUseAccentColor": flag("tableUseAccentColor", false),
         "tableCustomColor": color("tableCustomColor", "#a88952"),
         "tableTemperature": temperature,
+        // How New contact from card chooses a file: the app's own picker with thumbnails, or the system dialog.
+        "cardFileDialog": choice("cardFileDialog", &["app", "system"], "app"),
     })
 }
 
@@ -82,4 +84,16 @@ pub async fn save(State(state): State<AppState>, body: Bytes) -> ApiResult {
         }
     }
     Ok(Json(settings).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn card_file_dialog_defaults_to_the_app_picker() {
+        assert_eq!(defaults()["cardFileDialog"], "app");
+        assert_eq!(settings_from(&json!({ "cardFileDialog": "system" }))["cardFileDialog"], "system");
+        assert_eq!(settings_from(&json!({ "cardFileDialog": "zenity" }))["cardFileDialog"], "app");
+    }
 }
