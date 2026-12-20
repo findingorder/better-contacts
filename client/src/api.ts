@@ -263,3 +263,32 @@ export async function chatWithLanguageModel(messages: ChatTurn[], system?: strin
   });
   return languageModelResponse(response, "The AI model did not answer.");
 }
+
+export interface BusinessCardReading {
+  /** False when the model saw no business card in the images. */
+  isBusinessCard: boolean;
+  /** The fields printed on the card, ready to fill in a new contact. Empty fields are left out. */
+  contact: ContactChanges;
+}
+
+async function base64(blob: Blob): Promise<string> {
+  const url = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+  return url.slice(url.indexOf(",") + 1);
+}
+
+/** Asks the chosen AI model to read a business card from one or two images: its front and back. */
+export async function readBusinessCard(images: Blob[], signal?: AbortSignal): Promise<BusinessCardReading> {
+  const response = await fetch("/api/llm/read-card", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ images: await Promise.all(images.map(base64)) }),
+    signal,
+  });
+  if (response.status === 401) throw new Error("UNAUTHENTICATED");
+  return languageModelResponse(response, "The AI model could not read the card.");
+}

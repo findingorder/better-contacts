@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type Ref } from "react";
-import { Check, ChevronDown, Contact as ContactIcon, Copy, EllipsisVertical, Funnel, LayoutGrid, Link2, List, Palette, Plus, RotateCcw, Search, Settings, SquarePen, Star, Trash2, UserRound, X } from "lucide-react";
+import { Check, ChevronDown, Contact as ContactIcon, Copy, EllipsisVertical, Funnel, LayoutGrid, Link2, List, Palette, Plus, RotateCcw, IdCard, Search, Settings, SquarePen, Star, Trash2, UserRound, X } from "lucide-react";
 import { AllCommunityModule, ModuleRegistry, type ColDef, type GridApi } from "ag-grid-community";
 import { AgGridReact, type CustomCellRendererProps } from "ag-grid-react";
 import { Sidebar, StandardLayout, ThemeToggle, resolveTheme, themeForMode, useThemeFamilyPreference, useThemePreference, type ActivityItem, type ThemeFamily, type ThemeMode, type WorkbenchTab } from "@finding-order/standard-layout";
@@ -12,7 +12,7 @@ import { ContactAvatar } from "./ContactAvatar";
 import { AccountSettings } from "./AccountSettings";
 import { AiSettings } from "./AiSettings";
 import { ContactDrawer } from "./ContactDrawer";
-import { newContact } from "./newContact";
+import { newContact, type CardImport } from "./newContact";
 import { ConfirmDialog, ContextMenu, type ContextMenuItem } from "./ContactMenus";
 import { betterContactsThemeFamilies, createTableLinkedThemeFamily, isTableLinkedTheme, tableLinkedThemeIds } from "./themes";
 import { blendHex, defaultTablePreferences, resolveTablePalette, resolveTableTheme, tableThemeFamilies, type FOTableOverrides, type FOTablePreferences } from "./tableThemes";
@@ -159,6 +159,9 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
   const [settingsReady, setSettingsReady] = useState(false);
   const [settingsLoading, setSettingsLoading] = useState(true);
   const [creatingContact, setCreatingContact] = useState(false);
+  const [cardImport, setCardImport] = useState<CardImport>();
+  const cardImportCount = useRef(0);
+  const cardInputRef = useRef<HTMLInputElement>(null);
   const [contactMenu, setContactMenu] = useState<{ x: number; y: number; contact?: Contact }>();
   const [pendingDelete, setPendingDelete] = useState<{ contact: Contact; busy: boolean; error?: string }>();
   const [actionError, setActionError] = useState<string>();
@@ -287,6 +290,14 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
     setSelectedContactId(null);
     setActionError(undefined);
     setCreatingContact(true);
+    setCardImport(undefined);
+  }
+
+  /** Opens the new contact form filled in from a scanned business card. */
+  function openNewContactFromCard(file: File) {
+    openNewContact();
+    cardImportCount.current += 1;
+    setCardImport({ id: cardImportCount.current, file });
   }
 
   /** Adds a contact the server just created and opens it, making sure the current filters show it. */
@@ -349,7 +360,10 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
   }
 
   function contactMenuItems(contact?: Contact): ContextMenuItem[] {
-    if (!contact) return [{ id: "new", label: "New contact", icon: <Plus size={14} />, onSelect: openNewContact }];
+    if (!contact) return [
+      { id: "new", label: "New contact", icon: <Plus size={14} />, onSelect: openNewContact },
+      { id: "new-from-card", label: "New contact from card…", icon: <IdCard size={14} />, onSelect: () => cardInputRef.current?.click() },
+    ];
     return [
       { id: "open", label: "Open", icon: <SquarePen size={14} />, onSelect: () => revealContact(contact.id) },
       { id: "favorite", label: contact.favorite ? "Remove from favorites" : "Add to favorites", icon: <Star size={14} />, onSelect: () => void toggleFavorite(contact) },
@@ -478,7 +492,12 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
       {pendingDelete && <ConfirmDialog title={`Delete ${contactName(pendingDelete.contact)}?`}
         message="This deletes the contact from your Microsoft account." confirmLabel="Delete" busyLabel="Deleting…"
         busy={pendingDelete.busy} error={pendingDelete.error} onConfirm={() => void confirmDelete()} onCancel={() => setPendingDelete(undefined)} />}
-      <ContactDrawer contact={isSettings ? undefined : creatingContact ? newContact : selectedContact} avatarColor={selectedContact && avatarColors.get(selectedContact.id)} onUnauthenticated={markUnauthenticated}
+      <input ref={cardInputRef} type="file" accept="application/pdf,.pdf,image/jpeg,image/png,image/webp" hidden onChange={(event) => {
+        const file = event.target.files?.[0];
+        event.target.value = "";
+        if (file) openNewContactFromCard(file);
+      }} />
+      <ContactDrawer contact={isSettings ? undefined : creatingContact ? newContact : selectedContact} cardImport={creatingContact ? cardImport : undefined} avatarColor={selectedContact && avatarColors.get(selectedContact.id)} onUnauthenticated={markUnauthenticated}
         onClose={closeDrawer} onCreated={showAddedContact}
         onFavoriteSaved={(id, favorite) => setContacts((current) => current.map((contact) => contact.id === id ? { ...contact, favorite } : contact))}
         onSaved={(updated) => setContacts((current) => current.map((contact) => contact.id === updated.id ? { ...contact, ...updated } : contact))} />
@@ -494,6 +513,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
       leftSidebarWidth={sidebarWidth} onLeftSidebarWidthChange={setSidebarWidth}
       tabs={[panel]} activeTabId={activeView} onTabChange={selectActivity}
       editorToolbar={isSettings ? undefined : <ContactsToolbar selectedRowColor={contactTablePalette.selectedBackground} search={search} onNewContact={openNewContact}
+        onNewContactFromCard={() => cardInputRef.current?.click()}
         onSearchChange={changeSearch} favoritesOnly={favoritesOnly} onToggleFavorites={toggleFavorites} />}
       accentColor={accentColor} theme={effectiveTheme} minSidebarWidth={180} maxSidebarWidth={440}
       style={isTableLinkedTheme(themeFamily.id) ? { "--fo-canvas": effectiveTheme.colors?.["activityBar.background"] } as CSSProperties : undefined}
@@ -506,9 +526,10 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
   );
 }
 
-function ContactsToolbar({ selectedRowColor, search, onNewContact, onSearchChange, favoritesOnly, onToggleFavorites }: {
+function ContactsToolbar({ selectedRowColor, search, onNewContact, onNewContactFromCard, onSearchChange, favoritesOnly, onToggleFavorites }: {
   selectedRowColor: string;
   onNewContact: () => void;
+  onNewContactFromCard: () => void;
   search: string;
   onSearchChange: (value: string) => void;
   favoritesOnly: boolean;
@@ -516,6 +537,8 @@ function ContactsToolbar({ selectedRowColor, search, onNewContact, onSearchChang
 }) {
   return <div className="contacts-toolbar">
     <button className="contacts-new-button" style={{ "--contacts-selected-row": selectedRowColor } as CSSProperties} type="button" title="New contact" aria-label="New contact" onClick={onNewContact}><span className="contacts-new-icon"><ContactIcon size={17} /><span className="contacts-new-badge"><Plus size={8} strokeWidth={2.5} /></span></span><span>New contact</span></button>
+    <button className="contacts-icon-button" type="button" title="New contact from a scanned business card (PDF or image)"
+      aria-label="New contact from card" onClick={onNewContactFromCard}><span className="contacts-new-icon" aria-hidden="true"><IdCard size={17} /><span className="contacts-new-badge"><Plus size={8} strokeWidth={2.5} /></span></span></button>
     <ContactsSearch value={search} onChange={onSearchChange} />
     <button className="contacts-icon-button contacts-favorites-button" type="button" title="Favorites" aria-label="Favorites"
       aria-pressed={favoritesOnly} onClick={onToggleFavorites}>

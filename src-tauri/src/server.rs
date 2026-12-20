@@ -15,7 +15,7 @@ use tauri::AppHandle;
 use crate::auth::{self, Auth};
 use crate::graph::Graph;
 use crate::llm::{self, Llm};
-use crate::{card_scans, contacts, settings};
+use crate::{card_reader, card_scans, contacts, settings};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -130,6 +130,10 @@ pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::i
         .route("/api/llm", get(llm::load).put(llm::save))
         .route("/api/llm/models", get(llm::models))
         .route("/api/llm/chat", post(llm::chat))
+        .route(
+            "/api/llm/read-card",
+            post(card_reader::read_card).layer(DefaultBodyLimit::max(card_reader::MAX_REQUEST_BYTES)),
+        )
         .fallback(client_files)
         .with_state(state);
     axum::serve(listener, router).await

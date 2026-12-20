@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Plus, Star, X } from "lucide-react";
-import { createContact, fetchContact, updateContact, updateContactFavorite, type Contact, type ContactAddress, type ContactChanges, type ContactDetails, type ContactEmailAddress } from "./api";
+import { Plus, Star, Trash2, X } from "lucide-react";
+import { addCardScan, createContact, fetchContact, readBusinessCard, updateContact, updateContactFavorite, type Contact, type ContactAddress, type ContactChanges, type ContactDetails, type ContactEmailAddress } from "./api";
 import type { AvatarColor } from "./avatarPalette";
-import { CardScans } from "./CardScans";
+import { CardScans, ScanViewer } from "./CardScans";
 import { ContactAvatar } from "./ContactAvatar";
-import { emptyDetails, newContactId } from "./newContact";
+import { emptyDetails, newContactId, type CardImport } from "./newContact";
+import { cardPages } from "./scanImages";
 
 type TextField = {
   [Key in keyof ContactChanges]-?: ContactChanges[Key] extends string | null | undefined ? Key : never;
@@ -74,8 +75,10 @@ function errorMessage(error: unknown, fallback: string) {
   return error instanceof Error && error.message !== "Failed to fetch" ? error.message : fallback;
 }
 
-export function ContactDrawer({ contact, avatarColor, onClose, onSaved, onCreated, onFavoriteSaved, onUnauthenticated }: {
+export function ContactDrawer({ contact, cardImport, avatarColor, onClose, onSaved, onCreated, onFavoriteSaved, onUnauthenticated }: {
   contact?: Contact;
+  /** With a new contact: the scanned card to fill it in from. */
+  cardImport?: CardImport;
   avatarColor?: AvatarColor;
   onClose: () => void;
   onSaved: (contact: ContactDetails) => void;
@@ -88,7 +91,7 @@ export function ContactDrawer({ contact, avatarColor, onClose, onSaved, onCreate
   const saving = useRef(false);
   const savingFavorite = useRef(false);
   const [pendingFavorite, setPendingFavorite] = useState<{ id: string; favorite: boolean }>();
-  const [favoriteError, setFavoriteError] = useState<{ id: string; message: string }>();
+  const [notice, setNotice] = useState<{ id: string; message: string }>();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const originRef = useRef<HTMLElement | null>(null);
   const isOpen = contact != null;
@@ -113,15 +116,24 @@ export function ContactDrawer({ contact, avatarColor, onClose, onSaved, onCreate
     });
   }
 
-  async function save(details: ContactDetails, draft: ContactChanges) {
+  async function save(draftKey: string, details: ContactDetails, draft: ContactChanges, scans: readonly Blob[]) {
     if (saving.current) return;
     saving.current = true;
     setSavingId(details.id);
     try {
       if (details.id === newContactId) {
         const created = await createContact(withDisplayName(draft));
-        changeDraft(newContactId, emptyChanges);
+        // One at a time: the server keeps the contact's list of scans in a single record.
+        let scanError: unknown;
+        for (const scan of scans) {
+          try { await addCardScan(created.id, scan); } catch (error) { scanError = error; break; }
+        }
+        changeDraft(draftKey, emptyChanges);
         onCreated(created);
+        if (scanError) {
+          if (isUnauthorized(scanError)) onUnauthenticated();
+          else setNotice({ id: created.id, message: "The contact was created, but its card scan could not be saved. Add it again under Business card." });
+        }
         return undefined;
       }
       // Outlook can regenerate the display name when another property changes.
@@ -129,7 +141,7 @@ export function ContactDrawer({ contact, avatarColor, onClose, onSaved, onCreate
         ...(details.displayName != null ? { displayName: details.displayName } : {}),
         ...draft,
       });
-      changeDraft(details.id, emptyChanges);
+      changeDraft(draftKey, emptyChanges);
       onSaved(updated);
       return updated;
     } finally {
@@ -145,18 +157,20 @@ export function ContactDrawer({ contact, avatarColor, onClose, onSaved, onCreate
   const isNew = contact.id === newContactId;
   const drawerTitle = isNew ? "New contact" : personName || contact.companyName?.trim() || "Unnamed contact";
   const favorite = pendingFavorite?.id === contact.id ? pendingFavorite.favorite : contact.favorite === true;
+  // Each card import gets its own form and draft, so a second card never mixes with the first.
+  const editorKey = isNew && cardImport ? `${newContactId}:${cardImport.id}` : contact.id;
 
   async function toggleFavorite(id: string, nextFavorite: boolean) {
     if (savingFavorite.current) return;
     savingFavorite.current = true;
     setPendingFavorite({ id, favorite: nextFavorite });
-    setFavoriteError(undefined);
+    setNotice(undefined);
     try {
       const updated = await updateContactFavorite(id, nextFavorite);
       onFavoriteSaved(id, updated.favorite);
     } catch (error) {
       if (isUnauthorized(error)) onUnauthenticated();
-      else setFavoriteError({ id, message: errorMessage(error, "Could not update the favorite. Try again.") });
+      else setNotice({ id, message: errorMessage(error, "Could not update the favorite. Try again.") });
     } finally {
       savingFavorite.current = false;
       setPendingFavorite(undefined);
@@ -176,23 +190,25 @@ export function ContactDrawer({ contact, avatarColor, onClose, onSaved, onCreate
       </div>
       <button type="button" className="contact-drawer-close" aria-label="Close contact details" onClick={closeDrawer}><X size={19} /></button>
     </div>
-    {favoriteError?.id === contact.id && <div className="contact-editor-save-status" role="alert">{favoriteError.message}</div>}
-    <ContactEditor key={contact.id} contact={contact} changes={drafts.get(contact.id) ?? emptyChanges}
-      saving={savingId === contact.id} canSave={savingId == null} onChange={(draft) => changeDraft(contact.id, draft)}
-      onSave={save} onUnauthenticated={onUnauthenticated} />
+    {notice?.id === contact.id && <div className="contact-editor-save-status" role="alert">{notice.message}</div>}
+    <ContactEditor key={editorKey} contact={contact} cardImport={isNew ? cardImport : undefined} changes={drafts.get(editorKey) ?? emptyChanges}
+      saving={savingId === contact.id} canSave={savingId == null} onChange={(draft) => changeDraft(editorKey, draft)}
+      onSave={(details, draft, scans) => save(editorKey, details, draft, scans)} onUnauthenticated={onUnauthenticated} />
   </aside>;
 }
 
-function ContactEditor({ contact, changes, saving, canSave, onChange, onSave, onUnauthenticated }: {
+function ContactEditor({ contact, cardImport, changes, saving, canSave, onChange, onSave, onUnauthenticated }: {
   contact: Contact;
+  cardImport?: CardImport;
   changes: ContactChanges;
   saving: boolean;
   canSave: boolean;
   onChange: (draft: ContactChanges) => void;
-  onSave: (details: ContactDetails, draft: ContactChanges) => Promise<ContactDetails | undefined>;
+  onSave: (details: ContactDetails, draft: ContactChanges, scans: readonly Blob[]) => Promise<ContactDetails | undefined>;
   onUnauthenticated: () => void;
 }) {
   const isNew = contact.id === newContactId;
+  const card = useCardImport(cardImport, onChange, onUnauthenticated);
   const [details, setDetails] = useState<ContactDetails | undefined>(isNew ? emptyDetails : undefined);
   const [loadError, setLoadError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
@@ -254,7 +270,7 @@ function ContactEditor({ contact, changes, saving, canSave, onChange, onSave, on
     if (!details || !canSave || !dirty) return;
     setSaveError(undefined);
     try {
-      const updated = await onSave(details, update);
+      const updated = await onSave(details, update, card.state?.pages.map((page) => page.scan) ?? []);
       if (updated) { setDetails(updated); setSaved(true); }
     } catch (error) {
       if (isUnauthorized(error)) onUnauthenticated();
@@ -263,8 +279,9 @@ function ContactEditor({ contact, changes, saving, canSave, onChange, onSave, on
   }
 
   return <form className="contact-editor" onSubmit={submit}>
-    <fieldset className="contact-editor-body" disabled={saving} tabIndex={-1} ref={fieldsRef}>
+    <fieldset className="contact-editor-body" disabled={saving || card.busy} tabIndex={-1} ref={fieldsRef}>
       <legend className="contact-editor-legend">Contact details</legend>
+      {card.state && <ImportedCard state={card.state} onRemove={card.removePage} />}
       {!isNew && <CardScans contactId={contact.id} contactName={details.displayName?.trim() || "this contact"} onUnauthenticated={onUnauthenticated} />}
       <section className="contact-editor-group">
         <h3>Name</h3>
@@ -297,7 +314,7 @@ function ContactEditor({ contact, changes, saving, canSave, onChange, onSave, on
         {addressFields.map(([key, label]) => {
           const original = completeAddress(details[key]);
           const address = completeAddress(values[key]);
-          return <details key={key} className="contact-editor-address" open={Object.values(original).some(Boolean) || undefined}>
+          return <details key={key} className="contact-editor-address" open={Object.values(original).some(Boolean) || Boolean(card.state?.fields?.[key]) || undefined}>
             <summary>{label}</summary>
             <div className="contact-editor-fields">{postalFields.map(([field, fieldLabel]) => {
               const update = (value: string) => change(key, { ...address, [field]: value }, original);
@@ -357,4 +374,105 @@ function EmailFields({ label, email, onChange, onRemove }: {
     <label>Email display name<input value={email.name ?? ""} onChange={(event) => onChange({ name: event.target.value, address: email.address })} /></label>
     <button type="button" aria-label={`Remove ${label.toLowerCase()}`} onClick={onRemove}><X size={16} /></button>
   </div>;
+}
+
+interface ImportedPage {
+  scan: Blob;
+  /** An object URL for showing the scan before it is saved. */
+  url: string;
+}
+
+interface CardImportState {
+  status: "opening" | "reading" | "read" | "failed";
+  fileName: string;
+  pages: ImportedPage[];
+  /** The fields read from the card. */
+  fields?: ContactChanges;
+  message?: string;
+}
+
+/** Opens a scanned card, has the AI model read it, and fills in the new contact's form with what it found. */
+function useCardImport(cardImport: CardImport | undefined, onChange: (draft: ContactChanges) => void, onUnauthenticated: () => void) {
+  const [state, setState] = useState<CardImportState | undefined>(() => cardImport && { status: "opening", fileName: cardImport.file.name, pages: [] });
+  const callbacks = useRef({ onChange, onUnauthenticated });
+  useEffect(() => { callbacks.current = { onChange, onUnauthenticated }; });
+
+  useEffect(() => {
+    if (!cardImport) return;
+    const controller = new AbortController();
+    const urls: string[] = [];
+    const fileName = cardImport.file.name;
+    const fillInYourself = "Fill in the details yourself.";
+    void (async () => {
+      let pages;
+      try {
+        pages = await cardPages(cardImport.file);
+      } catch (error) {
+        if (!controller.signal.aborted) setState({ status: "failed", fileName, pages: [], message: `${errorMessage(error, `Could not open ${fileName}.`)} ${fillInYourself}` });
+        return;
+      }
+      if (controller.signal.aborted) return;
+      const kept = pages.map(({ scan }) => {
+        const url = URL.createObjectURL(scan);
+        urls.push(url);
+        return { scan, url };
+      });
+      setState({ status: "reading", fileName, pages: kept });
+      try {
+        const reading = await readBusinessCard(pages.map((page) => page.reading), controller.signal);
+        if (controller.signal.aborted) return;
+        const found = Object.keys(reading.contact).length > 0;
+        if (found) callbacks.current.onChange(reading.contact);
+        setState({
+          status: found ? "read" : "failed", fileName, pages: kept, fields: reading.contact,
+          message: !found ? `No contact details were found on the card. ${fillInYourself}`
+            : reading.isBusinessCard ? "Check the details read from the card, then create the contact."
+            : "This may not be a business card. Check the details read from it, then create the contact.",
+        });
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (isUnauthorized(error)) { callbacks.current.onUnauthenticated(); return; }
+        setState({ status: "failed", fileName, pages: kept, message: `${errorMessage(error, "The AI model could not read the card.")} ${fillInYourself}` });
+      }
+    })();
+    return () => {
+      controller.abort();
+      urls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [cardImport]);
+
+  return {
+    state,
+    busy: state?.status === "opening" || state?.status === "reading",
+    removePage: (url: string) => setState((current) => current && { ...current, pages: current.pages.filter((page) => page.url !== url) }),
+  };
+}
+
+/** The scanned card a new contact is being made from. Its pages are saved with the contact when it is created. */
+function ImportedCard({ state, onRemove }: { state: CardImportState; onRemove: (url: string) => void }) {
+  const [viewing, setViewing] = useState<string>();
+  const label = (index: number) => state.pages.length === 2 ? `${index ? "back" : "front"} of the business card` : "business card scan";
+  const viewingIndex = state.pages.findIndex((page) => page.url === viewing);
+
+  return <section className="contact-editor-group card-scans" aria-labelledby="card-import-title">
+    <h3 id="card-import-title">Business card</h3>
+    {(state.pages.length > 0 || state.status === "opening") && <div className="card-scans-grid">
+      {state.pages.map((page, index) => <div className="card-scan" key={page.url}>
+        <button type="button" className="card-scan-image" aria-label={`View ${label(index)}`} onClick={() => setViewing(page.url)}>
+          <img src={page.url} alt="" />
+        </button>
+        <button type="button" className="card-scan-delete" aria-label={`Don't save the ${label(index)}`} title="Don't save this scan"
+          onClick={() => onRemove(page.url)}><Trash2 size={14} /></button>
+      </div>)}
+      {state.status === "opening" && <div className="card-scan card-scan-uploading" role="status" aria-label={`Opening ${state.fileName}`}>
+        <span className="contacts-spinner" aria-hidden="true" />
+      </div>}
+    </div>}
+    {state.status === "reading" && <p className="card-scans-message card-import-reading" role="status">
+      <span className="contacts-spinner" aria-hidden="true" />Reading the card…
+    </p>}
+    {state.message && <p className={`card-scans-message${state.status === "failed" ? " contact-editor-error" : ""}`}
+      role={state.status === "failed" ? "alert" : "status"}>{state.message}</p>}
+    {viewing && viewingIndex >= 0 && <ScanViewer src={viewing} label={label(viewingIndex)} onClose={() => setViewing(undefined)} />}
+  </section>;
 }

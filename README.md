@@ -68,6 +68,7 @@ Keys are saved in `language-model.json` in the app's data folder, readable by th
 - `GET /api/llm` and `PUT /api/llm`: the chosen provider, whether each provider has a key (with its last four characters), and the model
 - `GET /api/llm/models?provider=anthropic|openai`: the models the saved key can use
 - `POST /api/llm/chat` with `{ system?, messages: [{ role, content }] }`: one reply from the chosen provider. In the client, call `chatWithLanguageModel()` from `client/src/api.ts`.
+- `POST /api/llm/read-card` with `{ images: [base64] }`: the contact fields on a business card. See [New contact from a card](#new-contact-from-a-card).
 
 Claude requests use the Messages API with `claude-opus-5-5` by default, and turn on Anthropic's server-side refusal fallback for models that support it. ChatGPT requests use the Chat Completions API with the model the user picks.
 
@@ -76,6 +77,10 @@ Claude requests use the Messages API with `claude-opus-5-5` by default, and turn
 The contact drawer's **Business card** section holds scans of a contact's card. Outlook contacts have nowhere to keep them, so each scan is saved as a file in the user's OneDrive app folder (`Apps/Better Contacts/Card scans`). Accounts without OneDrive keep them instead as attachments on messages in a **Better Contacts card scans** mail folder, one message per scan. An open extension on the contact (`com.bettercontacts.cardScans`) lists its scans and where each one is. The client shrinks each image to at most 2400 pixels and re-encodes it as a JPEG, which also removes camera metadata such as location. Deleting a contact deletes its scans; duplicating one does not copy them.
 
 Users who signed in before scans were added are asked to sign in again once, to approve the new permissions.
+
+### New contact from a card
+
+The **From card** button next to **New contact** (also **New contact from card…** in the contact list's right-click menu) makes a contact from a scanned business card: a PDF, or a JPEG, PNG, or WebP image. The client renders the first two pages of a PDF (the card's front and back) with pdf.js, which is loaded only when needed. It sends smaller copies of the pages to `POST /api/llm/read-card` (`src-tauri/src/card_reader.rs`), which asks the chosen AI model for the fields printed on the card through a JSON schema: a forced tool call for Claude, a strict structured response for ChatGPT. The new contact form opens with those fields filled in for the user to check, and the pages are saved as the contact's card scans when it is created. Details with no field of their own, such as fax numbers or social media profiles, go in the notes. A ChatGPT model must accept images.
 
 ## App icon
 

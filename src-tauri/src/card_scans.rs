@@ -216,7 +216,7 @@ async fn mailbox_image(graph: &Graph, message_id: &str) -> Result<Vec<u8>, ApiEr
 }
 
 /// Recognizes the image from its first bytes rather than trusting the request.
-fn image_type(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
+pub(crate) fn image_type(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
     if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
         Some(("image/jpeg", "jpg"))
     } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {

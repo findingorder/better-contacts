@@ -17,14 +17,14 @@ use tokio::sync::Mutex;
 
 use crate::server::{no_store, ApiError, ApiResult, AppState};
 
-const ANTHROPIC_API: &str = "https://api.anthropic.com/v1";
+pub(crate) const ANTHROPIC_API: &str = "https://api.anthropic.com/v1";
 const ANTHROPIC_VERSION: &str = "2026-10-21";
 /// With `fallbacks: "default"`, a reply the model declines on safety grounds is retried on a suitable fallback model.
 const ANTHROPIC_FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 const ANTHROPIC_FALLBACK_MODELS: &[&str] =
     &["claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1"];
 const DEFAULT_CLAUDE_MODEL: &str = "claude-opus-5-5";
-const OPENAI_API: &str = "https://api.openai.com/v1";
+pub(crate) const OPENAI_API: &str = "https://api.openai.com/v1";
 /// Replies are not streamed, so allow for long answers.
 const CHAT_TIMEOUT: Duration = Duration::from_secs(300);
 const LIST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -38,7 +38,7 @@ pub enum Provider {
 }
 
 impl Provider {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Provider::Anthropic => "Claude",
             Provider::Openai => "ChatGPT",
@@ -95,10 +95,10 @@ pub struct Llm {
 }
 
 /// What a request to a provider needs, copied out so the lock is not held while waiting for the reply.
-struct Connection {
-    provider: Provider,
-    api_key: String,
-    model: Option<String>,
+pub(crate) struct Connection {
+    pub(crate) provider: Provider,
+    pub(crate) api_key: String,
+    pub(crate) model: Option<String>,
 }
 
 impl Llm {
@@ -108,7 +108,11 @@ impl Llm {
         Self { path, http, stored: Mutex::new(stored) }
     }
 
-    async fn connection(&self, provider: Option<Provider>) -> Result<Connection, ApiError> {
+    pub(crate) fn http(&self) -> &reqwest::Client {
+        &self.http
+    }
+
+    pub(crate) async fn connection(&self, provider: Option<Provider>) -> Result<Connection, ApiError> {
         let stored = self.stored.lock().await;
         let provider = provider
             .or(stored.provider)
@@ -207,7 +211,7 @@ pub async fn save(State(state): State<AppState>, Json(request): Json<SaveRequest
 }
 
 /// Sends a request to a provider and returns its JSON reply, turning failures into messages the user can act on.
-async fn send(request: reqwest::RequestBuilder, provider: Provider) -> Result<Value, ApiError> {
+pub(crate) async fn send(request: reqwest::RequestBuilder, provider: Provider) -> Result<Value, ApiError> {
     let name = provider.name();
     let response = request.send().await.map_err(|error| {
         let reason = if error.is_timeout() { "it took too long to answer".to_string() } else { error.to_string() };
@@ -228,7 +232,7 @@ async fn send(request: reqwest::RequestBuilder, provider: Provider) -> Result<Va
     Err(ApiError::Upstream(status, message))
 }
 
-fn anthropic_request(http: &reqwest::Client, method: reqwest::Method, path: &str, api_key: &str) -> reqwest::RequestBuilder {
+pub(crate) fn anthropic_request(http: &reqwest::Client, method: reqwest::Method, path: &str, api_key: &str) -> reqwest::RequestBuilder {
     http.request(method, format!("{ANTHROPIC_API}{path}"))
         .header("x-api-key", api_key)
         .header("anthropic-version", ANTHROPIC_VERSION)

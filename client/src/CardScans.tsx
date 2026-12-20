@@ -2,38 +2,7 @@ import { useEffect, useRef, useState, type DragEvent } from "react";
 import { ImagePlus, Trash2, X } from "lucide-react";
 import { addCardScan, cardScanUrl, deleteCardScan, fetchCardScans, type CardScan } from "./api";
 import { ConfirmDialog } from "./ContactMenus";
-
-/** Scans are shrunk to this many pixels on the long edge, plenty to read the small print on a card. */
-const MAX_EDGE = 2400;
-/** Below the server's 2.5 MB limit. */
-const MAX_BYTES = 2_300_000;
-
-class ScanError extends Error {}
-
-/** Re-encodes an image as a JPEG small enough to upload, the right way up, without camera metadata such as location. */
-async function prepareScan(file: File): Promise<Blob> {
-  let bitmap: ImageBitmap;
-  try {
-    bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
-  } catch {
-    throw new ScanError(`${file.name} is not an image this app can read. Use a JPEG, PNG, or WebP image.`);
-  }
-  const scale = Math.min(1, MAX_EDGE / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
-  const context = canvas.getContext("2d");
-  if (!context) throw new ScanError("Could not prepare the image.");
-  context.fillStyle = "#fff"; // Transparent PNG areas would otherwise turn black.
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  for (const quality of [0.88, 0.78, 0.65, 0.5]) {
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
-    if (blob && blob.size <= MAX_BYTES) return blob;
-  }
-  throw new ScanError(`${file.name} is too detailed to save. Try a smaller image.`);
-}
+import { prepareScan } from "./scanImages";
 
 function isUnauthorized(error: unknown) {
   return error instanceof Error && error.message === "UNAUTHENTICATED";
@@ -152,7 +121,7 @@ export function CardScans({ contactId, contactName, onUnauthenticated }: {
   </section>;
 }
 
-function ScanViewer({ src, label, onClose }: { src: string; label: string; onClose: () => void }) {
+export function ScanViewer({ src, label, onClose }: { src: string; label: string; onClose: () => void }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = dialogRef.current;

@@ -9,3 +9,10 @@ export const emptyDetails: ContactDetails = {
 };
 
 export const newContact: Contact = emptyDetails;
+
+/** A scanned business card, as a PDF or an image, to fill in a new contact from. */
+export interface CardImport {
+  /** Tells one import from the next, so picking another card starts a fresh form. */
+  id: number;
+  file: File;
+}
