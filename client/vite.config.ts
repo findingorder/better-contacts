@@ -1,5 +1,4 @@
 import react from '@vitejs/plugin-react'
-import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -9,7 +8,7 @@ export default defineConfig(({ command }) => {
   const useLocalLayout = command === 'serve' && existsSync(localLayoutRoot)
 
   return {
-    plugins: [react(), tailwindcss()],
+    plugins: [react()],
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: useLocalLayout ? [

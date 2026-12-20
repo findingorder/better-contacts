@@ -4,5 +4,3 @@ dist/
 .env
 .env.*
 !.env.example
-# Leftover local files from the old Node server (dependencies and sign-in tokens). Safe to delete.
-/server/
