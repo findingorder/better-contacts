@@ -30,7 +30,6 @@ export interface FOTableOverrides {
   density: TableDensity;
   rowHeight: number;
   headerHeight: number;
-  fontSize: number;
   showRowBorders: boolean;
   showColumnBorders: boolean;
   stripedRows: boolean;
@@ -125,7 +124,6 @@ export const defaultTablePreferences: FOTablePreferences = {
     density: "compact",
     rowHeight: 34,
     headerHeight: 32,
-    fontSize: 13,
     showRowBorders: true,
     showColumnBorders: false,
     stripedRows: false,
@@ -213,7 +211,10 @@ export function resolveTablePalette(preferences: FOTablePreferences, mode: Theme
   };
 }
 
-export function resolveTableTheme(preferences: FOTablePreferences, mode: ThemeMode, accentColor: string) {
+/** The app's font size the table's row and header heights were chosen for; larger text makes them taller. */
+const roomPerFontPixel = 2;
+
+export function resolveTableTheme(preferences: FOTablePreferences, mode: ThemeMode, accentColor: string, fontSize: number) {
   const family = tableThemeFamilies.find((candidate) => candidate.id === preferences.themeFamilyId) ?? tableThemeFamilies[0];
   const overrides = preferences.overrides;
   const variant = variantForTemperature(family, mode, overrides.temperature);
@@ -231,9 +232,9 @@ export function resolveTableTheme(preferences: FOTablePreferences, mode: ThemeMo
       headerTextColor: palette.headerText,
     } : {}),
     spacing: spacingByDensity[overrides.density],
-    rowHeight: overrides.rowHeight,
-    headerHeight: overrides.headerHeight,
-    fontSize: overrides.fontSize,
+    rowHeight: Math.max(overrides.rowHeight, Math.round(fontSize * roomPerFontPixel)),
+    headerHeight: Math.max(overrides.headerHeight, Math.round(fontSize * roomPerFontPixel)),
+    fontSize,
     rowBorder: overrides.showRowBorders,
     columnBorder: overrides.showColumnBorders,
     oddRowBackgroundColor: overrides.stripedRows

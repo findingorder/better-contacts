@@ -30,11 +30,25 @@ pub(crate) fn contact_path(id: &str) -> Result<String, ApiError> {
     Ok(format!("/me/contacts/{}", urlencoding::encode(id)))
 }
 
+/// Every contact with what the list shows: `favorite`, and `cardScanId`, the first of its card scans (the front),
+/// which the card view shows a thumbnail of. Both come from the contact's open extensions, read in the same request.
 pub async fn list(State(state): State<AppState>) -> ApiResult {
-    let favorite_id = extension_id(FAVORITE_EXTENSION);
-    let expand = urlencoding::encode(&format!("extensions($filter=id eq '{favorite_id}')")).into_owned();
+    let favorite = extension_id(FAVORITE_EXTENSION);
+    let scans = extension_id(card_scans::SCANS_EXTENSION);
+    match list_with(&state, &format!("id eq '{favorite}' or id eq '{scans}'")).await {
+        // Should Graph refuse to read two extensions at once, the list still loads, only without the thumbnails.
+        Err(error) if error.is_graph_status(StatusCode::BAD_REQUEST) => {
+            eprintln!("Could not read card scans with the contact list, so it is shown without them: {error:?}");
+            list_with(&state, &format!("id eq '{favorite}'")).await
+        }
+        result => result,
+    }
+}
+
+async fn list_with(state: &AppState, extension_filter: &str) -> ApiResult {
+    let expand = urlencoding::encode(&format!("extensions($filter={extension_filter})")).into_owned();
     let mut next = Some(format!(
-        "/me/contacts?$top=200&$select=id,displayName,givenName,surname,companyName,jobTitle,emailAddresses,\
+        "/me/contacts?$top=200&$select=id,displayName,givenName,surname,companyName,jobTitle,businessHomePage,emailAddresses,\
          businessPhones,homePhones,mobilePhone&$orderby=displayName&$expand={expand}"
     ));
     let mut contacts = Vec::new();
@@ -42,11 +56,11 @@ pub async fn list(State(state): State<AppState>) -> ApiResult {
         let mut page = state.graph.get(&path).await?;
         for mut contact in page["value"].as_array_mut().map(std::mem::take).unwrap_or_default() {
             let Some(fields) = contact.as_object_mut() else { continue };
-            let favorite = fields
-                .remove("extensions")
-                .and_then(|extensions| extensions.as_array().cloned())
-                .is_some_and(|extensions| extensions.iter().any(|extension| extension["favorite"] == Value::Bool(true)));
+            let extensions = fields.remove("extensions").and_then(|extensions| extensions.as_array().cloned()).unwrap_or_default();
+            let favorite = extensions.iter().any(|extension| extension["favorite"] == Value::Bool(true));
             fields.insert("favorite".into(), Value::Bool(favorite));
+            let card_scan = extensions.iter().find_map(card_scans::first_scan_id);
+            fields.insert("cardScanId".into(), card_scan.map_or(Value::Null, Value::String));
             contacts.push(contact);
         }
         next = page["@odata.nextLink"].as_str().filter(|link| link.starts_with(GRAPH_BASE)).map(str::to_string);
@@ -175,7 +189,7 @@ pub(crate) async fn save_extension(graph: &Graph, contact_id: &str, name: &str, 
 
 /// Accepts only the contact fields the editor may change, each with the right shape. Returns `None` if anything
 /// is unknown or malformed, or if there are no changes.
-fn contact_changes(body: Value) -> Option<Map<String, Value>> {
+pub(crate) fn contact_changes(body: Value) -> Option<Map<String, Value>> {
     let Value::Object(input) = body else { return None };
     if input.is_empty() {
         return None;

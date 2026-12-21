@@ -13,12 +13,23 @@ function keepEscapeInside(event: { key: string; stopPropagation: () => void }) {
   if (event.key === "Escape") event.stopPropagation();
 }
 
-export function CardScans({ contactId, contactName, onUnauthenticated }: {
+export function CardScans({ contactId, contactName, hasScans, onScansChange, onUnauthenticated }: {
   contactId: string;
   contactName: string;
+  /** Whether the contact list says it has scans: the section starts open if so, before they have loaded. */
+  hasScans: boolean;
+  /** The contact's scans once loaded, and after each one added or deleted. */
+  onScansChange?: (scans: readonly CardScan[]) => void;
   onUnauthenticated: () => void;
 }) {
   const [scans, setScans] = useState<CardScan[]>();
+  // Open when the contact has scans, closed when not, until opened or closed by hand.
+  const [open, setOpen] = useState<boolean>();
+  const hasCard = scans ? scans.length > 0 : hasScans;
+  const isOpen = open ?? hasCard;
+  const onScansChangeRef = useRef(onScansChange);
+  useEffect(() => { onScansChangeRef.current = onScansChange; });
+  useEffect(() => { if (scans) onScansChangeRef.current?.(scans); }, [scans]);
   const [loadError, setLoadError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
   const [uploading, setUploading] = useState(0);
@@ -43,6 +54,7 @@ export function CardScans({ contactId, contactName, onUnauthenticated }: {
   async function upload(files: readonly File[]) {
     if (!files.length) return;
     setError(undefined);
+    setOpen(true);
     setUploading((count) => count + files.length);
     // One at a time: the server keeps the contact's list of scans in a single record.
     for (const file of files) {
@@ -81,11 +93,12 @@ export function CardScans({ contactId, contactName, onUnauthenticated }: {
 
   const label = (index: number) => `Business card scan ${index + 1} of ${contactName}`;
 
-  return <section className={`contact-editor-group card-scans${dragging ? " dragging" : ""}`} aria-labelledby="card-scans-title"
+  return <details className={`contact-editor-group card-scans${hasCard ? "" : " no-card"}${dragging ? " dragging" : ""}`} open={isOpen}
+    onToggle={(event) => setOpen(event.currentTarget.open)}
     onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDragging(true); } }}
     onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false); }}
     onDrop={drop}>
-    <h3 id="card-scans-title">Business card</h3>
+    <summary><h3>Business card</h3>{!isOpen && scans && scans.length > 0 && <span className="card-scans-count">{scans.length === 1 ? "1 scan" : `${scans.length} scans`}</span>}</summary>
     {loadError ? <p className="card-scans-message" role="alert">{loadError} <button type="button" onClick={() => { setLoadError(undefined); setAttempt((value) => value + 1); }}>Try again</button></p>
       : !scans ? <p className="card-scans-message" role="status">Loading card scans…</p>
       : <div className="card-scans-grid">
@@ -118,7 +131,7 @@ export function CardScans({ contactId, contactName, onUnauthenticated }: {
         confirmLabel="Delete" busyLabel="Deleting…" busy={pendingDelete.busy} error={pendingDelete.error}
         onConfirm={() => void confirmDelete()} onCancel={() => setPendingDelete(undefined)} />
     </div>}
-  </section>;
+  </details>;
 }
 
 export function ScanViewer({ src, label, onClose }: { src: string; label: string; onClose: () => void }) {

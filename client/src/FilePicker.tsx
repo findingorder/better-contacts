@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ChevronRight, FileText, Folder, HardDrive, House, LoaderCircle, X } from "lucide-react";
-import { fetchFilePlaces, fetchFolder, fileContentUrl, fileThumbnailUrl, openLocalFile, type FilePlace, type FilePlaces, type FolderEntry, type FolderListing } from "./api";
+import { fetchFilePickerSession, fetchFilePlaces, fetchFolder, fileContentUrl, filePickerOutcomeUrl, fileThumbnailUrl, folderIconUrl, openLocalFile, reportFilePicker, uploadToFilePicker, type FilePlace, type FilePlaces, type FolderEntry, type FolderListing } from "./api";
 import { pdfThumbnail } from "./scanImages";
 
 /** The folder the picker last showed, so the next card opens where the last one was. */
@@ -50,15 +50,15 @@ const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", tim
 
 /**
  * Chooses a business card scan from this computer, showing PDFs and images as large thumbnails. The system file
- * dialogs differ between platforms and some can only list names, so the picker is part of the app.
+ * dialogs differ between platforms and some can only list names, so the picker is part of the app. This is its
+ * content, shown in a window of its own ({@link FilePickerWindow}) or, failing that, a dialog ({@link FilePicker}).
  */
-export function FilePicker({ onPick, onSystemDialog, onClose }: {
-  onPick: (file: File) => void;
-  /** Closes the picker and opens the system file dialog instead. */
+function FilePickerPanel({ onChoose, onSystemDialog, onCancel }: {
+  /** Takes the chosen file; the picker shows "Opening…" until it settles, and the error if it fails. */
+  onChoose: (entry: FolderEntry) => Promise<void>;
   onSystemDialog: () => void;
-  onClose: () => void;
+  onCancel: () => void;
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const [places, setPlaces] = useState<FilePlaces>();
   const [folder, setFolder] = useState<string>();
@@ -67,13 +67,6 @@ export function FilePicker({ onPick, onSystemDialog, onClose }: {
   const [selected, setSelected] = useState<string>();
   const [opening, setOpening] = useState(false);
   const [sort, setSort] = useState<Sort>(() => localStorage.getItem(SORT_KEY) === "name" ? "name" : "newest");
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    dialog.showModal();
-    return () => dialog.close();
-  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -120,7 +113,7 @@ export function FilePicker({ onPick, onSystemDialog, onClose }: {
     setOpening(true);
     setError(undefined);
     try {
-      onPick(await openLocalFile(entry));
+      await onChoose(entry);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : `Could not open ${entry.name}.`);
       setOpening(false);
@@ -154,18 +147,12 @@ export function FilePicker({ onPick, onSystemDialog, onClose }: {
       onClick={() => setFolder(place.path)} title={place.path}>{icon}<span>{place.name}</span></button>
   </li>;
 
-  return <dialog className="file-picker" ref={dialogRef} aria-labelledby="file-picker-title"
-    onCancel={(event) => { event.preventDefault(); onClose(); }}
-    onKeyDown={(event) => { if (event.key === "Escape") event.stopPropagation(); }}>
-    <header className="file-picker-header">
-      <h2 id="file-picker-title">Choose a business card</h2>
-      <button type="button" className="file-picker-close" aria-label="Close" onClick={onClose}><X size={18} /></button>
-    </header>
+  return <>
     <div className="file-picker-body">
       <nav className="file-picker-places" aria-label="Places">
         {places && <>
-          <ul>{places.places.map((place) => placeButton(place, place.name === "Home" ? <House size={15} /> : <Folder size={15} />))}</ul>
-          {places.drives.length > 0 && <><h3>Drives</h3><ul>{places.drives.map((place) => placeButton(place, <HardDrive size={15} />))}</ul></>}
+          <ul>{places.places.map((place) => placeButton(place, <FolderIcon path={place.path} size={18} fallback={place.name === "Home" ? <House size={15} /> : <Folder size={15} />} />))}</ul>
+          {places.drives.length > 0 && <><h3>Drives</h3><ul>{places.drives.map((place) => placeButton(place, <FolderIcon path={place.path} size={18} fallback={<HardDrive size={15} />} />))}</ul></>}
         </>}
       </nav>
       <div className="file-picker-main">
@@ -173,7 +160,7 @@ export function FilePicker({ onPick, onSystemDialog, onClose }: {
           <ol className="file-picker-crumbs" aria-label="Folder path">
             {listing?.crumbs.map((crumb, index) => <li key={crumb.path}>
               {index > 0 && <ChevronRight size={13} aria-hidden="true" />}
-              <button type="button" onClick={() => setFolder(crumb.path)} aria-current={index === listing.crumbs.length - 1 ? "location" : undefined}>{crumb.name}</button>
+              <button type="button" title={crumb.path} onClick={() => setFolder(crumb.path)} aria-current={index === listing.crumbs.length - 1 ? "location" : undefined}>{crumb.name}</button>
             </li>)}
           </ol>
           <label className="file-picker-sort">Sort
@@ -202,12 +189,95 @@ export function FilePicker({ onPick, onSystemDialog, onClose }: {
     <footer className="file-picker-footer">
       <button type="button" className="file-picker-system" onClick={onSystemDialog}>System dialog…</button>
       {error && <p className="file-picker-error" role="alert">{error}</p>}
-      <button type="button" onClick={onClose}>Cancel</button>
+      <button type="button" onClick={onCancel}>Cancel</button>
       <button type="button" className="primary" disabled={!chosen || opening} onClick={() => chosen && void pick(chosen)}>
         {opening ? <><LoaderCircle size={14} className="file-picker-spin" /> Opening…</> : "Open"}
       </button>
     </footer>
+  </>;
+}
+
+/** The picker as a dialog inside the main window, for when it cannot have a window of its own. */
+export function FilePicker({ onPick, onSystemDialog, onClose }: {
+  onPick: (file: File) => void;
+  /** Closes the picker and opens the system file dialog instead. */
+  onSystemDialog: () => void;
+  onClose: () => void;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+
+  return <dialog className="file-picker" ref={dialogRef} aria-labelledby="file-picker-title"
+    onCancel={(event) => { event.preventDefault(); onClose(); }}
+    onKeyDown={(event) => { if (event.key === "Escape") event.stopPropagation(); }}>
+    <header className="file-picker-header">
+      <h2 id="file-picker-title">Choose a business card</h2>
+      <button type="button" className="file-picker-close" aria-label="Close" onClick={onClose}><X size={18} /></button>
+    </header>
+    <FilePickerPanel onChoose={async (entry) => onPick(await openLocalFile(entry))} onSystemDialog={onSystemDialog} onCancel={onClose} />
   </dialog>;
+}
+
+const cardFileTypes = ["application/pdf", "image/jpeg", "image/png", "image/webp"];
+
+/**
+ * The picker in a window of its own, which can be moved and resized. It reports the file chosen to the server, and
+ * the main window, waiting there, makes the contact from it.
+ */
+export function FilePickerWindow({ id }: { id: string }) {
+  const [ready, setReady] = useState(false);
+  const [closedMessage, setClosedMessage] = useState<string>();
+  const [uploadError, setUploadError] = useState<string>();
+  const finished = useRef(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    document.title = "Choose a business card";
+    fetchFilePickerSession(id).then(({ theme }) => {
+      for (const [name, value] of Object.entries(theme)) document.documentElement.style.setProperty(name, value);
+      setReady(true);
+    }).catch((reason: unknown) => setClosedMessage(reason instanceof Error ? reason.message : "This file picker has been closed."));
+    // Closing a browser popup is the same as Cancel. The desktop app also notices its window closing.
+    const cancelOnClose = () => { if (!finished.current) navigator.sendBeacon(filePickerOutcomeUrl(id), JSON.stringify({ path: null })); };
+    window.addEventListener("pagehide", cancelOnClose);
+    return () => window.removeEventListener("pagehide", cancelOnClose);
+  }, [id]);
+
+  async function finish(report: () => Promise<void>) {
+    finished.current = true;
+    try {
+      await report();
+    } catch (reason) {
+      finished.current = false;
+      throw reason;
+    }
+    // The desktop app closes its window itself; a browser popup closes here.
+    window.close();
+  }
+
+  const cancel = () => void finish(() => reportFilePicker(id, null)).catch(() => window.close());
+
+  if (closedMessage) return <div className="file-picker file-picker-window"><p className="file-picker-closed">{closedMessage}</p></div>;
+  if (!ready) return <div className="file-picker file-picker-window" />;
+  return <div className="file-picker file-picker-window" onKeyDown={(event) => { if (event.key === "Escape") cancel(); }}>
+    <FilePickerPanel onChoose={(entry) => finish(() => reportFilePicker(id, entry.path))}
+      onSystemDialog={() => inputRef.current?.click()} onCancel={cancel} />
+    {uploadError && <p className="file-picker-upload-error" role="alert">{uploadError}</p>}
+    <input ref={inputRef} type="file" accept="application/pdf,.pdf,image/jpeg,image/png,image/webp" hidden onChange={(event) => {
+      const file = event.target.files?.[0];
+      event.target.value = "";
+      if (!file) return;
+      if (!cardFileTypes.includes(file.type) && !file.name.toLowerCase().endsWith(".pdf")) return;
+      setUploadError(undefined);
+      void finish(() => uploadToFilePicker(id, file))
+        .catch((reason: unknown) => setUploadError(reason instanceof Error ? reason.message : `Could not open ${file.name}.`));
+    }} />
+  </div>;
 }
 
 /**
@@ -228,9 +298,19 @@ function Thumbnail({ entry }: { entry: FolderEntry }) {
 
   const src = entry.kind === "folder" ? undefined : usingFallback ? fallback : fileThumbnailUrl(entry.path, entry.modified);
   return <span className="file-picker-thumbnail" aria-hidden="true">
-    {entry.kind === "folder" ? <Folder size={56} strokeWidth={1.25} />
+    {entry.kind === "folder" ? <FolderIcon path={entry.path} size={112} fallback={<Folder size={56} strokeWidth={1.25} />} />
       : src && !failed ? <img src={src} alt="" loading="lazy" decoding="async" onError={showFallback} />
       : <FileText size={48} strokeWidth={1.25} />}
     {entry.kind === "pdf" && <span className="file-picker-badge">PDF</span>}
   </span>;
+}
+
+/** The operating system's icon for a folder, as its file manager shows it, or `fallback` when it has none. */
+function FolderIcon({ path, size, fallback }: { path: string; size: number; fallback: ReactNode }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return fallback;
+  // Asks for enough pixels for sharp edges on high-density screens.
+  const pixels = Math.min(512, Math.ceil(size * Math.max(1, window.devicePixelRatio || 1)));
+  return <img className="file-picker-folder-icon" src={folderIconUrl(path, pixels)} alt="" width={size} height={size}
+    loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} />;
 }

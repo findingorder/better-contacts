@@ -238,6 +238,16 @@ pub(crate) fn anthropic_request(http: &reqwest::Client, method: reqwest::Method,
         .header("anthropic-version", ANTHROPIC_VERSION)
 }
 
+/// On models that support it, a reply the model declines on safety grounds is retried on a suitable fallback model.
+pub(crate) fn with_fallbacks(request: reqwest::RequestBuilder, body: &mut Value, model: &str) -> reqwest::RequestBuilder {
+    if ANTHROPIC_FALLBACK_MODELS.contains(&model) {
+        body["fallbacks"] = json!("default");
+        request.header("anthropic-beta", ANTHROPIC_FALLBACK_BETA)
+    } else {
+        request
+    }
+}
+
 #[derive(Deserialize)]
 pub struct ModelsQuery {
     provider: Option<Provider>,
@@ -334,11 +344,8 @@ async fn ask_claude(
     if let Some(system) = system {
         body["system"] = json!(system);
     }
-    let mut request = anthropic_request(http, reqwest::Method::POST, "/messages", api_key).timeout(CHAT_TIMEOUT);
-    if ANTHROPIC_FALLBACK_MODELS.contains(&model) {
-        body["fallbacks"] = json!("default");
-        request = request.header("anthropic-beta", ANTHROPIC_FALLBACK_BETA);
-    }
+    let request = anthropic_request(http, reqwest::Method::POST, "/messages", api_key).timeout(CHAT_TIMEOUT);
+    let request = with_fallbacks(request, &mut body, model);
     let response = send(request.json(&body), Provider::Anthropic).await?;
     if response["stop_reason"] == "refusal" {
         return Err(ApiError::Upstream(StatusCode::UNPROCESSABLE_ENTITY, "Claude declined to answer this.".into()));

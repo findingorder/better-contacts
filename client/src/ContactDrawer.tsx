@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Plus, Star, Trash2, X } from "lucide-react";
-import { addCardScan, createContact, fetchContact, readBusinessCard, updateContact, updateContactFavorite, type Contact, type ContactAddress, type ContactChanges, type ContactDetails, type ContactEmailAddress } from "./api";
+import { Copy, Plus, Star, Trash2, X } from "lucide-react";
+import { addCardScan, canLookUpPhoto, createContact, saveContactPhoto, type FoundPhoto, type PhotoSource, fetchContact, readBusinessCard, updateContact, updateContactFavorite, type Contact, type CardScan, type ContactAddress, type ContactChanges, type ContactDetails, type ContactEmailAddress } from "./api";
 import type { AvatarColor } from "./avatarPalette";
 import { CardScans, ScanViewer } from "./CardScans";
 import { ContactAvatar } from "./ContactAvatar";
+import { preparedPhoto } from "./contactPhoto";
+import { FindPhoto, NewContactPhoto } from "./PhotoFinder";
 import { emptyDetails, newContactId, type CardImport } from "./newContact";
 import { cardPages } from "./scanImages";
 
@@ -75,15 +77,24 @@ function errorMessage(error: unknown, fallback: string) {
   return error instanceof Error && error.message !== "Failed to fetch" ? error.message : fallback;
 }
 
-export function ContactDrawer({ contact, cardImport, avatarColor, onClose, onSaved, onCreated, onFavoriteSaved, onUnauthenticated }: {
+export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, onClose, onSaved, onCreated, onFavoriteSaved, onCardScanChange, onPhotoSaved, onDuplicate, onDelete, onUnauthenticated }: {
   contact?: Contact;
   /** With a new contact: the scanned card to fill it in from. */
   cardImport?: CardImport;
   avatarColor?: AvatarColor;
+  /** Where photos are looked up for contacts without one; empty when looking is turned off. */
+  photoSources: readonly PhotoSource[];
   onClose: () => void;
   onSaved: (contact: ContactDetails) => void;
   onCreated: (contact: ContactDetails) => void;
   onFavoriteSaved: (id: string, favorite: boolean) => void;
+  /** The contact's first card scan, which the card view shows, after it was loaded or changed here. */
+  onCardScanChange: (id: string, scanId: string | null) => void;
+  /** A photo was saved to the contact, so its avatars should load it. */
+  onPhotoSaved: (id: string) => void;
+  onDuplicate: (contact: Contact) => void;
+  /** Asks to delete the contact; the caller confirms first. */
+  onDelete: (contact: Contact) => void;
   onUnauthenticated: () => void;
 }) {
   const [drafts, setDrafts] = useState(() => new Map<string, ContactChanges>());
@@ -92,6 +103,8 @@ export function ContactDrawer({ contact, cardImport, avatarColor, onClose, onSav
   const savingFavorite = useRef(false);
   const [pendingFavorite, setPendingFavorite] = useState<{ id: string; favorite: boolean }>();
   const [notice, setNotice] = useState<{ id: string; message: string }>();
+  // Whether the open contact's avatar found a photo, for the version of it shown.
+  const [photoStatus, setPhotoStatus] = useState<{ key: string; hasPhoto: boolean }>();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const originRef = useRef<HTMLElement | null>(null);
   const isOpen = contact != null;
@@ -116,7 +129,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, onClose, onSav
     });
   }
 
-  async function save(draftKey: string, details: ContactDetails, draft: ContactChanges, scans: readonly Blob[]) {
+  async function save(draftKey: string, details: ContactDetails, draft: ContactChanges, scans: readonly Blob[], photo?: FoundPhoto) {
     if (saving.current) return;
     saving.current = true;
     setSavingId(details.id);
@@ -125,14 +138,24 @@ export function ContactDrawer({ contact, cardImport, avatarColor, onClose, onSav
         const created = await createContact(withDisplayName(draft));
         // One at a time: the server keeps the contact's list of scans in a single record.
         let scanError: unknown;
+        let firstScanId: string | null = null;
         for (const scan of scans) {
-          try { await addCardScan(created.id, scan); } catch (error) { scanError = error; break; }
+          try { firstScanId ??= (await addCardScan(created.id, scan)).id; } catch (error) { scanError = error; break; }
+        }
+        let photoError: unknown;
+        let photoVersion: number | undefined;
+        if (photo && !scanError) {
+          try { await saveContactPhoto(created.id, await preparedPhoto(photo)); photoVersion = Date.now(); } catch (error) { photoError = error; }
         }
         changeDraft(draftKey, emptyChanges);
-        onCreated(created);
-        if (scanError) {
-          if (isUnauthorized(scanError)) onUnauthenticated();
-          else setNotice({ id: created.id, message: "The contact was created, but its card scan could not be saved. Add it again under Business card." });
+        onCreated({ ...created, cardScanId: firstScanId, photoVersion });
+        if (scanError || photoError) {
+          if (isUnauthorized(scanError ?? photoError)) onUnauthenticated();
+          else setNotice({
+            id: created.id,
+            message: scanError ? "The contact was created, but its card scan could not be saved. Add it again under Business card."
+              : "The contact was created, but its photo could not be saved. Try Find photo again.",
+          });
         }
         return undefined;
       }
@@ -155,6 +178,10 @@ export function ContactDrawer({ contact, cardImport, avatarColor, onClose, onSav
   const personName = contact.displayName?.trim()
     || [contact.givenName?.trim(), contact.surname?.trim()].filter(Boolean).join(" ");
   const isNew = contact.id === newContactId;
+  const photoKey = `${contact.id}:${contact.photoVersion ?? 0}`;
+  const emailAddresses = contact.emailAddresses?.map((email) => email.address).filter((address): address is string => Boolean(address)) ?? [];
+  const photoCompany = { name: contact.companyName, website: contact.businessHomePage };
+  const canFindPhoto = !isNew && photoStatus?.key === photoKey && !photoStatus.hasPhoto && canLookUpPhoto(emailAddresses, photoSources, photoCompany);
   const drawerTitle = isNew ? "New contact" : personName || contact.companyName?.trim() || "Unnamed contact";
   const favorite = pendingFavorite?.id === contact.id ? pendingFavorite.favorite : contact.favorite === true;
   // Each card import gets its own form and draft, so a second card never mixes with the first.
@@ -182,32 +209,41 @@ export function ContactDrawer({ contact, cardImport, avatarColor, onClose, onSav
   }}>
     <div className="contact-drawer-header">
       <div className="contact-drawer-heading">
-        {avatarColor && !isNew && <ContactAvatar contact={contact} color={avatarColor} />}
+        {avatarColor && !isNew && <ContactAvatar contact={contact} color={avatarColor} onPhotoStatus={(hasPhoto) => setPhotoStatus({ key: photoKey, hasPhoto })} />}
         <h2 id="contact-drawer-title" tabIndex={-1} ref={headingRef}>{drawerTitle}</h2>
-        {!isNew && <button type="button" className="contact-drawer-favorite" aria-label="Favorite contact" aria-pressed={favorite}
-          title={favorite ? "Remove from favorites" : "Add to favorites"} aria-disabled={pendingFavorite != null}
-          onClick={() => void toggleFavorite(contact.id, !favorite)}><Star size={17} aria-hidden="true" /></button>}
       </div>
       <button type="button" className="contact-drawer-close" aria-label="Close contact details" onClick={closeDrawer}><X size={19} /></button>
     </div>
     {notice?.id === contact.id && <div className="contact-editor-save-status" role="alert">{notice.message}</div>}
+    {canFindPhoto && <FindPhoto key={photoKey} contactId={contact.id} emails={emailAddresses} company={photoCompany} sources={photoSources}
+      onSaved={() => onPhotoSaved(contact.id)} onUnauthenticated={onUnauthenticated} />}
     <ContactEditor key={editorKey} contact={contact} cardImport={isNew ? cardImport : undefined} changes={drafts.get(editorKey) ?? emptyChanges}
       saving={savingId === contact.id} canSave={savingId == null} onChange={(draft) => changeDraft(editorKey, draft)}
-      onSave={(details, draft, scans) => save(editorKey, details, draft, scans)} onUnauthenticated={onUnauthenticated} />
+      photoSources={photoSources} onSave={(details, draft, scans, photo) => save(editorKey, details, draft, scans, photo)} onDuplicate={() => onDuplicate(contact)}
+      favorite={isNew ? undefined : { on: favorite, pending: pendingFavorite != null, toggle: () => void toggleFavorite(contact.id, !favorite) }}
+      onDelete={() => onDelete(contact)} onCardScansChange={(scans) => onCardScanChange(contact.id, scans[0]?.id ?? null)}
+      onUnauthenticated={onUnauthenticated} />
   </aside>;
 }
 
-function ContactEditor({ contact, cardImport, changes, saving, canSave, onChange, onSave, onUnauthenticated }: {
+function ContactEditor({ contact, cardImport, changes, saving, canSave, favorite, photoSources, onChange, onSave, onDuplicate, onDelete, onCardScansChange, onUnauthenticated }: {
   contact: Contact;
   cardImport?: CardImport;
   changes: ContactChanges;
   saving: boolean;
   canSave: boolean;
+  /** The favorite star beside the Name heading; left out for a contact not yet created. */
+  favorite?: { on: boolean; pending: boolean; toggle: () => void };
   onChange: (draft: ContactChanges) => void;
-  onSave: (details: ContactDetails, draft: ContactChanges, scans: readonly Blob[]) => Promise<ContactDetails | undefined>;
+  photoSources: readonly PhotoSource[];
+  onSave: (details: ContactDetails, draft: ContactChanges, scans: readonly Blob[], photo?: FoundPhoto) => Promise<ContactDetails | undefined>;
+  onDuplicate: () => void;
+  onDelete: () => void;
+  onCardScansChange: (scans: readonly CardScan[]) => void;
   onUnauthenticated: () => void;
 }) {
   const isNew = contact.id === newContactId;
+  const [newPhoto, setNewPhoto] = useState<FoundPhoto>();
   const card = useCardImport(cardImport, onChange, onUnauthenticated);
   const [details, setDetails] = useState<ContactDetails | undefined>(isNew ? emptyDetails : undefined);
   const [loadError, setLoadError] = useState<string>();
@@ -270,7 +306,7 @@ function ContactEditor({ contact, cardImport, changes, saving, canSave, onChange
     if (!details || !canSave || !dirty) return;
     setSaveError(undefined);
     try {
-      const updated = await onSave(details, update, card.state?.pages.map((page) => page.scan) ?? []);
+      const updated = await onSave(details, update, card.state?.pages.map((page) => page.scan) ?? [], isNew ? newPhoto : undefined);
       if (updated) { setDetails(updated); setSaved(true); }
     } catch (error) {
       if (isUnauthorized(error)) onUnauthenticated();
@@ -282,9 +318,17 @@ function ContactEditor({ contact, cardImport, changes, saving, canSave, onChange
     <fieldset className="contact-editor-body" disabled={saving || card.busy} tabIndex={-1} ref={fieldsRef}>
       <legend className="contact-editor-legend">Contact details</legend>
       {card.state && <ImportedCard state={card.state} onRemove={card.removePage} />}
-      {!isNew && <CardScans contactId={contact.id} contactName={details.displayName?.trim() || "this contact"} onUnauthenticated={onUnauthenticated} />}
+      {isNew && photoSources.length > 0 && <NewContactPhoto emails={emails.map((email) => email.address ?? "")}
+        company={{ name: values.companyName, website: values.businessHomePage }} sources={photoSources} onChange={setNewPhoto} />}
+      {!isNew && <CardScans contactId={contact.id} contactName={details.displayName?.trim() || "this contact"} hasScans={Boolean(contact.cardScanId)} onScansChange={onCardScansChange}
+        onUnauthenticated={onUnauthenticated} />}
       <section className="contact-editor-group">
-        <h3>Name</h3>
+        <div className="contact-editor-heading">
+          <h3>Name</h3>
+          {favorite && <button type="button" className="contact-drawer-favorite" aria-label="Favorite contact" aria-pressed={favorite.on}
+            title={favorite.on ? "Remove from favorites" : "Add to favorites"} aria-disabled={favorite.pending}
+            onClick={() => { if (!favorite.pending) favorite.toggle(); }}><Star size={17} aria-hidden="true" /></button>}
+        </div>
         <div className="contact-editor-fields">{nameFields.map(([key, label]) => textField(key, label))}</div>
       </section>
       <section className="contact-editor-group">
@@ -345,6 +389,13 @@ function ContactEditor({ contact, cardImport, changes, saving, canSave, onChange
           {textField("yomiGivenName", "Phonetic first name")}{textField("yomiSurname", "Phonetic last name")}{textField("yomiCompanyName", "Phonetic company name")}
         </div>
       </details>
+      {!isNew && <div className="contact-editor-group contact-editor-manage">
+        {/* A duplicate copies the saved contact, so unsaved changes would be left out of it. */}
+        <button type="button" disabled={dirty} title={dirty ? "Save or undo your changes first" : undefined} onClick={onDuplicate}>
+          <Copy size={14} aria-hidden="true" /> Duplicate
+        </button>
+        <button type="button" className="danger" onClick={onDelete}><Trash2 size={14} aria-hidden="true" /> Delete…</button>
+      </div>}
     </fieldset>
     <span className="contact-editor-save-status" role="status">{saved ? "Saved" : ""}</span>
     {dirty && <div className="contact-editor-actions">
@@ -454,8 +505,9 @@ function ImportedCard({ state, onRemove }: { state: CardImportState; onRemove: (
   const label = (index: number) => state.pages.length === 2 ? `${index ? "back" : "front"} of the business card` : "business card scan";
   const viewingIndex = state.pages.findIndex((page) => page.url === viewing);
 
-  return <section className="contact-editor-group card-scans" aria-labelledby="card-import-title">
-    <h3 id="card-import-title">Business card</h3>
+  // A new contact's card is what it is being filled in from, so the section starts open; it can still be closed.
+  return <details className="contact-editor-group card-scans" open>
+    <summary><h3>Business card</h3></summary>
     {(state.pages.length > 0 || state.status === "opening") && <div className="card-scans-grid">
       {state.pages.map((page, index) => <div className="card-scan" key={page.url}>
         <button type="button" className="card-scan-image" aria-label={`View ${label(index)}`} onClick={() => setViewing(page.url)}>
@@ -474,5 +526,5 @@ function ImportedCard({ state, onRemove }: { state: CardImportState; onRemove: (
     {state.message && <p className={`card-scans-message${state.status === "failed" ? " contact-editor-error" : ""}`}
       role={state.status === "failed" ? "alert" : "status"}>{state.message}</p>}
     {viewing && viewingIndex >= 0 && <ScanViewer src={viewing} label={label(viewingIndex)} onClose={() => setViewing(undefined)} />}
-  </section>;
+  </details>;
 }

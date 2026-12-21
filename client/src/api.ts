@@ -5,11 +5,16 @@ export interface Contact {
   surname: string | null;
   companyName: string | null;
   jobTitle: string | null;
+  businessHomePage?: string | null;
   emailAddresses: ContactEmailAddress[];
   businessPhones: string[];
   homePhones: string[];
   mobilePhone: string | null;
   favorite?: boolean;
+  /** The first of the contact's business card scans (the front), whose thumbnail the card view shows. */
+  cardScanId?: string | null;
+  /** Changed when a photo is saved here, so avatars load the new one instead of the one the window kept. */
+  photoVersion?: number;
 }
 
 export interface ContactEmailAddress {
@@ -60,11 +65,12 @@ export type ContactChanges = Partial<Omit<ContactDetails, "id" | "favorite">>;
 export interface UserSettings {
   accentColor: string;
   leftSidebarWidth: number;
+  /** The text size used throughout the app, in pixels; 13 is the size the app was designed at. */
+  fontSize: number;
   tableThemeFamilyId: string;
   tableDensity: "compact" | "comfortable" | "spacious";
   tableRowHeight: number;
   tableHeaderHeight: number;
-  tableFontSize: number;
   tableShowRowBorders: boolean;
   tableShowColumnBorders: boolean;
   tableStripedRows: boolean;
@@ -72,6 +78,10 @@ export interface UserSettings {
   tableCustomColor: string;
   tableTemperature: "warm" | "cool";
   cardFileDialog: CardFileDialog;
+  photoLookupGravatar: boolean;
+  photoLookupGitHub: boolean;
+  photoLookupLogo: boolean;
+  photoLookupAi: boolean;
 }
 
 /** How New contact from card chooses a file: the app's own picker with thumbnails, or the system file dialog. */
@@ -150,6 +160,94 @@ function cardScansPath(contactId: string) {
 /** The scan image, for an <img> source. */
 export function cardScanUrl(contactId: string, scanId: string) {
   return `${cardScansPath(contactId)}/${encodeURIComponent(scanId)}`;
+}
+
+export function contactPhotoUrl(contactId: string, version = 0) {
+  return `/api/contacts/${encodeURIComponent(contactId)}/photo?v=${version}`;
+}
+
+/**
+ * How a photo can be found for a contact without one, in the order tried: a person's own photo on Gravatar or
+ * GitHub, then their company's logo from its website. `ai` lets Find photo ask the AI model for a company's website
+ * when the contact has none; it costs the person, so it is never used by the automatic lookup on a new contact.
+ */
+export type PhotoSource = "gravatar" | "github" | "logo" | "ai";
+const personSources = ["gravatar", "github"] as const;
+
+export const photoSourceNames: Record<PhotoSource, string> = { gravatar: "Gravatar", github: "GitHub", logo: "the company’s website", ai: "the AI model" };
+
+export interface FoundPhoto {
+  image: Blob;
+  source: "gravatar" | "github" | "logo";
+  /** The public page the photo belongs to, to check whose it is. */
+  page: string;
+  /** The email address or company domain it was found for. */
+  foundFor: string;
+}
+
+/** What a company logo is looked up from. */
+export interface PhotoCompany {
+  name: string | null | undefined;
+  website?: string | null;
+}
+
+/**
+ * The first photo found: for each address, each person source in order; then, for a contact with a company, its
+ * logo, from its website or work email domain, or the AI model's answer when `allowAi`.
+ */
+export async function findContactPhoto(emails: readonly string[], sources: readonly PhotoSource[], options: {
+  company?: PhotoCompany;
+  allowAi?: boolean;
+  signal?: AbortSignal;
+} = {}): Promise<FoundPhoto | null> {
+  const { company, allowAi = false, signal } = options;
+  const addresses = [...new Set(emails.map((email) => email.trim().toLowerCase()).filter((email) => email.includes("@")))];
+  const people = personSources.filter((source) => sources.includes(source));
+  if (people.length) {
+    for (const email of addresses) {
+      const response = await fetch(`/api/photos/lookup?${new URLSearchParams({ email, sources: people.join(",") })}`, { signal });
+      if (!response.ok) continue;
+      const source = response.headers.get("X-Photo-Source");
+      if (source !== "gravatar" && source !== "github") continue;
+      return { image: await response.blob(), source, page: response.headers.get("X-Photo-Page") ?? "", foundFor: email };
+    }
+  }
+  const companyName = company?.name?.trim();
+  if (!sources.includes("logo") || !companyName) return null;
+  const query = new URLSearchParams({ domains: [company?.website ?? "", ...addresses].filter(Boolean).join(","), company: companyName });
+  if (allowAi && sources.includes("ai")) query.set("ai", "1");
+  const response = await fetch(`/api/photos/logo?${query}`, { signal });
+  if (!response.ok) return null;
+  return {
+    image: await response.blob(), source: "logo",
+    page: response.headers.get("X-Photo-Page") ?? "", foundFor: response.headers.get("X-Photo-For") ?? companyName,
+  };
+}
+
+/** Whether there is anything to look a photo up from. */
+export function canLookUpPhoto(emails: readonly string[], sources: readonly PhotoSource[], company?: PhotoCompany) {
+  const hasPersonSource = personSources.some((source) => sources.includes(source));
+  return (hasPersonSource && emails.some((email) => email.includes("@"))) || (sources.includes("logo") && Boolean(company?.name?.trim()));
+}
+
+export async function saveContactPhoto(contactId: string, image: Blob): Promise<void> {
+  const response = await fetch(`/api/contacts/${encodeURIComponent(contactId)}/photo`, {
+    method: "PUT", headers: { "Content-Type": image.type }, body: image,
+  });
+  if (response.status === 401) throw new Error("UNAUTHENTICATED");
+  if (!response.ok) throw new Error(await serverMessage(response, "Could not save the photo. Try again."));
+}
+
+/** Opens a found photo's page: in the default browser from the desktop app, in a new tab in a browser. */
+export async function openPhotoSource(url: string): Promise<void> {
+  const response = await fetch("/api/photos/open-source", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }),
+  });
+  if (response.status === 409) window.open(url, "_blank", "noopener,noreferrer");
+}
+
+export function cardScanThumbnailUrl(contactId: string, scanId: string) {
+  return `${cardScanUrl(contactId, scanId)}/thumbnail`;
 }
 
 async function serverMessage(response: Response, fallback: string) {
@@ -342,6 +440,11 @@ export function fileContentUrl(path: string) {
   return `/api/files/content?path=${encodeURIComponent(path)}`;
 }
 
+/** The icon the operating system shows for a folder, `size` pixels on a side. */
+export function folderIconUrl(path: string, size: number) {
+  return `/api/files/icon?path=${encodeURIComponent(path)}&size=${size}`;
+}
+
 /** The operating system's thumbnail of a PDF or image. The modification time makes a changed file a new address. */
 export function fileThumbnailUrl(path: string, modified: number) {
   return `/api/files/thumbnail?path=${encodeURIComponent(path)}&modified=${modified}`;
@@ -353,4 +456,84 @@ export async function openLocalFile(entry: FolderEntry): Promise<File> {
   if (!response.ok) await languageModelResponse(response, `Could not open ${entry.name}.`);
   const blob = await response.blob();
   return new File([blob], entry.name, { type: blob.type, lastModified: entry.modified });
+}
+
+/** Whether the page is shown in the desktop app, which can open windows of its own, or in a browser. */
+export async function fetchAppInfo(): Promise<{ desktop: boolean }> {
+  return languageModelResponse(await fetch("/api/app"), "Could not reach Better Contacts.");
+}
+
+function filePickerPath(id: string) {
+  return `/api/files/picker/${encodeURIComponent(id)}`;
+}
+
+/**
+ * Starts a file picker session. The desktop app opens the picker window for it (`opened`); in a browser, the page
+ * opens it as a popup at {@link filePickerWindowUrl}. `theme` holds the main window's colors and font.
+ */
+export async function startFilePickerWindow(theme: Record<string, string>): Promise<{ id: string; opened: boolean }> {
+  const response = await fetch("/api/files/picker", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ theme }),
+  });
+  return languageModelResponse(response, "Could not open the file picker.");
+}
+
+/** The address of the picker window's page, on the same server as this one. */
+export function filePickerWindowUrl(id: string) {
+  return `${window.location.pathname}?file-picker=${encodeURIComponent(id)}`;
+}
+
+export async function fetchFilePickerSession(id: string): Promise<{ theme: Record<string, string> }> {
+  return languageModelResponse(await fetch(filePickerPath(id)), "This file picker has been closed.");
+}
+
+export function filePickerOutcomeUrl(id: string) {
+  return `${filePickerPath(id)}/outcome`;
+}
+
+/** The picker window reports the file chosen, or `null` for Cancel. */
+export async function reportFilePicker(id: string, path: string | null): Promise<void> {
+  const response = await fetch(filePickerOutcomeUrl(id), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+  if (!response.ok) await languageModelResponse(response, "Could not open the file.");
+}
+
+/** The picker window hands over a file chosen with the system dialog. */
+export async function uploadToFilePicker(id: string, file: File): Promise<void> {
+  const type = file.type || (file.name.toLowerCase().endsWith(".pdf") ? "application/pdf" : "application/octet-stream");
+  const response = await fetch(`${filePickerPath(id)}/upload`, {
+    method: "POST",
+    headers: { "Content-Type": type, "X-File-Name": encodeURIComponent(file.name) },
+    body: file,
+  });
+  if (!response.ok) await languageModelResponse(response, `Could not open ${file.name}.`);
+}
+
+export type FilePickerOutcome =
+  | { status: "picked"; entry: FolderEntry }
+  | { status: "uploaded"; name: string }
+  | { status: "cancelled" };
+
+/** Waits until the picker window is done: a file chosen, or the picker cancelled or closed. */
+export async function waitForFilePicker(id: string, signal?: AbortSignal): Promise<FilePickerOutcome> {
+  for (;;) {
+    const response = await fetch(filePickerOutcomeUrl(id), { signal });
+    // A session that is gone was replaced by a newer picker or has ended.
+    if (response.status === 404) return { status: "cancelled" };
+    const outcome = await languageModelResponse<FilePickerOutcome | { status: "waiting" }>(response, "Lost touch with the file picker.");
+    if (outcome.status !== "waiting") return outcome;
+  }
+}
+
+/** The file the picker window chose with the system dialog. */
+export async function fetchFilePickerUpload(id: string, name: string): Promise<File> {
+  const response = await fetch(`${filePickerPath(id)}/upload`);
+  if (!response.ok) await languageModelResponse(response, `Could not open ${name}.`);
+  const blob = await response.blob();
+  return new File([blob], name, { type: blob.type });
 }

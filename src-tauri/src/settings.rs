@@ -43,11 +43,12 @@ fn settings_from(candidate: &Value) -> Value {
     json!({
         "accentColor": color("accentColor", "#dfc269"),
         "leftSidebarWidth": number("leftSidebarWidth", 180.0, 440.0, 228),
+        // The text size used throughout the app. It replaced the table's own font size, which it starts from.
+        "fontSize": number("fontSize", 10.0, 20.0, number("tableFontSize", 10.0, 20.0, 13)),
         "tableThemeFamilyId": choice("tableThemeFamilyId", &["quartz", "balham", "material", "alpine"], "quartz"),
         "tableDensity": choice("tableDensity", &["compact", "comfortable", "spacious"], "compact"),
         "tableRowHeight": number("tableRowHeight", 24.0, 64.0, 34),
         "tableHeaderHeight": number("tableHeaderHeight", 24.0, 64.0, 32),
-        "tableFontSize": number("tableFontSize", 10.0, 20.0, 13),
         "tableShowRowBorders": flag("tableShowRowBorders", true),
         "tableShowColumnBorders": flag("tableShowColumnBorders", false),
         "tableStripedRows": flag("tableStripedRows", false),
@@ -56,6 +57,13 @@ fn settings_from(candidate: &Value) -> Value {
         "tableTemperature": temperature,
         // How New contact from card chooses a file: the app's own picker with thumbnails, or the system dialog.
         "cardFileDialog": choice("cardFileDialog", &["app", "system"], "app"),
+        // Where a photo is looked up for a contact without one.
+        "photoLookupGravatar": flag("photoLookupGravatar", true),
+        "photoLookupGitHub": flag("photoLookupGitHub", true),
+        // For a contact with a company but no photo of their own: the company's logo, from its website.
+        "photoLookupLogo": flag("photoLookupLogo", true),
+        // Find photo may ask the AI model for the website of a company the contact has no web address for.
+        "photoLookupAi": flag("photoLookupAi", true),
     })
 }
 
@@ -89,6 +97,14 @@ pub async fn save(State(state): State<AppState>, body: Bytes) -> ApiResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn font_size_starts_from_the_old_table_font_size() {
+        assert_eq!(defaults()["fontSize"], 13);
+        assert_eq!(settings_from(&json!({ "tableFontSize": 15 }))["fontSize"], 15);
+        assert_eq!(settings_from(&json!({ "tableFontSize": 15, "fontSize": 11 }))["fontSize"], 11);
+        assert_eq!(settings_from(&json!({ "fontSize": 40 }))["fontSize"], 20);
+    }
 
     #[test]
     fn card_file_dialog_defaults_to_the_app_picker() {

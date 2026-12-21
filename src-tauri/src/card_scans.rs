@@ -18,7 +18,7 @@ use crate::contacts::{contact_path, extension_path, save_extension};
 use crate::graph::Graph;
 use crate::server::{no_store, ApiError, ApiResult, AppState};
 
-const SCANS_EXTENSION: &str = "com.bettercontacts.cardScans";
+pub(crate) const SCANS_EXTENSION: &str = "com.bettercontacts.cardScans";
 const MAIL_FOLDER_NAME: &str = "Better Contacts card scans";
 /// The client shrinks scans well below this. Graph accepts at most 4 MB per request, and a mailbox attachment
 /// grows by a third when it is encoded for the request.
@@ -66,6 +66,18 @@ async fn store(graph: &Graph, contact_id: &str, scans: &[Scan]) -> Result<(), Ap
     let mut fields = Map::new();
     fields.insert("scans".into(), Value::String(serde_json::to_string(scans).expect("scans serialize")));
     save_extension(graph, contact_id, SCANS_EXTENSION, fields).await
+}
+
+/// The ID of the first scan in a contact's card scans extension, as the contact list reads it; `None` for any other
+/// extension, or when there are no scans.
+pub(crate) fn first_scan_id(extension: &Value) -> Option<String> {
+    let is_scans = extension["extensionName"].as_str() == Some(SCANS_EXTENSION)
+        || extension["id"].as_str().is_some_and(|id| id.ends_with(SCANS_EXTENSION));
+    if !is_scans {
+        return None;
+    }
+    let scans: Vec<Scan> = serde_json::from_str(extension["scans"].as_str()?).ok()?;
+    scans.into_iter().next().map(|scan| scan.id)
 }
 
 pub async fn list(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
@@ -117,6 +129,34 @@ pub async fn image(State(state): State<AppState>, Path((id, scan_id)): Path<(Str
     .map_err(|error| error.graph_as("Could not load the card scan. It may have been deleted outside Better Contacts."))?;
     // A scan never changes, so the window may keep it while it is open.
     Ok(([(header::CONTENT_TYPE, scan.content_type), (header::CACHE_CONTROL, "private, max-age=3600".into())], bytes).into_response())
+}
+
+/// A small copy of a scan, for the card view. OneDrive makes one itself; a scan in the mailbox has none, so the whole
+/// image is sent and the page shrinks it.
+pub async fn thumbnail(State(state): State<AppState>, Path((id, scan_id)): Path<(String, String)>) -> ApiResult {
+    let graph = &state.graph;
+    let scans = load(graph, &id).await.map_err(|error| error.graph_as("Could not load the card scan."))?;
+    let scan = scans.into_iter().find(|scan| scan.id == scan_id).ok_or(ApiError::Failed(StatusCode::NOT_FOUND, "Card scan not found."))?;
+    let small = match &scan.location {
+        Location::OneDrive { item_id } => {
+            let path = format!("/me/drive/items/{}/thumbnails/0/medium/content", urlencoding::encode(item_id));
+            graph.get_bytes(&path).await.ok().filter(|bytes| image_type(bytes).is_some())
+        }
+        Location::Mailbox { .. } => None,
+    };
+    let (content_type, bytes) = match small {
+        Some(bytes) => (image_type(&bytes).map_or("image/jpeg", |(content_type, _)| content_type).to_string(), bytes),
+        None => {
+            let bytes = match &scan.location {
+                Location::OneDrive { item_id } => graph.get_bytes(&format!("/me/drive/items/{}/content", urlencoding::encode(item_id))).await,
+                Location::Mailbox { message_id } => mailbox_image(graph, message_id).await,
+            }
+            .map_err(|error| error.graph_as("Could not load the card scan. It may have been deleted outside Better Contacts."))?;
+            (scan.content_type, bytes)
+        }
+    };
+    // A scan never changes under its ID, so the window may keep its thumbnail for the day.
+    Ok(([(header::CONTENT_TYPE, content_type), (header::CACHE_CONTROL, "private, max-age=86400".into())], bytes).into_response())
 }
 
 pub async fn remove(State(state): State<AppState>, Path((id, scan_id)): Path<(String, String)>) -> ApiResult {
@@ -225,5 +265,20 @@ pub(crate) fn image_type(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
         Some(("image/webp", "webp"))
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_first_scan_in_the_list_extension() {
+        let scans = r#"[{"id":"front","contentType":"image/jpeg","added":"2026-12-20T00:00:00Z","store":"oneDrive","itemId":"A"},
+            {"id":"back","contentType":"image/jpeg","added":"2026-12-20T00:00:00Z","store":"mailbox","messageId":"B"}]"#;
+        let extension = json!({ "id": format!("Microsoft.OutlookServices.OpenTypeExtension.{SCANS_EXTENSION}"), "scans": scans });
+        assert_eq!(first_scan_id(&extension).as_deref(), Some("front"));
+        assert_eq!(first_scan_id(&json!({ "extensionName": SCANS_EXTENSION, "scans": "[]" })), None);
+        assert_eq!(first_scan_id(&json!({ "extensionName": "com.bettercontacts.favorite", "favorite": true })), None);
     }
 }

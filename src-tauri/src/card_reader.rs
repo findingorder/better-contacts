@@ -2,7 +2,8 @@
 //! fields it found, in the shape the client edits and `POST /api/contacts` accepts.
 //!
 //! The client sends one or two JPEG, PNG or WebP images (the card's front and back), base64-encoded. Both providers
-//! answer through a JSON schema: Claude by a tool it must call, ChatGPT by a structured response format.
+//! answer in JSON constrained to one schema: Claude through structured outputs (`output_config.format`), ChatGPT
+//! through a strict structured response format. (Current Claude models refuse a forced tool call, so that is not used.)
 
 use std::time::Duration;
 
@@ -15,7 +16,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use crate::card_scans::image_type;
-use crate::llm::{anthropic_request, send, Provider, OPENAI_API};
+use crate::llm::{anthropic_request, send, with_fallbacks, Provider, OPENAI_API};
 use crate::server::{no_store, ApiError, ApiResult, AppState};
 
 /// Two images of at most 1 MB each, base64-encoded, with room for the JSON around them.
@@ -23,12 +24,12 @@ pub const MAX_REQUEST_BYTES: usize = 2_900_000;
 const MAX_IMAGE_BYTES: usize = 1_000_000;
 const MAX_IMAGES: usize = 2;
 const READ_TIMEOUT: Duration = Duration::from_secs(120);
-const MAX_TOKENS: u32 = 4096;
-const TOOL_NAME: &str = "record_contact";
+/// Room for the model's thinking, which current Claude models always do, as well as the answer.
+const MAX_TOKENS: u32 = 16000;
 
 const INSTRUCTIONS: &str = "You read business cards for a contacts app. The images show one card: when there are two, \
 they are its front and back. Record only what is printed on the card, copied exactly; never guess or add details. \
-Use null, or an empty list, for anything the card does not show.
+Use an empty string, or an empty list, for anything the card does not show.
 
 - Split the person's name into its parts. title is a prefix such as Dr. or Ms.; generation is a suffix such as Jr. or III. \
 Put credentials such as PhD or CPA in generation.
@@ -36,13 +37,16 @@ Put credentials such as PhD or CPA in generation.
 labelled at all go in businessPhones. Keep the number as printed, including any country code and extension.
 - businessHomePage is the company or personal website.
 - businessAddress is the street address printed on the card, split into its parts. Put every street line in street, \
-separated by a newline. Fill countryOrRegion only when the card prints a country.
+separated by a newline. Fill countryOrRegion only when the card prints a country. When the card shows no \
+address, leave every part of businessAddress empty.
 - otherDetails lists anything else that is useful for reaching the person, each with its label: fax numbers \
 (\"Fax: …\"), social media profiles (\"LinkedIn: …\"), and so on. Leave out slogans and descriptions of the business.
 - isBusinessCard is false when the images do not show a business card or contact card.";
 
-fn nullable_string(description: &str) -> Value {
-    json!({ "type": ["string", "null"], "description": description })
+/// A string, empty when the card does not show it. Not nullable: Claude's structured outputs allow only 16 fields of
+/// more than one type in a schema, and [`contact_fields`] drops empty strings anyway.
+fn optional_string(description: &str) -> Value {
+    json!({ "type": "string", "description": format!("{description}; empty if not on the card") })
 }
 
 fn string_list(description: &str) -> Value {
@@ -53,32 +57,33 @@ fn string_list(description: &str) -> Value {
 fn schema() -> Value {
     let address = json!({
         "type": "object",
+        "description": "Street address",
         "additionalProperties": false,
         "required": ["street", "city", "state", "postalCode", "countryOrRegion"],
         "properties": {
-            "street": nullable_string("Street lines, separated by newlines"),
-            "city": nullable_string("City"),
-            "state": nullable_string("State, province, or region"),
-            "postalCode": nullable_string("Postal or ZIP code"),
-            "countryOrRegion": nullable_string("Country, only when printed"),
+            "street": optional_string("Street lines, separated by newlines"),
+            "city": optional_string("City"),
+            "state": optional_string("State, province, or region"),
+            "postalCode": optional_string("Postal or ZIP code"),
+            "countryOrRegion": optional_string("Country, only when printed"),
         },
     });
     let properties = json!({
         "isBusinessCard": { "type": "boolean", "description": "Whether the images show a business card" },
-        "title": nullable_string("Name prefix, such as Dr."),
-        "givenName": nullable_string("First name"),
-        "middleName": nullable_string("Middle name or initial"),
-        "surname": nullable_string("Last name"),
-        "generation": nullable_string("Name suffix or credentials, such as Jr. or PhD"),
-        "nickName": nullable_string("Nickname or preferred name, when printed separately"),
-        "companyName": nullable_string("Company or organization"),
-        "jobTitle": nullable_string("Job title"),
-        "department": nullable_string("Department or division"),
+        "title": optional_string("Name prefix, such as Dr."),
+        "givenName": optional_string("First name"),
+        "middleName": optional_string("Middle name or initial"),
+        "surname": optional_string("Last name"),
+        "generation": optional_string("Name suffix or credentials, such as Jr. or PhD"),
+        "nickName": optional_string("Nickname or preferred name, when printed separately"),
+        "companyName": optional_string("Company or organization"),
+        "jobTitle": optional_string("Job title"),
+        "department": optional_string("Department or division"),
         "emailAddresses": string_list("Email addresses"),
-        "mobilePhone": nullable_string("Mobile phone number"),
+        "mobilePhone": optional_string("Mobile phone number"),
         "businessPhones": string_list("Office and other work phone numbers"),
-        "businessHomePage": nullable_string("Website"),
-        "businessAddress": { "anyOf": [address, { "type": "null" }], "description": "Street address" },
+        "businessHomePage": optional_string("Website"),
+        "businessAddress": address,
         "otherDetails": string_list("Other ways to reach the person, each with its label, such as \"Fax: …\""),
     });
     let required: Vec<&String> = properties.as_object().map(|map| map.keys().collect()).unwrap_or_default();
@@ -130,26 +135,41 @@ async fn ask_claude(http: &reqwest::Client, api_key: &str, model: &str, images: 
         .map(|image| json!({ "type": "image", "source": { "type": "base64", "media_type": image.media_type, "data": image.data } }))
         .collect();
     content.push(json!({ "type": "text", "text": "Record the contact details on this business card." }));
-    let body = json!({
+    let mut body = claude_body(model, content);
+    let request = anthropic_request(http, reqwest::Method::POST, "/messages", api_key).timeout(READ_TIMEOUT);
+    let request = with_fallbacks(request, &mut body, model);
+    let response = send(request.json(&body), Provider::Anthropic).await?;
+    match response["stop_reason"].as_str() {
+        Some("refusal") => return Err(ApiError::Upstream(StatusCode::UNPROCESSABLE_ENTITY, "Claude declined to read this card.".into())),
+        Some("max_tokens") => return Err(ApiError::Upstream(StatusCode::BAD_GATEWAY, "Claude's answer was cut off. Try again.".into())),
+        _ => {}
+    }
+    // The answer is the JSON in the text blocks; thinking blocks come before it.
+    let text: String = response["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|block| block["type"] == "text")
+        .filter_map(|block| block["text"].as_str())
+        .collect();
+    serde_json::from_str(&text)
+        .map_err(|_| ApiError::Upstream(StatusCode::BAD_GATEWAY, "Claude did not return the card's details. Try again.".into()))
+}
+
+/// The Messages API request: the card's images, with the answer constrained to [`schema`].
+fn claude_body(model: &str, content: Vec<Value>) -> Value {
+    let mut body = json!({
         "model": model,
         "max_tokens": MAX_TOKENS,
         "system": INSTRUCTIONS,
         "messages": [{ "role": "user", "content": content }],
-        "tools": [{ "name": TOOL_NAME, "description": "Records the contact details printed on a business card.", "input_schema": schema() }],
-        "tool_choice": { "type": "tool", "name": TOOL_NAME },
+        "output_config": { "format": { "type": "json_schema", "schema": schema() } },
     });
-    let request = anthropic_request(http, reqwest::Method::POST, "/messages", api_key).timeout(READ_TIMEOUT);
-    let response = send(request.json(&body), Provider::Anthropic).await?;
-    if response["stop_reason"] == "refusal" {
-        return Err(ApiError::Upstream(StatusCode::UNPROCESSABLE_ENTITY, "Claude declined to read this card.".into()));
+    // Reading a card is a simple extraction, and the user is waiting: the Claude 5 models think less at low effort.
+    if ["claude-opus-5", "claude-sonnet-5", "claude-haiku-5", "claude-fable-5", "claude-mythos-5"].iter().any(|family| model.starts_with(family)) {
+        body["output_config"]["effort"] = json!("low");
     }
-    response["content"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|block| block["type"] == "tool_use" && block["name"] == TOOL_NAME)
-        .map(|block| block["input"].clone())
-        .ok_or_else(|| ApiError::Upstream(StatusCode::BAD_GATEWAY, "Claude did not return the card's details. Try again.".into()))
+    body
 }
 
 async fn ask_chatgpt(http: &reqwest::Client, api_key: &str, model: &str, images: &[CardImage]) -> Result<Value, ApiError> {
@@ -210,11 +230,12 @@ fn contact_fields(answer: &Value) -> Value {
     if !phones.is_empty() {
         contact.insert("businessPhones".into(), phones.into());
     }
+    // Every part is a string, empty when the card does not show it: the contacts API takes only a complete address.
     let address: Map<String, Value> = ["street", "city", "state", "postalCode", "countryOrRegion"]
         .into_iter()
-        .map(|key| (key.to_string(), text(&answer["businessAddress"][key]).map_or(Value::Null, Value::from)))
+        .map(|key| (key.to_string(), text(&answer["businessAddress"][key]).unwrap_or_default().into()))
         .collect();
-    if address.values().any(|value| !value.is_null()) {
+    if address.values().any(|value| value != "") {
         contact.insert("businessAddress".into(), address.into());
     }
     let other = texts(&answer["otherDetails"]);
@@ -245,7 +266,7 @@ mod tests {
                 "givenName": "Ada", "surname": "Lovelace", "companyName": "Analytical Engines", "jobTitle": "Programmer",
                 "mobilePhone": "+44 20 7946 0000", "businessHomePage": "example.com",
                 "emailAddresses": [{ "name": null, "address": "ada@example.com" }],
-                "businessAddress": { "street": "12 St James's Square", "city": "London", "state": null, "postalCode": "SW1Y 4JH", "countryOrRegion": null },
+                "businessAddress": { "street": "12 St James's Square", "city": "London", "state": "", "postalCode": "SW1Y 4JH", "countryOrRegion": "" },
                 "personalNotes": "Fax: +44 20 7946 0001",
             })
         );
@@ -255,6 +276,47 @@ mod tests {
     fn leaves_out_an_empty_address() {
         let answer = json!({ "businessAddress": { "street": " ", "city": null } });
         assert_eq!(contact_fields(&answer), json!({}));
+    }
+
+    #[test]
+    fn claude_answers_through_structured_outputs() {
+        let body = claude_body("claude-opus-5-5", vec![json!({ "type": "text", "text": "card" })]);
+        assert!(body.get("tool_choice").is_none() && body.get("tools").is_none());
+        assert_eq!(body["output_config"]["format"]["type"], "json_schema");
+        assert_eq!(body["output_config"]["format"]["schema"], schema());
+        assert_eq!(body["output_config"]["effort"], "low");
+        // Older models may not take an effort setting.
+        assert!(claude_body("claude-opus-4-8", vec![])["output_config"].get("effort").is_none());
+        // Every object forbids extra properties, as both providers' strict modes require.
+        assert_eq!(schema()["properties"]["businessAddress"]["additionalProperties"], false);
+    }
+
+    /// What the card reader fills in must pass the same check as any new contact, or creating the contact fails.
+    #[test]
+    fn fills_in_a_contact_the_server_accepts() {
+        let answer = json!({
+            "givenName": "Ada", "surname": "Lovelace", "emailAddresses": ["ada@example.com"], "businessPhones": ["+44 20 7946 0000"],
+            "businessAddress": { "street": "12 St James's Square", "city": "London", "state": "", "postalCode": "", "countryOrRegion": "" },
+            "otherDetails": ["Fellow of the Royal Society"],
+        });
+        let contact = contact_fields(&answer);
+        assert!(crate::contacts::contact_changes(contact.clone()).is_some(), "rejected: {contact}");
+    }
+
+    /// Claude rejects a schema with more than 16 fields of more than one type; this one needs none.
+    #[test]
+    fn schema_has_no_union_types() {
+        fn unions(value: &Value) -> usize {
+            match value {
+                Value::Object(map) => {
+                    let here = usize::from(map.contains_key("anyOf") || map.get("type").is_some_and(Value::is_array));
+                    here + map.values().map(unions).sum::<usize>()
+                }
+                Value::Array(items) => items.iter().map(unions).sum(),
+                _ => 0,
+            }
+        }
+        assert_eq!(unions(&schema()), 0);
     }
 
     #[test]

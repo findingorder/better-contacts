@@ -15,7 +15,7 @@ use tauri::AppHandle;
 use crate::auth::{self, Auth};
 use crate::graph::Graph;
 use crate::llm::{self, Llm};
-use crate::{card_reader, card_scans, contacts, files, settings, thumbnails};
+use crate::{card_reader, card_scans, company_logos, contact_photos, contacts, files, folder_icons, picker_window, settings, thumbnails};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -110,6 +110,11 @@ async fn client_files(State(state): State<AppState>, method: Method, uri: Uri) -
     }
 }
 
+/// Whether the page is shown in the desktop app, which can open windows of its own, or in a browser.
+async fn app_info(State(state): State<AppState>) -> Response {
+    no_store(json!({ "desktop": state.app.is_some() }))
+}
+
 pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::io::Result<()> {
     let router = Router::new()
         .route("/auth/login", get(auth::login))
@@ -117,15 +122,27 @@ pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::i
         .route("/auth/status", get(auth::status))
         .route("/auth/logout", post(auth::logout))
         .route("/api/me", get(me))
+        .route("/api/app", get(app_info))
         .route("/api/contacts", get(contacts::list).post(contacts::create))
         .route("/api/contacts/{id}", get(contacts::details).patch(contacts::update).delete(contacts::remove))
         .route("/api/contacts/{id}/duplicate", post(contacts::duplicate))
         .route("/api/contacts/{id}/favorite", put(contacts::set_favorite))
         .route(
+            "/api/contacts/{id}/photo",
+            get(contact_photos::photo)
+                .put(contact_photos::save)
+                .layer(DefaultBodyLimit::max(contact_photos::MAX_PHOTO_BYTES + 1)),
+        )
+        // Fetches from other services on the page's behalf, so only this app's own pages may ask.
+        .route("/api/photos/lookup", get(contact_photos::lookup).layer(middleware::from_fn(files::only_this_app)))
+        .route("/api/photos/logo", get(company_logos::logo).layer(middleware::from_fn(files::only_this_app)))
+        .route("/api/photos/open-source", post(contact_photos::open_source_page).layer(middleware::from_fn(files::only_this_app)))
+        .route(
             "/api/contacts/{id}/scans",
             get(card_scans::list).post(card_scans::add).layer(DefaultBodyLimit::max(card_scans::MAX_SCAN_BYTES + 1)),
         )
         .route("/api/contacts/{id}/scans/{scan_id}", get(card_scans::image).delete(card_scans::remove))
+        .route("/api/contacts/{id}/scans/{scan_id}/thumbnail", get(card_scans::thumbnail))
         .route("/api/settings", get(settings::load).put(settings::save))
         .route("/api/llm", get(llm::load).put(llm::save))
         .route("/api/llm/models", get(llm::models))
@@ -141,6 +158,16 @@ pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::i
                 .route("/list", get(files::list))
                 .route("/content", get(files::content))
                 .route("/thumbnail", get(thumbnails::thumbnail))
+                .route("/icon", get(folder_icons::icon))
+                .route("/picker", post(picker_window::start))
+                .route("/picker/{id}", get(picker_window::session))
+                .route("/picker/{id}/outcome", get(picker_window::outcome).post(picker_window::report))
+                .route(
+                    "/picker/{id}/upload",
+                    get(picker_window::uploaded)
+                        .post(picker_window::upload)
+                        .layer(DefaultBodyLimit::max(picker_window::MAX_UPLOAD_BYTES)),
+                )
                 .layer(middleware::from_fn(files::only_this_app)),
         )
         .fallback(client_files)

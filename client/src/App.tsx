@@ -1,17 +1,18 @@
-import { createContext, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type Ref } from "react";
-import { Check, ChevronDown, Contact as ContactIcon, Copy, EllipsisVertical, Funnel, LayoutGrid, Link2, List, Palette, Plus, RotateCcw, IdCard, Search, Settings, SquarePen, Star, Trash2, UserRound, X } from "lucide-react";
+import { createContext, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type Ref, type RefObject } from "react";
+import { Check, ChevronDown, Contact as ContactIcon, Copy, EllipsisVertical, Funnel, LayoutGrid, Link2, List, Palette, Plus, RotateCcw, IdCard, Search, Settings, SquarePen, Star, Sun, Moon, Trash2, UserRound, X } from "lucide-react";
 import { AllCommunityModule, ModuleRegistry, type ColDef, type GridApi } from "ag-grid-community";
 import { AgGridReact, type CustomCellRendererProps } from "ag-grid-react";
-import { Sidebar, StandardLayout, ThemeToggle, resolveTheme, themeForMode, useThemeFamilyPreference, useThemePreference, type ActivityItem, type ThemeFamily, type ThemeMode, type WorkbenchTab } from "@finding-order/standard-layout";
+import { Sidebar, StandardLayout, resolveTheme, themeForMode, useThemeFamilyPreference, useThemePreference, type ThemeFamily, type ThemeMode, type WorkbenchTab } from "@finding-order/standard-layout";
 import { AuthGate, AuthProvider, useAuth } from "@finding-order/standard-layout/auth/client";
 import "@finding-order/standard-layout/style.css";
-import { deleteContact, duplicateContact, fetchContacts, fetchSettings, saveSettings, updateContactFavorite, type CardFileDialog, type Contact, type ContactDetails } from "./api";
+import { cardScanThumbnailUrl, type PhotoSource, type UserSettings, deleteContact, duplicateContact, fetchAppInfo, fetchContacts, fetchFilePickerUpload, fetchSettings, filePickerWindowUrl, openLocalFile, reportFilePicker, saveSettings, startFilePickerWindow, waitForFilePicker, updateContactFavorite, type CardFileDialog, type Contact, type ContactDetails } from "./api";
 import { assignAvatarColors, createAvatarPalette, requestAvatarPalette, type AvatarColor } from "./avatarPalette";
 import { cardRowGap, updateCardSnapPadding, useCardDrawerLayout } from "./cardDrawerLayout";
 import { ContactAvatar } from "./ContactAvatar";
 import { AccountSettings } from "./AccountSettings";
 import { AiSettings } from "./AiSettings";
 import { CardSettings } from "./CardSettings";
+import { PhotoSettings } from "./PhotoSettings";
 import { ContactDrawer } from "./ContactDrawer";
 import { FilePicker } from "./FilePicker";
 import { newContact, type CardImport } from "./newContact";
@@ -22,7 +23,7 @@ import { blendHex, defaultTablePreferences, resolveTablePalette, resolveTableThe
 ModuleRegistry.registerModules([AllCommunityModule]);
 
 type View = "list" | "cards";
-type SettingsPage = "appearance" | "cards" | "ai" | "account";
+type SettingsPage = "appearance" | "cards" | "photos" | "ai" | "account";
 type ContactIndexField = "firstName" | "lastName" | "company";
 type IndexedCard = { contact: Contact; letter: string };
 type ContactScrollAnchor = { firstContactId: string; visibleSelectedId?: string };
@@ -90,7 +91,8 @@ const ContactAvatarContext = createContext({
   showFavorites: false,
 });
 
-function ContactAvatarCell({ data, value: favorite }: CustomCellRendererProps<Contact, boolean>) {
+function ContactAvatarCell({ data }: CustomCellRendererProps<Contact, string>) {
+  const favorite = data?.favorite === true;
   const { colors, showFavorites } = useContext(ContactAvatarContext);
   const color = data && colors.get(data.id);
   if (!data || !color) return null;
@@ -107,7 +109,8 @@ function contactColumns(indexField: ContactIndexField): ColDef<Contact>[] { retu
     colId: "avatar", headerName: "", initialWidth: avatarColumnWidth, minWidth: avatarColumnWidth, maxWidth: favoriteAvatarColumnWidth, lockPosition: "left",
     resizable: false, sortable: false, suppressMovable: true, suppressHeaderMenuButton: true,
     headerClass: "contact-avatar-cell", cellClass: "contact-avatar-cell", cellRenderer: ContactAvatarCell,
-    valueGetter: ({ data }) => data?.favorite === true,
+    // Includes the photo version so the grid redraws the cell when a photo is saved, not only when the favorite changes.
+    valueGetter: ({ data }) => `${data?.favorite === true}:${data?.photoVersion ?? 0}`,
   },
   { field: "displayName", headerName: "Name", width: 220, valueFormatter: ({ value }) => displayValue(value), comparator: (_left, _right, leftNode, rightNode) => contactIndexValue(leftNode.data!, indexField).localeCompare(contactIndexValue(rightNode.data!, indexField), undefined, { sensitivity: "base" }) },
   { field: "companyName", headerName: "Company", width: 190, valueFormatter: ({ value }) => displayValue(value) },
@@ -149,6 +152,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
   const [loading, setLoading] = useState(false);
   const [activeView, setActiveView] = useState<View | "settings">("list");
   const [settingsPage, setSettingsPage] = useState<SettingsPage>("appearance");
+  const lastContactView = useRef<View>("list");
   const logoRef = useRef<SVGSVGElement>(null);
   const contactViewRef = useRef<ContactViewHandle>(null);
   const [selectedContactId, setSelectedContactId] = useState<string | null>(null);
@@ -166,12 +170,20 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
   const cardInputRef = useRef<HTMLInputElement>(null);
   const [cardPickerOpen, setCardPickerOpen] = useState(false);
   const [cardFileDialog, setCardFileDialog] = useState<CardFileDialog>("app");
+  const [fontSize, setFontSize] = useState(defaultFontSize);
+  const [photoSources, setPhotoSources] = useState<PhotoSource[]>(["gravatar", "github", "logo", "ai"]);
+  /** Whether this is the desktop app, which opens the file picker's window itself. Unknown until asked. */
+  const desktop = useRef<boolean>(undefined);
   const [contactMenu, setContactMenu] = useState<{ x: number; y: number; contact?: Contact }>();
   const [pendingDelete, setPendingDelete] = useState<{ contact: Contact; busy: boolean; error?: string }>();
   const [actionError, setActionError] = useState<string>();
   const [revealRequest, setRevealRequest] = useState<RevealRequest>();
   const duplicating = useRef(false);
-  const contactGridTheme = useMemo(() => resolveTableTheme(tablePreferences, mode, accentColor), [accentColor, mode, tablePreferences]);
+  const contactGridTheme = useMemo(() => resolveTableTheme(tablePreferences, mode, accentColor, fontSize), [accentColor, fontSize, mode, tablePreferences]);
+  // On the page's root, so menus, dialogs, and the file picker window, which sit outside the layout, follow it too.
+  useLayoutEffect(() => {
+    document.documentElement.style.setProperty(fontScaleProperty, String(fontSize / defaultFontSize));
+  }, [fontSize]);
   const contactTablePalette = useMemo(() => resolveTablePalette(tablePreferences, mode, accentColor), [accentColor, mode, tablePreferences]);
   const effectiveThemeFamily = useMemo(() => isTableLinkedTheme(themeFamily.id)
     ? createTableLinkedThemeFamily(themeFamily.id, tablePreferences, accentColor)
@@ -300,7 +312,40 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
   /** Asks for a business card scan, in the file dialog chosen in Settings → Business cards. */
   function chooseCardFile() {
     if (cardFileDialog === "system") cardInputRef.current?.click();
-    else setCardPickerOpen(true);
+    else void openCardPickerWindow();
+  }
+
+  /**
+   * Opens the file picker in a window of its own and waits for the card chosen there. Falls back to the picker as a
+   * dialog in this window when no window can be opened, such as when a browser blocks the popup.
+   */
+  async function openCardPickerWindow() {
+    // A browser allows a popup only straight from the click, so it is opened before the server is asked.
+    const popup = desktop.current === false ? window.open("", "better-contacts-file-picker", "popup,width=1040,height=720") : null;
+    let session;
+    try {
+      session = await startFilePickerWindow(filePickerTheme());
+    } catch {
+      popup?.close();
+      setCardPickerOpen(true);
+      return;
+    }
+    if (!session.opened) {
+      if (!popup) {
+        void reportFilePicker(session.id, null).catch(() => undefined);
+        setCardPickerOpen(true);
+        return;
+      }
+      popup.location.href = filePickerWindowUrl(session.id);
+      popup.focus();
+    }
+    try {
+      const outcome = await waitForFilePicker(session.id);
+      if (outcome.status === "picked") openNewContactFromCard(await openLocalFile(outcome.entry));
+      else if (outcome.status === "uploaded") openNewContactFromCard(await fetchFilePickerUpload(session.id, outcome.name));
+    } catch (caughtError) {
+      reportActionError(caughtError, "Could not open the business card. Try again.");
+    }
   }
 
   /** Opens the new contact form filled in from a scanned business card. */
@@ -316,6 +361,13 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
     if (query && !matchesContactSearch(contact, query)) setSearch("");
     if (favoritesOnly && !contact.favorite) setFavoritesOnly(false);
     revealContact(contact.id);
+  }
+
+  /** Keeps the card view's thumbnail in step with scans added or deleted in the drawer. */
+  function changeCardScan(id: string, cardScanId: string | null) {
+    setContacts((current) => current.some((contact) => contact.id === id && (contact.cardScanId ?? null) !== cardScanId)
+      ? current.map((contact) => contact.id === id ? { ...contact, cardScanId } : contact)
+      : current);
   }
 
   async function duplicate(contact: Contact) {
@@ -404,7 +456,13 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
       selectContact(viewState.selectedId);
       if (viewState.anchor) setScrollAnchor(viewState.anchor);
     }
+    if (activeView !== "settings") lastContactView.current = activeView;
     setActiveView(id);
+  }
+
+  /** The Settings button opens settings, and from settings goes back to the view that was open before. */
+  function toggleSettings() {
+    selectActivity(activeView === "settings" ? lastContactView.current : "settings");
   }
 
   useEffect(() => {
@@ -433,14 +491,20 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
   }, [markUnauthenticated]);
 
   useEffect(() => {
+    fetchAppInfo().then((info) => { desktop.current = info.desktop; }).catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
     fetchSettings().then((settings) => {
       setAccentColor(settings.accentColor); setSidebarWidth(settings.leftSidebarWidth);
       setCardFileDialog(settings.cardFileDialog === "system" ? "system" : "app");
+      setFontSize(clampFontSize(settings.fontSize));
+      setPhotoSources(allPhotoSources.filter((source) => settings[photoSourceSettings[source]] !== false));
       setTablePreferences({
         themeFamilyId: settings.tableThemeFamilyId,
         overrides: {
           density: settings.tableDensity, rowHeight: settings.tableRowHeight, headerHeight: settings.tableHeaderHeight,
-          fontSize: settings.tableFontSize, showRowBorders: settings.tableShowRowBorders,
+          showRowBorders: settings.tableShowRowBorders,
           showColumnBorders: settings.tableShowColumnBorders, stripedRows: settings.tableStripedRows,
           useAccentColor: settings.tableUseAccentColor, customColor: settings.tableCustomColor, temperature: settings.tableTemperature,
         },
@@ -456,7 +520,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
       saveSettings({
         accentColor, leftSidebarWidth: sidebarWidth, tableThemeFamilyId: tablePreferences.themeFamilyId,
         tableDensity: tablePreferences.overrides.density, tableRowHeight: tablePreferences.overrides.rowHeight,
-        tableHeaderHeight: tablePreferences.overrides.headerHeight, tableFontSize: tablePreferences.overrides.fontSize,
+        tableHeaderHeight: tablePreferences.overrides.headerHeight, fontSize,
         tableShowRowBorders: tablePreferences.overrides.showRowBorders,
         tableShowColumnBorders: tablePreferences.overrides.showColumnBorders,
         tableStripedRows: tablePreferences.overrides.stripedRows,
@@ -464,33 +528,40 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
         tableCustomColor: tablePreferences.overrides.customColor,
         tableTemperature: tablePreferences.overrides.temperature,
         cardFileDialog,
+        photoLookupGravatar: photoSources.includes("gravatar"),
+        photoLookupGitHub: photoSources.includes("github"),
+        photoLookupLogo: photoSources.includes("logo"),
+        photoLookupAi: photoSources.includes("ai"),
       })
         .catch((caughtError) => console.error("Unable to save user settings", caughtError));
     }, 400);
     return () => window.clearTimeout(timeout);
-  }, [accentColor, cardFileDialog, settingsReady, sidebarWidth, tablePreferences]);
+  }, [accentColor, cardFileDialog, fontSize, photoSources, settingsReady, sidebarWidth, tablePreferences]);
 
   if (settingsLoading) return <div className={`contacts-startup ${mode}`} role="status">Loading contacts…</div>;
 
-  const activities: ActivityItem[] = [
-    { id: "list", label: "List view", icon: <List /> }, { id: "cards", label: "Cards view", icon: <LayoutGrid /> },
-  ];
-  const bottomActivities: ActivityItem[] = [
-    { id: "settings", label: "Settings", icon: <Settings /> },
-  ];
   const isSettings = activeView === "settings";
   const panel: WorkbenchTab = {
     id: activeView,
     label: isSettings ? "Settings" : activeView === "list" ? "List view" : "Cards view",
     content: <div className="contacts-workspace">
       {isSettings
-        ? settingsPage === "account"
+        ? <div className="settings-layout">
+          {/* In the page rather than the layout's side panel, so it sits below the toolbar like the contacts do. */}
+          <aside className="settings-layout-navigation" style={{ width: sidebarWidth }}>
+            <SettingsNavigation page={settingsPage} onPageChange={setSettingsPage} onClose={toggleSettings} />
+          </aside>
+          <div className="settings-layout-page">{settingsPage === "account"
           ? <AccountSettings />
           : settingsPage === "ai"
           ? <AiSettings />
+          : settingsPage === "photos"
+          ? <PhotoSettings enabled={photoSources} onChange={(source, on) => setPhotoSources((current) =>
+            allPhotoSources.filter((name) => name === source ? on : current.includes(name)))} />
           : settingsPage === "cards"
           ? <CardSettings fileDialog={cardFileDialog} onFileDialogChange={setCardFileDialog} />
-          : <SettingsView mode={mode} accentColor={accentColor} onAccentColorChange={setAccentColor} themeFamilies={betterContactsThemeFamilies} selectedThemeFamilyId={themeFamily.id} onThemeFamilyChange={changeThemeFamily} tablePreferences={tablePreferences} onTablePreferencesChange={setTablePreferences} />
+          : <SettingsView mode={mode} onModeChange={onModeChange} fontSize={fontSize} onFontSizeChange={setFontSize} accentColor={accentColor} onAccentColorChange={setAccentColor} themeFamilies={betterContactsThemeFamilies} selectedThemeFamilyId={themeFamily.id} onThemeFamilyChange={changeThemeFamily} tablePreferences={tablePreferences} onTablePreferencesChange={setTablePreferences} />}</div>
+        </div>
         : <ContactView ref={contactViewRef} view={activeView} contacts={matchingContacts} loading={loading} error={error}
           indexedCards={matchingCards} avatarColors={avatarColors} showFavorites={contacts.some((contact) => contact.favorite)}
           gridTheme={contactGridTheme} tableBackground={contactTablePalette.background} selectedBackground={contactTablePalette.selectedBackground}
@@ -515,7 +586,8 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
         onPick={(file) => { setCardPickerOpen(false); openNewContactFromCard(file); }}
         onSystemDialog={() => { setCardPickerOpen(false); cardInputRef.current?.click(); }} />}
       <ContactDrawer contact={isSettings ? undefined : creatingContact ? newContact : selectedContact} cardImport={creatingContact ? cardImport : undefined} avatarColor={selectedContact && avatarColors.get(selectedContact.id)} onUnauthenticated={markUnauthenticated}
-        onClose={closeDrawer} onCreated={showAddedContact}
+        onClose={closeDrawer} onCreated={showAddedContact} onCardScanChange={changeCardScan}
+        photoSources={photoSources} onPhotoSaved={(id) => setContacts((current) => current.map((contact) => contact.id === id ? { ...contact, photoVersion: Date.now() } : contact))} onDuplicate={(contact) => void duplicate(contact)} onDelete={requestDelete}
         onFavoriteSaved={(id, favorite) => setContacts((current) => current.map((contact) => contact.id === id ? { ...contact, favorite } : contact))}
         onSaved={(updated) => setContacts((current) => current.map((contact) => contact.id === updated.id ? { ...contact, ...updated } : contact))} />
     </div>,
@@ -524,27 +596,29 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
   return (
     <StandardLayout
       className="better-contacts-layout" ariaLabel="Better Contacts" logo={<ContactIcon ref={logoRef} />} logoLabel="Better Contacts home"
-      activities={activities} bottomActivities={bottomActivities} activeActivityId={activeView}
-      onActivityChange={selectActivity} leftSidebar={isSettings ? <SettingsNavigation page={settingsPage} onPageChange={setSettingsPage} /> : <ContactsSidebar contactCount={contacts.length} />}
-      leftSidebarOpen={isSettings}
+      activities={[]} activeActivityId={activeView}
+      onActivityChange={selectActivity} leftSidebar={<ContactsSidebar contactCount={contacts.length} />}
+      leftSidebarOpen={false}
       leftSidebarWidth={sidebarWidth} onLeftSidebarWidthChange={setSidebarWidth}
       tabs={[panel]} activeTabId={activeView} onTabChange={selectActivity}
-      editorToolbar={isSettings ? undefined : <ContactsToolbar selectedRowColor={contactTablePalette.selectedBackground} search={search} onNewContact={openNewContact}
-        onNewContactFromCard={chooseCardFile}
+      editorToolbar={<ContactsToolbar activeView={activeView} onViewChange={selectActivity} selectedRowColor={contactTablePalette.selectedBackground} search={search} onNewContact={openNewContact}
+        onNewContactFromCard={chooseCardFile} onOpenSettings={toggleSettings}
         onSearchChange={changeSearch} favoritesOnly={favoritesOnly} onToggleFavorites={toggleFavorites} />}
       accentColor={accentColor} theme={effectiveTheme} minSidebarWidth={180} maxSidebarWidth={440}
       style={isTableLinkedTheme(themeFamily.id) ? { "--fo-canvas": effectiveTheme.colors?.["activityBar.background"] } as CSSProperties : undefined}
       statusLeftAlignment="editor"
       statusLeft={[
-        { id: "theme", label: "Color mode", content: <ThemeToggle theme={mode} onThemeChange={onModeChange} /> },
         { id: "contacts", content: loading ? "Loading contacts…" : `${contacts.length} contacts` },
       ]}
     />
   );
 }
 
-function ContactsToolbar({ selectedRowColor, search, onNewContact, onNewContactFromCard, onSearchChange, favoritesOnly, onToggleFavorites }: {
+function ContactsToolbar({ activeView, onViewChange, selectedRowColor, search, onNewContact, onNewContactFromCard, onOpenSettings, onSearchChange, favoritesOnly, onToggleFavorites }: {
+  activeView: View | "settings";
+  onViewChange: (view: View) => void;
   selectedRowColor: string;
+  onOpenSettings: () => void;
   onNewContact: () => void;
   onNewContactFromCard: () => void;
   search: string;
@@ -552,20 +626,74 @@ function ContactsToolbar({ selectedRowColor, search, onNewContact, onNewContactF
   favoritesOnly: boolean;
   onToggleFavorites: () => void;
 }) {
-  return <div className="contacts-toolbar">
-    <button className="contacts-new-button" style={{ "--contacts-selected-row": selectedRowColor } as CSSProperties} type="button" title="New contact" aria-label="New contact" onClick={onNewContact}><span className="contacts-new-icon"><ContactIcon size={17} /><span className="contacts-new-badge"><Plus size={8} strokeWidth={2.5} /></span></span><span>New contact</span></button>
-    <button className="contacts-icon-button" type="button" title="New contact from a scanned business card (PDF or image)"
-      aria-label="New contact from card" onClick={onNewContactFromCard}><span className="contacts-new-icon" aria-hidden="true"><IdCard size={17} /><span className="contacts-new-badge"><Plus size={8} strokeWidth={2.5} /></span></span></button>
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  useToolbarLabelFitting(toolbarRef);
+  return <div className="contacts-toolbar" ref={toolbarRef}>
+    <span className="contacts-toolbar-logo" role="img" aria-label="Better Contacts"><ContactIcon size={22} aria-hidden="true" /></span>
+    <div className="contacts-view-buttons" role="group" aria-label="View">
+      <button className="contacts-icon-button contacts-labeled-button toolbar-collapse-4" type="button" title="List view" aria-label="List view"
+        aria-pressed={activeView === "list"} onClick={() => onViewChange("list")}><List size={17} aria-hidden="true" /><span className="toolbar-label">List</span></button>
+      <button className="contacts-icon-button contacts-labeled-button toolbar-collapse-4" type="button" title="Cards view" aria-label="Cards view"
+        aria-pressed={activeView === "cards"} onClick={() => onViewChange("cards")}><LayoutGrid size={17} aria-hidden="true" /><span className="toolbar-label">Cards</span></button>
+    </div>
+    {/* Settings has no contacts to add, search, or filter: only the view buttons, to go back, and the gear. */}
+    {activeView !== "settings" && <>
+    <button className="contacts-new-button toolbar-collapse-2" style={{ "--contacts-selected-row": selectedRowColor } as CSSProperties} type="button" title="New contact" aria-label="New contact" onClick={onNewContact}><span className="contacts-new-icon"><ContactIcon size={17} /><span className="contacts-new-badge"><Plus size={8} strokeWidth={2.5} /></span></span><span className="toolbar-label">New contact</span></button>
+    <button className="contacts-icon-button contacts-labeled-button toolbar-collapse-1" type="button" title="New contact from a scanned business card (PDF or image)"
+      aria-label="New contact from card" onClick={onNewContactFromCard}><span className="contacts-new-icon" aria-hidden="true"><IdCard size={17} /><span className="contacts-new-badge"><Plus size={8} strokeWidth={2.5} /></span></span><span className="toolbar-label" aria-hidden="true">From card</span></button>
     <ContactsSearch value={search} onChange={onSearchChange} />
-    <button className="contacts-icon-button contacts-favorites-button" type="button" title="Favorites" aria-label="Favorites"
-      aria-pressed={favoritesOnly} onClick={onToggleFavorites}>
-      <span className="contacts-favorites-icon" aria-hidden="true"><Funnel size={17} /><Star size={13} className="contacts-favorites-star" /></span>
+    <button className="contacts-icon-button contacts-labeled-button contacts-favorites-button toolbar-collapse-3" type="button" title="Show only favorites"
+      aria-label="Favorites" aria-pressed={favoritesOnly} onClick={onToggleFavorites}>
+      <span className="contacts-favorites-icon" aria-hidden="true"><Funnel size={17} /><Star size={13} className="contacts-favorites-star" /></span><span className="toolbar-label">Favorites</span>
+    </button>
+    </>}
+    <button className="contacts-icon-button contacts-settings-button" type="button" title={activeView === "settings" ? "Close settings" : "Settings"} aria-label="Settings"
+      aria-pressed={activeView === "settings"} onClick={onOpenSettings}>
+      <Settings size={17} aria-hidden="true" />
     </button>
   </div>;
 }
 
+/** How many groups of toolbar labels can be hidden, in order: From card, New contact, Favorites, then List and Cards. */
+const toolbarCollapseLevels = 4;
+
+/**
+ * Hides toolbar labels, a group at a time, when the toolbar is too narrow for them: when its buttons would overflow,
+ * or squeeze the search box below its smallest width. The fit depends on the window, the font size, and the width the
+ * search box was dragged to, so it is measured rather than set by window width. The level is set on the element
+ * directly, so measuring does not re-render.
+ */
+function useToolbarLabelFitting(toolbarRef: RefObject<HTMLDivElement | null>) {
+  const fit = useCallback(() => {
+    const toolbar = toolbarRef.current;
+    if (!toolbar) return;
+    const search = toolbar.querySelector<HTMLElement>(".contacts-search");
+    const fits = () => toolbar.scrollWidth <= toolbar.clientWidth
+      && (!search || search.offsetWidth >= Math.min(searchMinimumWidth, parseFloat(search.style.width) || searchMinimumWidth) - 1);
+    for (let level = 0; level <= toolbarCollapseLevels; level += 1) {
+      toolbar.dataset.collapse = String(level);
+      if (fits()) return;
+    }
+  }, [toolbarRef]);
+
+  // After every render: the buttons shown, and their text size, can change with it.
+  useLayoutEffect(fit);
+
+  useLayoutEffect(() => {
+    const toolbar = toolbarRef.current;
+    if (!toolbar) return;
+    const observer = new ResizeObserver(fit);
+    observer.observe(toolbar);
+    const search = toolbar.querySelector(".contacts-search");
+    if (search) observer.observe(search);
+    return () => observer.disconnect();
+  }, [fit, toolbarRef]);
+}
+
+const searchMinimumWidth = 220;
+
 function ContactsSearch({ value, onChange }: { value: string; onChange: (value: string) => void }) {
-  const minimumWidth = 220;
+  const minimumWidth = searchMinimumWidth;
   const maximumWidth = 720;
   const [width, setWidth] = useState(360);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -612,13 +740,38 @@ function ContactsSidebar({ contactCount }: { contactCount: number }) {
   </div></Sidebar>;
 }
 
-function SettingsNavigation({ page, onPageChange }: { page: SettingsPage; onPageChange: (page: SettingsPage) => void }) {
-  return <Sidebar title="Settings"><nav className="settings-navigation" aria-label="Settings groups">
+function SettingsNavigation({ page, onPageChange, onClose }: { page: SettingsPage; onPageChange: (page: SettingsPage) => void; onClose: () => void }) {
+  return <Sidebar title="Settings" actions={<button className="contacts-icon-button settings-close-button" type="button" title="Close settings"
+    aria-label="Close settings" onClick={onClose}><X size={16} aria-hidden="true" /></button>}><nav className="settings-navigation" aria-label="Settings groups">
     <button className="settings-navigation-link" type="button" aria-current={page === "appearance" ? "page" : undefined} onClick={() => onPageChange("appearance")}>Appearance</button>
     <button className="settings-navigation-link" type="button" aria-current={page === "cards" ? "page" : undefined} onClick={() => onPageChange("cards")}>Business cards</button>
+    <button className="settings-navigation-link" type="button" aria-current={page === "photos" ? "page" : undefined} onClick={() => onPageChange("photos")}>Contact photos</button>
     <button className="settings-navigation-link" type="button" aria-current={page === "ai" ? "page" : undefined} onClick={() => onPageChange("ai")}>AI model</button>
     <button className="settings-navigation-link" type="button" aria-current={page === "account" ? "page" : undefined} onClick={() => onPageChange("account")}>Account</button>
   </nav></Sidebar>;
+}
+
+/**
+ * The scroll position that puts a card as near the middle of the card view as it can be while a row of cards still
+ * sits at the top, where the view snaps to when scrolling stops.
+ */
+function centeredCardRowTop(scrollport: HTMLElement, card: HTMLElement) {
+  const centered = card.offsetTop + card.offsetHeight / 2 - scrollport.clientHeight / 2;
+  const gap = cardRowGap(scrollport);
+  let nearest = 0;
+  for (const other of scrollport.querySelectorAll<HTMLElement>(".contact-card")) {
+    const rowTop = other.offsetTop - gap;
+    if (Math.abs(rowTop - centered) < Math.abs(nearest - centered)) nearest = rowTop;
+  }
+  return Math.max(0, Math.min(nearest, scrollport.scrollHeight - scrollport.clientHeight));
+}
+
+/** The contact's business card in the corner of its card. Hidden if it cannot be loaded. */
+function CardScanThumbnail({ contactId, scanId }: { contactId: string; scanId: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return null;
+  return <img className="contact-card-scan" src={cardScanThumbnailUrl(contactId, scanId)} alt="" title="Business card"
+    loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} />;
 }
 
 function findContactCard(scrollport: HTMLElement, id: string) {
@@ -880,17 +1033,34 @@ function ContactView({ ref, view, contacts, loading, error, indexedCards, avatar
 
   useEffect(() => {
     if (!revealRequest) return;
-    // Wait a frame so the grid has the contact's row after a contact is added.
-    const frame = window.requestAnimationFrame(() => {
+    // A contact just added is not in the grid's rows or drawn as a card straight away: the grid takes in new row data,
+    // and a cleared search or filter applies, over the next few frames. Keep trying until it is there.
+    const maxAttempts = 120;
+    let attempts = 0;
+    let frame = 0;
+    const reveal = () => {
       const api = gridRef.current?.api;
-      const node = api && !api.isDestroyed() ? api.getRowNode(revealRequest.id) : undefined;
-      if (api && node) {
-        node.setSelected(true, true);
-        api.ensureNodeVisible(node);
+      if (api && !api.isDestroyed()) {
+        const node = api.getRowNode(revealRequest.id);
+        if (node?.rowIndex != null) {
+          node.setSelected(true, true);
+          api.ensureNodeVisible(node, "middle");
+          return true;
+        }
       }
       const scrollport = cardsScrollRef.current;
-      if (scrollport) findContactCard(scrollport, revealRequest.id)?.scrollIntoView({ block: "nearest" });
-    });
+      const card = scrollport && findContactCard(scrollport, revealRequest.id);
+      if (card) {
+        cancelCardSnap();
+        scrollport.scrollTo({ top: centeredCardRowTop(scrollport, card), behavior: "instant" });
+        return true;
+      }
+      return false;
+    };
+    const attempt = () => {
+      if (!reveal() && ++attempts < maxAttempts) frame = window.requestAnimationFrame(attempt);
+    };
+    frame = window.requestAnimationFrame(attempt);
     return () => window.cancelAnimationFrame(frame);
   }, [revealRequest]);
 
@@ -955,6 +1125,7 @@ function ContactView({ ref, view, contacts, loading, error, indexedCards, avatar
                 onSelectedContactChange(selected ? null : contact.id);
               }}>
               {color && <ContactAvatar contact={contact} color={color} />}
+              {contact.cardScanId && <CardScanThumbnail key={contact.cardScanId} contactId={contact.id} scanId={contact.cardScanId} />}
               <span className="contact-card-main">
                 <span className="contact-card-heading">
                   <span className="contact-card-name">{name}</span>
@@ -1050,8 +1221,11 @@ function ThemeFamilySelect({ families, value, onChange }: { families: readonly T
   </div>;
 }
 
-function SettingsView({ mode, accentColor, onAccentColorChange, themeFamilies, selectedThemeFamilyId, onThemeFamilyChange, tablePreferences, onTablePreferencesChange }: {
+function SettingsView({ mode, onModeChange, fontSize, onFontSizeChange, accentColor, onAccentColorChange, themeFamilies, selectedThemeFamilyId, onThemeFamilyChange, tablePreferences, onTablePreferencesChange }: {
   mode: ThemeMode;
+  onModeChange: (mode: ThemeMode) => void;
+  fontSize: number;
+  onFontSizeChange: (size: number) => void;
   accentColor: string;
   onAccentColorChange: (color: string) => void;
   themeFamilies: readonly ThemeFamily[];
@@ -1060,7 +1234,7 @@ function SettingsView({ mode, accentColor, onAccentColorChange, themeFamilies, s
   tablePreferences: FOTablePreferences;
   onTablePreferencesChange: (preferences: FOTablePreferences) => void;
 }) {
-  const tablePreviewTheme = useMemo(() => resolveTableTheme(tablePreferences, mode, accentColor), [accentColor, mode, tablePreferences]);
+  const tablePreviewTheme = useMemo(() => resolveTableTheme(tablePreferences, mode, accentColor, fontSize), [accentColor, fontSize, mode, tablePreferences]);
   function updateTableOverrides(overrides: Partial<FOTableOverrides>) {
     onTablePreferencesChange({ ...tablePreferences, overrides: { ...tablePreferences.overrides, ...overrides } });
   }
@@ -1085,6 +1259,25 @@ function SettingsView({ mode, accentColor, onAccentColorChange, themeFamilies, s
   return <section className="contacts-settings-page"><div className="contacts-settings"><section className="settings-group" id="appearance-settings" aria-labelledby="appearance-settings-heading">
     <h2 id="appearance-settings-heading">Appearance</h2>
     <div className="contacts-theme-setting"><span>Color theme</span><div className="contacts-theme-setting-row"><ThemeFamilySelect families={themeFamilies} value={selectedThemeFamilyId} onChange={onThemeFamilyChange} />{isTableLinkedTheme(selectedThemeFamilyId) && <span className="table-linked-theme-message">Application color theme is linked to table color selected below</span>}</div></div>
+    <div className="contacts-theme-setting">
+      <span id="color-mode-label">Mode</span>
+      <div className="table-temperature-toggle color-mode-toggle" role="group" aria-labelledby="color-mode-label">
+        <button type="button" aria-pressed={mode === "light"} onClick={() => onModeChange("light")}><Sun size={13} aria-hidden="true" /> Light</button>
+        <button type="button" aria-pressed={mode === "dark"} onClick={() => onModeChange("dark")}><Moon size={13} aria-hidden="true" /> Dark</button>
+      </div>
+    </div>
+    <div className="contacts-theme-setting">
+      <label htmlFor="font-size-setting">Font size</label>
+      <div className="font-size-setting">
+        <span className="font-size-sample small" aria-hidden="true">A</span>
+        <input id="font-size-setting" type="range" min={minFontSize} max={maxFontSize} step={1} value={fontSize}
+          aria-valuetext={`${fontSize} pixels`} onChange={(event) => onFontSizeChange(clampFontSize(Number(event.target.value)))} />
+        <span className="font-size-sample large" aria-hidden="true">A</span>
+        <output htmlFor="font-size-setting">{fontSize} px</output>
+        <button type="button" className="table-color-revert" title="Restore the default font size" aria-label="Restore the default font size"
+          disabled={fontSize === defaultFontSize} onClick={() => onFontSizeChange(defaultFontSize)}><RotateCcw size={14} aria-hidden="true" /></button>
+      </div>
+    </div>
     <div className="contacts-setting-label">Accent color</div>
     <div className="accent-picker" role="group" aria-label="Accent color"><div className="accent-group" aria-label="macOS colors">{swatches(macAccentColors, "apple")}</div>
       <div className="accent-group" aria-label="Windows colors">{swatches(windowsAccentColors, "windows")}</div>
@@ -1103,7 +1296,6 @@ function SettingsView({ mode, accentColor, onAccentColorChange, themeFamilies, s
         <label><span>Density</span><select value={tablePreferences.overrides.density} onChange={(event) => updateTableOverrides({ density: event.target.value as FOTableOverrides["density"] })}><option value="compact">Compact</option><option value="comfortable">Comfortable</option><option value="spacious">Spacious</option></select></label>
         <label><span>Row height</span><input type="number" min="24" max="64" value={tablePreferences.overrides.rowHeight} onChange={(event) => updateTableOverrides({ rowHeight: Number(event.target.value) })} /></label>
         <label><span>Header height</span><input type="number" min="24" max="64" value={tablePreferences.overrides.headerHeight} onChange={(event) => updateTableOverrides({ headerHeight: Number(event.target.value) })} /></label>
-        <label><span>Font size</span><input type="number" min="10" max="20" value={tablePreferences.overrides.fontSize} onChange={(event) => updateTableOverrides({ fontSize: Number(event.target.value) })} /></label>
       </div>
       <div className="table-options">
         <label><input type="checkbox" checked={tablePreferences.overrides.showRowBorders} onChange={(event) => updateTableOverrides({ showRowBorders: event.target.checked })} /> Row borders</label>
@@ -1112,6 +1304,23 @@ function SettingsView({ mode, accentColor, onAccentColorChange, themeFamilies, s
       </div>
     </section>
   </section></div></section>;
+}
+
+const allPhotoSources: readonly PhotoSource[] = ["gravatar", "github", "logo", "ai"];
+/** The setting each photo source is saved as. */
+const photoSourceSettings = {
+  gravatar: "photoLookupGravatar", github: "photoLookupGitHub", logo: "photoLookupLogo", ai: "photoLookupAi",
+} as const satisfies Record<PhotoSource, keyof UserSettings>;
+
+/** The font size the app was designed at, which every size in its styles is relative to. */
+const defaultFontSize = 13;
+const minFontSize = 10;
+const maxFontSize = 20;
+/** The CSS custom property every font size in index.css is multiplied by. */
+const fontScaleProperty = "--contacts-font-scale";
+
+function clampFontSize(size: number) {
+  return Number.isFinite(size) ? Math.min(maxFontSize, Math.max(minFontSize, Math.round(size))) : defaultFontSize;
 }
 
 function ContactsSession(props: Parameters<typeof ContactsApp>[0]) {
@@ -1147,3 +1356,19 @@ function App() {
 }
 
 export default App;
+
+/** The theme values the file picker's styles use, read from this window so its own window looks the same. */
+const filePickerThemeVariables = [
+  fontScaleProperty, "--fo-accent", "--fo-border", "--fo-editor", "--fo-hover", "--fo-muted", "--fo-tabbar", "--fo-text", "--fo-text-strong", "--contacts-danger",
+];
+
+function filePickerTheme(): Record<string, string> {
+  const root = document.querySelector(".better-contacts-layout") ?? document.documentElement;
+  const style = getComputedStyle(root);
+  const theme: Record<string, string> = { "font-family": style.fontFamily, "color-scheme": style.colorScheme };
+  for (const name of filePickerThemeVariables) {
+    const value = style.getPropertyValue(name).trim();
+    if (value) theme[name] = value;
+  }
+  return theme;
+}

@@ -1,0 +1,446 @@
+//! `GET /api/photos/logo?domains=…`: a company's logo, for a contact with a company name but no photo of their own.
+//!
+//! The logo is the icon the company publishes on its own website: the high-resolution `apple-touch-icon` where there
+//! is one, otherwise the largest PNG, JPEG, or WebP icon its home page links to. Only the company's site is asked, no
+//! logo service. The domains come from the contact's business home page and work email addresses; free email
+//! providers and placeholder domains are skipped, since their logo is not the contact's company.
+//!
+//! When none of the contact's addresses gives a company domain, and the request asks (`ai=1`, sent only when the
+//! person chooses Find photo, since it costs them), the AI model chosen in Settings is asked for the official website
+//! of the company by name. Only the company name is sent. Claude may search the web for it; ChatGPT answers from what
+//! it knows. The domain it names is checked like any other before its site is fetched.
+//!
+//! Fetching a site the page names could reach machines on the local network, so only public host names are fetched:
+//! no IP addresses, no local names, and no host whose address is private, checked again on every redirect.
+
+use std::collections::HashMap;
+use std::net::IpAddr;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+use axum::extract::{Query, State};
+use axum::http::{header, HeaderName, StatusCode};
+use axum::response::IntoResponse;
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::card_scans::image_type;
+use crate::llm::{anthropic_request, send, with_fallbacks, Provider, OPENAI_API};
+use crate::server::{ApiError, ApiResult, AppState};
+
+const MAX_PAGE_BYTES: usize = 1_000_000;
+const MAX_ICON_BYTES: usize = 2_000_000;
+/// Icons tried per site before giving up: a site may link several that are missing or not images.
+const MAX_CANDIDATES: usize = 4;
+
+const PHOTO_SOURCE: HeaderName = HeaderName::from_static("x-photo-source");
+const PHOTO_PAGE: HeaderName = HeaderName::from_static("x-photo-page");
+const PHOTO_FOR: HeaderName = HeaderName::from_static("x-photo-for");
+
+/// Addresses at these belong to people, not to a company with a logo.
+const FREE_EMAIL_DOMAINS: &[&str] = &[
+    "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "yahoo.com", "ymail.com",
+    "rocketmail.com", "icloud.com", "me.com", "mac.com", "aol.com", "proton.me", "protonmail.com", "pm.me", "gmx.com",
+    "gmx.net", "gmx.de", "web.de", "mail.com", "zoho.com", "yandex.com", "yandex.ru", "fastmail.com", "hey.com",
+    "comcast.net", "verizon.net", "att.net", "sbcglobal.net", "btinternet.com", "orange.fr", "free.fr", "qq.com",
+    "163.com", "126.com", "naver.com", "hushmail.com", "tutanota.com", "duck.com",
+];
+
+/// A client that will not follow a redirect to a local or private host.
+static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .user_agent("BetterContacts")
+        .timeout(Duration::from_secs(8))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 5 || !attempt.url().host_str().is_some_and(is_public_name) || attempt.url().scheme() != "https" {
+                attempt.stop()
+            } else {
+                attempt.follow()
+            }
+        }))
+        .build()
+        .expect("the logo HTTP client builds")
+});
+
+#[derive(Deserialize)]
+pub struct LogoQuery {
+    #[serde(default)]
+    domains: String,
+    /// The company's name, for asking the AI model when no domain gives a logo.
+    #[serde(default)]
+    company: String,
+    /// Whether the AI model may be asked; only when the person chose Find photo.
+    #[serde(default)]
+    ai: Option<u8>,
+}
+
+pub async fn logo(State(state): State<AppState>, Query(query): Query<LogoQuery>) -> ApiResult {
+    let mut domains: Vec<String> = Vec::new();
+    for domain in query.domains.split(',').filter_map(company_domain) {
+        if !domains.contains(&domain) {
+            domains.push(domain);
+        }
+    }
+    domains.truncate(3);
+    let company = query.company.trim();
+    if domains.is_empty() && query.ai == Some(1) && !company.is_empty() && company.chars().count() <= 200 {
+        match ai_company_domain(&state, company).await {
+            Ok(Some(domain)) => domains.push(domain),
+            Ok(None) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    for domain in domains {
+        match site_logo(&domain).await {
+            Ok(Some((bytes, content_type, page))) => {
+                let headers = [
+                    (header::CONTENT_TYPE, content_type.to_string()),
+                    (header::CACHE_CONTROL, "no-store".to_string()),
+                    (PHOTO_SOURCE, "logo".to_string()),
+                    (PHOTO_PAGE, page),
+                    (PHOTO_FOR, domain),
+                ];
+                return Ok((headers, bytes).into_response());
+            }
+            Ok(None) => {}
+            Err(reason) => eprintln!("Could not get the logo of {domain}: {reason}"),
+        }
+    }
+    Err(ApiError::Failed(StatusCode::NOT_FOUND, "No logo found."))
+}
+
+/// The company websites the AI model named, by company name, so asking again costs nothing.
+type DomainCache = HashMap<String, (Instant, Option<String>)>;
+static AI_DOMAINS: LazyLock<Mutex<DomainCache>> = LazyLock::new(Default::default);
+const AI_DOMAIN_FOR: Duration = Duration::from_secs(24 * 60 * 60);
+
+const WEBSITE_INSTRUCTIONS: &str = "You find the official website of a company. Reply with only its domain name, such \
+as acme.com, and nothing else. If you cannot tell which company is meant, or it has no website, reply NONE. Never \
+guess a domain from the name alone: only give one you know or have found to belong to that company.";
+
+/// The domain the AI model gives for a company's official website, checked to be a public company domain.
+async fn ai_company_domain(state: &AppState, company: &str) -> Result<Option<String>, ApiError> {
+    let key = company.to_lowercase();
+    if let Some((_, domain)) = AI_DOMAINS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get(&key).filter(|(since, _)| since.elapsed() < AI_DOMAIN_FOR) {
+        return Ok(domain.clone());
+    }
+    let connection = state.llm.connection(None).await?;
+    let model = connection.model.clone().ok_or(ApiError::Failed(StatusCode::CONFLICT, "Choose a model in Settings → AI model first."))?;
+    let question = format!("What is the official website of the company named {company:?}?");
+    let http = state.llm.http();
+    let answer = match connection.provider {
+        Provider::Anthropic => {
+            let mut body = json!({
+                "model": model,
+                "max_tokens": 4000,
+                "system": WEBSITE_INSTRUCTIONS,
+                "messages": [{ "role": "user", "content": question }],
+                "tools": [{ "type": web_search_tool(&model), "name": "web_search", "max_uses": 2 }],
+            });
+            if is_claude_5(&model) {
+                body["output_config"] = json!({ "effort": "low" });
+            }
+            let request = anthropic_request(http, reqwest::Method::POST, "/messages", &connection.api_key).timeout(Duration::from_secs(90));
+            let request = with_fallbacks(request, &mut body, &model);
+            let response = send(request.json(&body), Provider::Anthropic).await?;
+            // The answer is the last text; earlier text may come before a search.
+            response["content"].as_array().into_iter().flatten().filter(|block| block["type"] == "text")
+                .filter_map(|block| block["text"].as_str()).next_back().unwrap_or_default().to_string()
+        }
+        Provider::Openai => {
+            let body = json!({
+                "model": model,
+                "messages": [{ "role": "system", "content": WEBSITE_INSTRUCTIONS }, { "role": "user", "content": question }],
+            });
+            let request = http.post(format!("{OPENAI_API}/chat/completions")).bearer_auth(&connection.api_key).timeout(Duration::from_secs(60));
+            let response = send(request.json(&body), Provider::Openai).await?;
+            response["choices"][0]["message"]["content"].as_str().unwrap_or_default().to_string()
+        }
+    };
+    let domain = domain_in_answer(&answer);
+    // An empty answer, such as a search cut short, is not remembered, so a later try can still find it.
+    if domain.is_some() || !answer.trim().is_empty() {
+        AI_DOMAINS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(key, (Instant::now(), domain.clone()));
+    }
+    Ok(domain)
+}
+
+fn is_claude_5(model: &str) -> bool {
+    ["claude-opus-5", "claude-sonnet-5", "claude-haiku-5", "claude-fable-5", "claude-mythos-5"].iter().any(|family| model.starts_with(family))
+}
+
+/// The web search tool version the model takes: the newer one from the Claude 4.6 models on.
+fn web_search_tool(model: &str) -> &'static str {
+    let newer = is_claude_5(model) || ["claude-opus-4-6", "claude-opus-4-7", "claude-opus-4-8", "claude-sonnet-4-6"].iter().any(|family| model.starts_with(family));
+    if newer { "web_search_20260318" } else { "web_search_20250305" }
+}
+
+/// The company domain in the model's answer, if it gave one: the first word that is one.
+fn domain_in_answer(answer: &str) -> Option<String> {
+    if answer.trim().eq_ignore_ascii_case("none") {
+        return None;
+    }
+    answer
+        .split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '(' | ')' | '<' | '>' | '"' | '\'' | '`' | '*'))
+        .map(|word| word.trim_end_matches(['.', ':', '!']))
+        .find(|word| word.contains('.'))
+        .and_then(company_domain)
+}
+
+/// The company's domain from a web address, an email address, or a bare domain; `None` for anything that is not a
+/// company's own public domain.
+fn company_domain(candidate: &str) -> Option<String> {
+    let candidate = candidate.trim().to_lowercase();
+    let host = if let Some((_, domain)) = candidate.rsplit_once('@') {
+        domain.to_string()
+    } else {
+        let with_scheme = if candidate.contains("://") { candidate.clone() } else { format!("https://{candidate}") };
+        url::Url::parse(&with_scheme).ok()?.host_str()?.to_string()
+    };
+    let host = host.trim_end_matches('.').trim_start_matches("www.").to_string();
+    let reserved = ["example.com", "example.net", "example.org"].contains(&host.as_str());
+    (is_public_name(&host) && !reserved && !FREE_EMAIL_DOMAINS.contains(&host.as_str())).then_some(host)
+}
+
+/// Whether a found logo's page may be opened: the same check its site passed.
+pub(crate) fn is_public_site(host: &str) -> bool {
+    is_public_name(host)
+}
+
+/// A host name that can only be a public site: not an IP address, not a local or reserved name.
+fn is_public_name(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    let local = [".local", ".localhost", ".internal", ".lan", ".home", ".corp", ".test", ".invalid", ".example", ".arpa"]
+        .iter()
+        .any(|suffix| host.ends_with(suffix));
+    host.contains('.')
+        && host.len() <= 253
+        && host.parse::<IpAddr>().is_err()
+        && !host.starts_with('[')
+        && host.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+        && !local
+}
+
+fn is_public_address(address: IpAddr) -> bool {
+    match address {
+        IpAddr::V4(v4) => !(v4.is_private() || v4.is_loopback() || v4.is_link_local() || v4.is_unspecified()
+            || v4.is_broadcast() || v4.is_documentation() || v4.octets()[0] == 100 && (64..128).contains(&v4.octets()[1])),
+        IpAddr::V6(v6) => !(v6.is_loopback() || v6.is_unspecified() || (v6.segments()[0] & 0xfe00) == 0xfc00
+            || (v6.segments()[0] & 0xffc0) == 0xfe80
+            || v6.to_ipv4_mapped().is_some_and(|v4| !is_public_address(IpAddr::V4(v4)))),
+    }
+}
+
+/// Refuses a host that resolves to a private address, such as a public name pointed at the local network.
+async fn check_resolves_publicly(host: &str) -> Result<(), String> {
+    let addresses: Vec<_> = tokio::net::lookup_host((host, 443)).await.map_err(|error| error.to_string())?.collect();
+    if addresses.is_empty() || addresses.iter().any(|address| !is_public_address(address.ip())) {
+        return Err("it resolves to a private address".into());
+    }
+    Ok(())
+}
+
+/// How a download ends: too big is no answer for an icon, but for a page what came so far is enough.
+#[derive(Clone, Copy, PartialEq)]
+enum Limit {
+    Refuse(usize),
+    /// Stops after this many bytes, or once the page's `</head>` has arrived: icon links are in the head.
+    PageHead(usize),
+}
+
+async fn fetch(url: &url::Url, limit: Limit) -> Result<Option<(Vec<u8>, url::Url)>, String> {
+    let host = url.host_str().filter(|host| is_public_name(host)).ok_or("not a public host")?;
+    check_resolves_publicly(host).await?;
+    let mut response = HTTP.get(url.clone()).send().await.map_err(|error| error.to_string())?;
+    if !response.status().is_success() {
+        return Ok(None);
+    }
+    let final_url = response.url().clone();
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
+        bytes.extend_from_slice(&chunk);
+        match limit {
+            Limit::Refuse(most) if bytes.len() > most => return Ok(None),
+            Limit::PageHead(most) if bytes.len() > most || contains_head_end(&bytes) => break,
+            _ => {}
+        }
+    }
+    Ok(Some((bytes, final_url)))
+}
+
+async fn site_logo(domain: &str) -> Result<Option<(Vec<u8>, &'static str, String)>, String> {
+    let home = url::Url::parse(&format!("https://{domain}/")).map_err(|error| error.to_string())?;
+    let (page, base) = match fetch(&home, Limit::PageHead(MAX_PAGE_BYTES)).await {
+        Ok(Some((bytes, final_url))) => (String::from_utf8_lossy(&bytes).into_owned(), final_url),
+        Ok(None) | Err(_) => (String::new(), home.clone()),
+    };
+    let mut candidates = icon_links(&page, &base);
+    // Sites often have one at the conventional address without linking it.
+    if let Ok(conventional) = base.join("/apple-touch-icon.png") {
+        if !candidates.contains(&conventional) {
+            candidates.push(conventional);
+        }
+    }
+    for candidate in candidates.into_iter().take(MAX_CANDIDATES) {
+        if let Ok(Some((bytes, _))) = fetch(&candidate, Limit::Refuse(MAX_ICON_BYTES)).await {
+            if let (Some((content_type, _)), false) = (image_type(&bytes), too_small(&bytes)) {
+                return Ok(Some((bytes, content_type, base.origin().ascii_serialization())));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn contains_head_end(bytes: &[u8]) -> bool {
+    bytes.windows(7).any(|window| window.eq_ignore_ascii_case(b"</head>"))
+}
+
+/// Smallest icon worth using: a 32-pixel favicon is a blur in an avatar. Sizes are read from PNG headers; other
+/// formats are taken as they are.
+const MIN_ICON_PIXELS: u32 = 64;
+
+fn too_small(bytes: &[u8]) -> bool {
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") || bytes.len() < 24 {
+        return false;
+    }
+    let dimension = |at: usize| u32::from_be_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+    dimension(16).min(dimension(20)) < MIN_ICON_PIXELS
+}
+
+/// The icons a page links to, best first: apple-touch-icons, then other icons by their stated size. SVG and ICO are
+/// left out, since they cannot be saved as a contact photo.
+fn icon_links(page: &str, base: &url::Url) -> Vec<url::Url> {
+    let lower = page.to_ascii_lowercase();
+    let mut found: Vec<(u32, url::Url)> = Vec::new();
+    let mut rest = 0;
+    while let Some(start) = lower[rest..].find("<link") {
+        let start = rest + start;
+        let Some(end) = lower[start..].find('>') else { break };
+        let tag = &page[start..start + end];
+        rest = start + end;
+        let attribute = |name: &str| attribute_value(tag, name);
+        let rel = attribute("rel").unwrap_or_default().to_ascii_lowercase();
+        let Some(href) = attribute("href") else { continue };
+        let kind = attribute("type").unwrap_or_default().to_ascii_lowercase();
+        let path = href.split(['?', '#']).next().unwrap_or_default().to_ascii_lowercase();
+        if !rel.split_whitespace().any(|word| word == "icon" || word.starts_with("apple-touch-icon"))
+            || kind.contains("svg") || kind.contains("icon") && !kind.contains("png") || path.ends_with(".svg") || path.ends_with(".ico")
+        {
+            continue;
+        }
+        let size = attribute("sizes")
+            .and_then(|sizes| sizes.split_whitespace().filter_map(|size| size.split(['x', 'X']).next()?.parse::<u32>().ok()).max())
+            .unwrap_or(0);
+        // Apple touch icons are made to be shown as a tile, at 180 pixels unless stated.
+        let rank = if rel.contains("apple-touch-icon") { 10_000 + size.max(180) } else { size };
+        if let Ok(url) = base.join(&href) {
+            if url.scheme() == "https" && !found.iter().any(|(_, existing)| existing == &url) {
+                found.push((rank, url));
+            }
+        }
+    }
+    found.sort_by_key(|(rank, _)| std::cmp::Reverse(*rank));
+    found.into_iter().map(|(_, url)| url).collect()
+}
+
+/// An attribute's value in a tag, quoted or not.
+fn attribute_value(tag: &str, name: &str) -> Option<String> {
+    let lower = tag.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(position) = lower[from..].find(name) {
+        let start = from + position;
+        from = start + name.len();
+        let before_ok = start > 0 && lower.as_bytes()[start - 1].is_ascii_whitespace();
+        let after = lower[from..].trim_start();
+        if !before_ok || !after.starts_with('=') {
+            continue;
+        }
+        let value_start = tag.len() - after.len() + 1;
+        let value = tag[value_start..].trim_start();
+        return Some(match value.chars().next()? {
+            quote @ ('"' | '\'') => value[1..].split(quote).next()?.to_string(),
+            _ => {
+                let token = value.split_whitespace().next()?;
+                // `href=/a.png/>` ends the tag; the slash is not part of the value.
+                let ends_tag = value.trim_end() == token;
+                (if ends_tag && token.len() > 1 { token.strip_suffix('/').unwrap_or(token) } else { token }).to_string()
+            }
+        });
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_company_domains_only() {
+        assert_eq!(company_domain("ada@analytical-engines.co.uk").as_deref(), Some("analytical-engines.co.uk"));
+        assert_eq!(company_domain("https://www.Acme.com/about").as_deref(), Some("acme.com"));
+        assert_eq!(company_domain("acme.com").as_deref(), Some("acme.com"));
+        for not_a_company in ["ada@gmail.com", "bob@outlook.com", "http://localhost:3000", "10.0.0.1", "printer.local",
+            "https://192.168.1.10/", "nobody@example.com", "x@[127.0.0.1]", "intranet"] {
+            assert_eq!(company_domain(not_a_company), None, "{not_a_company}");
+        }
+    }
+
+    #[test]
+    fn reads_the_domain_from_the_models_answer() {
+        assert_eq!(domain_in_answer("acme.com").as_deref(), Some("acme.com"));
+        assert_eq!(domain_in_answer("The official site is https://www.acme.co.uk/.").as_deref(), Some("acme.co.uk"));
+        assert_eq!(domain_in_answer("**acme.io**").as_deref(), Some("acme.io"));
+        assert_eq!(domain_in_answer("NONE"), None);
+        assert_eq!(domain_in_answer("I am not sure."), None);
+        assert_eq!(domain_in_answer("localhost.local"), None);
+    }
+
+    #[test]
+    fn chooses_the_web_search_tool_for_the_model() {
+        assert_eq!(web_search_tool("claude-opus-5-5"), "web_search_20260318");
+        assert_eq!(web_search_tool("claude-sonnet-4-6"), "web_search_20260318");
+        assert_eq!(web_search_tool("claude-haiku-4-5"), "web_search_20250305");
+    }
+
+    #[test]
+    fn treats_private_addresses_as_private() {
+        for private in ["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.0.10", "169.254.1.1", "100.64.0.1", "::1", "fd00::1", "fe80::1", "::ffff:192.168.0.1"] {
+            assert!(!is_public_address(private.parse().unwrap()), "{private}");
+        }
+        assert!(is_public_address("93.184.215.14".parse().unwrap()));
+        assert!(is_public_address("2606:2800:21f:cb07:6820:80da:af6b:8b2c".parse().unwrap()));
+    }
+
+    #[test]
+    fn ranks_the_icons_a_page_links() {
+        let base = url::Url::parse("https://acme.com/en/").unwrap();
+        let page = r#"<html><head>
+            <link rel="icon" href="/favicon.ico">
+            <LINK REL="icon" type="image/png" sizes="32x32" href="/icon-32.png">
+            <link rel='icon' sizes="192x192" href='icons/icon-192.png'>
+            <link rel="icon" type="image/svg+xml" href="/logo.svg">
+            <link rel="apple-touch-icon" href="https://cdn.acme.com/touch.png" />
+            <link rel="stylesheet" href="/site.css">
+            <link rel="icon" href="http://acme.com/insecure.png">
+        </head></html>"#;
+        let links: Vec<String> = icon_links(page, &base).into_iter().map(String::from).collect();
+        assert_eq!(links, ["https://cdn.acme.com/touch.png", "https://acme.com/en/icons/icon-192.png", "https://acme.com/icon-32.png"]);
+    }
+
+    #[test]
+    fn skips_icons_too_small_for_an_avatar() {
+        let png = |side: u32| [b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".as_slice(), &side.to_be_bytes(), &side.to_be_bytes()].concat();
+        assert!(too_small(&png(32)));
+        assert!(!too_small(&png(180)));
+        assert!(!too_small(b"\xff\xd8\xff not a png"));
+    }
+
+    #[test]
+    fn reads_attributes_quoted_or_not() {
+        assert_eq!(attribute_value(r#"<link rel=icon href=/a.png"#, "href").as_deref(), Some("/a.png"));
+        assert_eq!(attribute_value(r#"<link rel=icon href=/a.png/"#, "href").as_deref(), Some("/a.png"));
+        assert_eq!(attribute_value(r#"<link href=/c.png rel=icon"#, "href").as_deref(), Some("/c.png"));
+        assert_eq!(attribute_value(r#"<link data-href="x" href='/b.png'"#, "href").as_deref(), Some("/b.png"));
+        assert_eq!(attribute_value(r#"<link rel="apple-touch-icon""#, "href"), None);
+    }
+}

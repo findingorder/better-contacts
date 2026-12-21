@@ -2,7 +2,7 @@
 // and shows it in a WebKitGTK window.
 use std::sync::Arc;
 
-use better_contacts::{auth, graph, llm, server};
+use better_contacts::{auth, graph, llm, server, system_theme};
 
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
@@ -48,8 +48,12 @@ fn main() {
             } else {
                 WebviewUrl::External(format!("http://localhost:{port}").parse()?)
             };
+            // Opened in the system's light or dark mode, so it is not white while the page loads.
+            let (theme, background) = system_theme::startup_look();
             WebviewWindowBuilder::new(app, "main", url)
                 .title("Better Contacts")
+                .theme(Some(theme))
+                .background_color(background)
                 .inner_size(1280.0, 820.0)
                 .min_inner_size(720.0, 480.0)
                 .build()?;

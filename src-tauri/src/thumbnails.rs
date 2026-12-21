@@ -116,6 +116,12 @@ fn system_thumbnail(path: &Path, kind: Kind, modified: u64) -> Option<Vec<u8>> {
     quick_look::thumbnail(path, modified)
 }
 
+/// The Shell's icon for a folder, for [`crate::folder_icons`].
+#[cfg(windows)]
+pub(crate) fn shell_icon(path: &Path, size: u32) -> Option<Vec<u8>> {
+    shell::icon(path, size)
+}
+
 #[cfg(windows)]
 fn system_thumbnail(path: &Path, kind: Kind, modified: u64) -> Option<Vec<u8>> {
     let _ = (kind, modified);
@@ -285,20 +291,29 @@ mod shell {
         DIB_RGB_COLORS, HBITMAP, HGDIOBJ,
     };
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
-    use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_THUMBNAILONLY};
+    use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SIIGBF_THUMBNAILONLY};
 
     use super::{png, SIZE};
 
     /// The thumbnail File Explorer shows, from the Shell's cache or its thumbnail handler for the file type. Only a
     /// real thumbnail is accepted, never the file type's icon.
     pub fn thumbnail(path: &Path) -> Option<Vec<u8>> {
+        image(path, SIZE, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK)
+    }
+
+    /// The icon File Explorer shows for a file or folder, never a thumbnail of its contents.
+    pub fn icon(path: &Path, size: u32) -> Option<Vec<u8>> {
+        image(path, size, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)
+    }
+
+    fn image(path: &Path, size: u32, flags: SIIGBF) -> Option<Vec<u8>> {
         // SAFETY: COM is set up and torn down on this thread around the calls, and the bitmap is freed after use.
         unsafe {
             let initialized = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
             let result = (|| {
                 let factory: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(path), None).ok()?;
-                let size = Size { cx: SIZE as i32, cy: SIZE as i32 };
-                let bitmap = factory.GetImage(size, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK).ok()?;
+                let size = Size { cx: size as i32, cy: size as i32 };
+                let bitmap = factory.GetImage(size, flags).ok()?;
                 let encoded = encode(bitmap);
                 let _ = DeleteObject(HGDIOBJ(bitmap.0));
                 encoded

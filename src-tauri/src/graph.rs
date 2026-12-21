@@ -22,6 +22,11 @@ impl Graph {
         Self { http, auth }
     }
 
+    /// The app's HTTP client, for requests to other services.
+    pub fn http(&self) -> &reqwest::Client {
+        &self.http
+    }
+
     fn url(path: &str) -> String {
         if path.starts_with(GRAPH_BASE) { path.to_string() } else { format!("{GRAPH_BASE}{path}") }
     }
