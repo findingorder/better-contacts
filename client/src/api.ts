@@ -406,7 +406,8 @@ export function canLookUpPhoto(emails: readonly string[], sources: readonly Phot
 
 /** Where a saved photo came from: recorded with it, so a company logo can later be updated with Find newer logo. */
 export interface PhotoOrigin {
-  source: "gravatar" | "github" | "wikipedia" | "web" | "logo" | "file";
+  /** "placeholder": the contact's initial, saved in place of a removed photo. */
+  source: "gravatar" | "github" | "wikipedia" | "web" | "logo" | "file" | "placeholder";
   /** For a logo, the company domain it is the logo of. */
   domain?: string;
 }
@@ -428,9 +429,14 @@ export async function saveContactPhoto(contactId: string, image: Blob, origin: P
   if (!response.ok) throw new Error(await serverMessage(response, "Could not save the photo. Try again."));
 }
 
-export async function deleteContactPhoto(contactId: string): Promise<void> {
+/**
+ * Removes the contact's photo. Outlook does not let apps remove one, only replace it, so when it refuses, the
+ * contact's initial from `placeholder` is saved in its place: Outlook and phones show that, and this app its own initial.
+ */
+export async function deleteContactPhoto(contactId: string, placeholder: () => Promise<Blob>): Promise<void> {
   const response = await fetch(`/api/contacts/${encodeURIComponent(contactId)}/photo`, { method: "DELETE" });
   if (response.status === 401) throw new Error("UNAUTHENTICATED");
+  if (response.status === 409) { await saveContactPhoto(contactId, await placeholder(), { source: "placeholder" }); return; }
   if (!response.ok) throw new Error(await serverMessage(response, "Could not delete the photo. Try again."));
 }
 
@@ -439,7 +445,7 @@ export async function fetchPhotoOrigin(contactId: string, signal?: AbortSignal):
   const response = await fetch(`/api/contacts/${encodeURIComponent(contactId)}/photo/source`, { signal });
   if (!response.ok) return {};
   const body = await response.json() as { source?: unknown; domain?: unknown };
-  const source = ["gravatar", "github", "wikipedia", "web", "logo", "file"].find((name) => name === body.source) as PhotoOrigin["source"] | undefined;
+  const source = ["gravatar", "github", "wikipedia", "web", "logo", "file", "placeholder"].find((name) => name === body.source) as PhotoOrigin["source"] | undefined;
   return { source, domain: typeof body.domain === "string" && body.domain ? body.domain : undefined };
 }
 

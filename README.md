@@ -134,7 +134,9 @@ Click or right-click the avatar in the drawer header (or press Enter, Space or S
   AI model. An accepted logo replaces the built-in one for every contact at that company, and is kept in
   `logo-updates.json` in the app's data folder.
 - **Choose image file…** uses a JPEG, PNG, or WebP picture.
-- **Delete avatar image…** removes the photo from the Outlook contact.
+- **Delete avatar image…** takes the photo off the contact. Microsoft Graph has no way to remove a contact's photo,
+  only to replace it, so the contact's initial, drawn like its avatar, is saved in its place for Outlook and phones to
+  show. The image carries a mark (a PNG text chunk), and this app shows its own avatar for it instead.
 
 A new contact is looked up as its email addresses are filled in. The photo is shown with the page it came from, and saved to the Outlook contact only when accepted, so
 Outlook and phones show it too. Placeholder addresses (`example.com`, `.test`, no-reply addresses) are never looked

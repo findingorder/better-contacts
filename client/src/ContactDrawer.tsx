@@ -4,7 +4,8 @@ import { addCardScan, canLookUpPhoto, createContact, deleteContactPhoto, fetchPh
 import type { AvatarColor } from "./avatarPalette";
 import { CardScans, ScanViewer } from "./CardScans";
 import { ContactAvatar } from "./ContactAvatar";
-import { preparedPhoto, toContactPhoto, withSuggestedCrop } from "./contactPhoto";
+import { avatarInitial } from "./avatarInitial";
+import { initialPhoto, preparedPhoto, toContactPhoto, withSuggestedCrop } from "./contactPhoto";
 import { ConfirmDialog, ContextMenu, type ContextMenuItem } from "./ContactMenus";
 import { FindPhoto, NewContactPhoto } from "./PhotoFinder";
 import { emptyDetails, newContactId, type CardImport } from "./newContact";
@@ -201,7 +202,9 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
   const photoKey = `${contact.id}:${contact.photoVersion ?? 0}`;
   const emailAddresses = contact.emailAddresses?.map((email) => email.address).filter((address): address is string => Boolean(address)) ?? [];
   const photoCompany = { name: contact.companyName, website: contact.businessHomePage };
-  const hasPhoto = photoStatus?.key === photoKey && photoStatus.hasPhoto;
+  // The initial saved in place of a removed photo counts as no photo, should Outlook have changed it past knowing.
+  const isPlaceholder = origin?.key === photoKey && origin.origin.source === "placeholder";
+  const hasPhoto = photoStatus?.key === photoKey && photoStatus.hasPhoto && !isPlaceholder;
   const shownOrigin = hasPhoto && origin?.key === photoKey ? origin.origin : {};
   // The name to search for: first and last name when both are known, since a display name may be "Last, First".
   const searchName = [contact.givenName?.trim(), contact.surname?.trim()].filter(Boolean).join(" ") || contact.displayName?.trim() || "";
@@ -236,7 +239,8 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
     if (!contact || !photoDelete || photoDelete.busy) return;
     setPhotoDelete({ ...photoDelete, busy: true, error: undefined });
     try {
-      await deleteContactPhoto(contact.id);
+      const color = avatarColor ?? { background: "#6b7280", foreground: "#ffffff" };
+      await deleteContactPhoto(contact.id, () => initialPhoto(avatarInitial(contact), color.background, color.foreground));
       setPhotoDelete(undefined);
       onPhotoSaved(contact.id);
     } catch (error) {
@@ -310,7 +314,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
       onClose={() => setPhotoSearch(undefined)} onUnauthenticated={onUnauthenticated} />}
     {avatarMenu && <ContextMenu x={avatarMenu.x} y={avatarMenu.y} label="Contact photo" items={avatarMenuItems()} onClose={() => setAvatarMenu(undefined)} />}
     {photoDelete?.key === photoKey && <ConfirmDialog title="Delete this contact’s photo?"
-      message="The photo is removed from the Outlook contact, and its initial is shown instead." confirmLabel="Delete" busyLabel="Deleting…"
+      message="The contact’s initial is shown instead of the photo, here and in Outlook." confirmLabel="Delete" busyLabel="Deleting…"
       busy={photoDelete.busy} error={photoDelete.error} onConfirm={() => void confirmPhotoDelete()} onCancel={() => setPhotoDelete(undefined)} />}
     <input ref={setPhotoFileInput} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(event) => {
       const file = event.target.files?.[0];

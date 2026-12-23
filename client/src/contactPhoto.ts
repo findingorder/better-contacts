@@ -677,3 +677,53 @@ export async function fittedCrop(image: Blob, crop?: PhotoCrop): Promise<PhotoCr
     bitmap.close();
   }
 }
+
+/** The mark this app looks for to know the photo is its placeholder; the server checks for the same text. */
+const placeholderMark = "BetterContacts placeholder";
+
+/**
+ * The contact's initial as a photo, drawn like its avatar, saved in place of a removed photo since Outlook does not
+ * let apps remove one. A PNG text chunk marks it, so this app shows its own avatar rather than this picture.
+ */
+export async function initialPhoto(initial: string, background: string, foreground: string): Promise<Blob> {
+  const fontSize = Math.round(photoSize * 15 / 34);
+  const font = `500 ${fontSize}px "DM Mono", monospace`;
+  await document.fonts.load(font, initial).catch(() => undefined);
+  const canvas = document.createElement("canvas");
+  canvas.width = photoSize;
+  canvas.height = photoSize;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Could not prepare the photo.");
+  context.fillStyle = background;
+  context.fillRect(0, 0, photoSize, photoSize);
+  context.fillStyle = foreground;
+  context.font = font;
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.fillText(initial, photoSize / 2, photoSize / 2);
+  const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+  if (!png) throw new Error("Could not prepare the photo.");
+  return withTextChunk(new Uint8Array(await png.arrayBuffer()), "Comment", placeholderMark);
+}
+
+/** A PNG with a text chunk added just after its header, where readers look first. */
+function withTextChunk(png: Uint8Array, keyword: string, text: string): Blob {
+  const payload = new TextEncoder().encode(`tEXt${keyword}\0${text}`);
+  const chunk = new Uint8Array(payload.length + 8);
+  const view = new DataView(chunk.buffer);
+  view.setUint32(0, payload.length - 4);
+  chunk.set(payload, 4);
+  view.setUint32(payload.length + 4, crc32(payload));
+  // The 8-byte signature, then the header chunk: 4 bytes length, 4 type, 13 data, 4 checksum.
+  const headerEnd = 8 + 25;
+  return new Blob([png.slice(0, headerEnd), chunk, png.slice(headerEnd)], { type: "image/png" });
+}
+
+function crc32(bytes: Uint8Array) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}

@@ -62,6 +62,10 @@ pub async fn photo(State(state): State<AppState>, Path(id): Path<String>) -> Api
     }
     let _permit = LOADING.acquire().await.map_err(|_| ApiError::Internal("Photo loading stopped.".into()))?;
     match state.graph.get_bytes(&path).await {
+        Ok(bytes) if is_placeholder_photo(&bytes) => {
+            NO_PHOTO.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(id, Instant::now());
+            Ok(not_found())
+        }
         Ok(bytes) => {
             let content_type = image_type(&bytes).map_or("image/jpeg", |(content_type, _)| content_type);
             Ok(([(header::CONTENT_TYPE, content_type), (header::CACHE_CONTROL, CACHE)], bytes).into_response())
@@ -72,6 +76,14 @@ pub async fn photo(State(state): State<AppState>, Path(id): Path<String>) -> Api
         }
         Err(error) => Err(error.graph_as("Could not load the contact's photo.")),
     }
+}
+
+/// Marks the image the page saves in place of a removed photo: Outlook does not let apps remove a contact's photo, so
+/// the page saves the contact's initial instead, for Outlook and phones to show. This app shows its own initial then.
+const PLACEHOLDER_MARK: &[u8] = b"BetterContacts placeholder";
+
+fn is_placeholder_photo(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\x89PNG") && bytes[..bytes.len().min(256)].windows(PLACEHOLDER_MARK.len()).any(|window| window == PLACEHOLDER_MARK)
 }
 
 /// Where a saved photo came from, kept on the contact so the drawer can offer Find newer logo for a logo.
@@ -108,10 +120,13 @@ async fn record_source(state: &AppState, id: &str, source: &str, domain: &str) {
 /// Removes the contact's photo, so its avatar shows the initial again.
 pub async fn remove(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     let path = photo_path(&id)?;
+    // Graph documents no way to remove a contact's photo, only to replace it; this is tried in case it ever does. When
+    // it refuses, the page saves the contact's initial in its place.
     match state.graph.send(axum::http::Method::DELETE, &path, None).await {
         Ok(_) => {}
         Err(error) if error.is_graph_status(StatusCode::NOT_FOUND) => {}
-        Err(error) => return Err(error.graph_as("Outlook did not allow the photo to be removed.")),
+        Err(error) if error.is_graph_status(StatusCode::UNAUTHORIZED) => return Err(ApiError::NotSignedIn),
+        Err(_) => return Err(ApiError::Failed(StatusCode::CONFLICT, "Outlook does not let apps remove a contact's photo.")),
     }
     if let Ok(extension) = extension_path(&id, SOURCE_EXTENSION) {
         let _ = state.graph.send(axum::http::Method::DELETE, &extension, None).await;
@@ -134,8 +149,11 @@ pub async fn save(State(state): State<AppState>, Path(id): Path<String>, Query(q
         .put_bytes(&path, content_type, body.to_vec())
         .await
         .map_err(|error| error.graph_as("Could not save the contact's photo."))?;
-    NO_PHOTO.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(&id);
-    let source = ["gravatar", "github", "wikipedia", "web", "logo", "file"].into_iter().find(|name| *name == query.source).unwrap_or("file");
+    let source = ["gravatar", "github", "wikipedia", "web", "logo", "file", "placeholder"].into_iter().find(|name| *name == query.source).unwrap_or("file");
+    {
+        let mut known = NO_PHOTO.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if source == "placeholder" && is_placeholder_photo(&body) { known.insert(id.clone(), Instant::now()); } else { known.remove(&id); }
+    }
     let domain = if source == "logo" { query.domain.trim().to_lowercase() } else { String::new() };
     record_source(&state, &id, source, &domain).await;
     Ok(StatusCode::NO_CONTENT.into_response())
@@ -341,6 +359,15 @@ fn open_in_browser(url: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn knows_the_placeholder_by_its_mark() {
+        let mut marked = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        marked.extend_from_slice(b"\0\0\0\x1atEXtComment\0BetterContacts placeholder");
+        assert!(is_placeholder_photo(&marked));
+        assert!(!is_placeholder_photo(b"\x89PNG\r\n\x1a\n a real photo"));
+        assert!(!is_placeholder_photo(b"\xff\xd8\xff BetterContacts placeholder"));
+    }
 
     #[test]
     fn normalizes_addresses_the_way_the_services_compare_them() {

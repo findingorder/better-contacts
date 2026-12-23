@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { contactPhotoUrl, type Contact } from "./api";
 import type { AvatarColor } from "./avatarPalette";
+import { avatarInitial } from "./avatarInitial";
 
 /**
  * The contact's Outlook photo, or its initial on its color while the photo loads or when it has none. `onPhotoStatus`
@@ -11,9 +12,7 @@ export function ContactAvatar({ contact, color, onPhotoStatus }: {
   color: AvatarColor;
   onPhotoStatus?: (hasPhoto: boolean) => void;
 }) {
-  const personName = contact.displayName?.trim() || contact.givenName?.trim() || contact.surname?.trim();
-  const companyName = contact.companyName?.trim();
-  const [initial] = personName || companyName?.match(/\p{L}/u)?.[0] || companyName || "?";
+  const initial = avatarInitial(contact);
   const url = contactPhotoUrl(contact.id, contact.photoVersion);
   const [photo, setPhoto] = useState<{ url: string; loaded: boolean }>();
   const known = photo?.url === url ? photo : undefined;
