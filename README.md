@@ -93,13 +93,36 @@ without a photo, Better Contacts can look one up from its email addresses:
 
 - **Gravatar**, asked with a SHA-256 hash of the address.
 - **GitHub**, asked with the address itself; only an account whose public email is exactly that address counts.
-
+- **Wikipedia**, by the contact's name: the photo on Wikidata or the English Wikipedia article of a notable person with
+  that exact name (`src-tauri/src/wikipedia_photos.rs`). Automatic lookups only take a person whose entry names the
+  contact's company; Find photo offers the only person with the name, linked to the article to check.
 - **The company's logo**, when no photo of the person is found: the icon the company publishes on its own website,
   found from the contact's business home page or work email domain (free email providers are skipped), or from the
   company name in a built-in list of about 11,000 listed companies (`src-tauri/data/company-sites.tsv`, built from
   Wikidata by `scripts/build-company-sites.py`). When the site has no usable icon, the company's logo on Wikimedia
   Commons is used. Only public sites are fetched, never local or private addresses. When nothing else finds the
   company, **Find photo** can ask the AI model chosen in Settings for its website, sending only the company name.
+
+Before looking a company logo up anywhere, the app reuses one already saved here on another contact at the same
+company (only a photo saved as a company logo, never someone's own photo). A wide logo with an icon beside its name is
+offered cropped to the icon, found by a gap or by color (like Southwest's heart); any photo that is not square can be
+cropped by hand, fitted to its content with **Fit**, and saved with a **Transparent background**, taking out a plain
+background when it has none. When nothing is found, **Ask the AI to draw the logo** has the AI model look the logo up on
+the web and draw two or three SVG versions to choose from; drawings with scripts, links or external files are refused.
+
+A photo of the person's face always comes first; the company logo is only the fallback. **Find photo** asks every
+person source at once and offers everything found, not just the first. Each result joins a strip of round thumbnails as
+it arrives, showing each as it would be saved, with a spinner while sources are still searching and a **File** tile at
+the end. The company's logo is looked up alongside but held back: it is offered only when no source finds a face (then
+with a **Draw** tile for an AI drawing), or when you click **Logo**. The selection starts on the best result so far and
+follows better ones as they arrive until you pick or edit one. The selected choice opens below to crop, fit, make transparent, and save.
+
+With a Claude model chosen in Settings and **Search the web with the AI model** on, Find photo also has the model search
+the web as a person would (`src-tauri/src/web_photos.rs`): for photos of the person, from their name, job title and
+company, and for the company's logo only when no face and no logo were found otherwise. The app downloads the images it names (never from
+LinkedIn, Facebook, Instagram, X, TikTok or Pinterest), shows them to the model, and offers every one it judges
+right, best first, with its reason; its first choice is marked **AI**. The contact's email address is never sent.
+Automatic lookups for new contacts never use the AI model, so they cost nothing.
 
 Right-click the avatar in the drawer header (or press Shift+F10 on it) for its menu:
 
@@ -112,7 +135,7 @@ Right-click the avatar in the drawer header (or press Shift+F10 on it) for its m
 
 A new contact is looked up as its email addresses are filled in. The photo is shown with the page it came from, and saved to the Outlook contact only when accepted, so
 Outlook and phones show it too. Placeholder addresses (`example.com`, `.test`, no-reply addresses) are never looked
-up. Either service can be turned off under Settings → Contact photos.
+up. Each source can be turned off under Settings → Contact photos.
 
 ## App icon
 

@@ -26,22 +26,22 @@ use std::time::{Duration, Instant};
 
 use axum::extract::{Query, State};
 use axum::http::{header, HeaderName, StatusCode};
-use axum::response::IntoResponse;
+use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::card_scans::image_type;
 use crate::llm::{anthropic_request, send, with_fallbacks, Provider, OPENAI_API};
-use crate::server::{ApiError, ApiResult, AppState};
+use crate::server::{no_store, ApiError, ApiResult, AppState};
 
-const MAX_PAGE_BYTES: usize = 1_000_000;
-const MAX_ICON_BYTES: usize = 2_000_000;
+pub(crate) const MAX_PAGE_BYTES: usize = 1_000_000;
+pub(crate) const MAX_ICON_BYTES: usize = 2_000_000;
 /// Icons tried per site before giving up: a site may link several that are missing or not images.
 const MAX_CANDIDATES: usize = 4;
 
-const PHOTO_SOURCE: HeaderName = HeaderName::from_static("x-photo-source");
-const PHOTO_PAGE: HeaderName = HeaderName::from_static("x-photo-page");
-const PHOTO_FOR: HeaderName = HeaderName::from_static("x-photo-for");
+pub(crate) const PHOTO_SOURCE: HeaderName = HeaderName::from_static("x-photo-source");
+pub(crate) const PHOTO_PAGE: HeaderName = HeaderName::from_static("x-photo-page");
+pub(crate) const PHOTO_FOR: HeaderName = HeaderName::from_static("x-photo-for");
 
 /// Addresses at these belong to people, not to a company with a logo.
 const FREE_EMAIL_DOMAINS: &[&str] = &[
@@ -55,7 +55,8 @@ const FREE_EMAIL_DOMAINS: &[&str] = &[
 /// A client that will not follow a redirect to a local or private host.
 static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
-        .user_agent("BetterContacts")
+        // Wikimedia asks clients to name themselves and what they are, and limits ones that do not.
+        .user_agent(concat!("BetterContacts/", env!("CARGO_PKG_VERSION"), " (desktop contacts app; looks up company logos and photos)"))
         .timeout(Duration::from_secs(8))
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
             if attempt.previous().len() >= 5 || !attempt.url().host_str().is_some_and(is_public_name) || attempt.url().scheme() != "https" {
@@ -89,41 +90,78 @@ pub async fn logo(State(state): State<AppState>, Query(query): Query<LogoQuery>)
     }
     domains.truncate(3);
     let company = query.company.trim();
-    if domains.is_empty() {
-        domains.extend(directory().domain_for(company));
-    }
-    if domains.is_empty() && query.ai == Some(1) && !company.is_empty() && company.chars().count() <= 200 {
-        match ai_company_domain(&state, company).await {
-            Ok(Some(domain)) => domains.push(domain),
-            Ok(None) => {}
-            Err(error) => return Err(error),
+    // The company name's website from the directory too: a work email domain is not always the company's website
+    // (Southwest Airlines staff write from wnco.com, which has no website at all). Tried first when none of the
+    // contact's domains is a listed company's site, so a dead one does not hold the lookup up.
+    if let Some(domain) = directory().domain_for(company) {
+        if !domains.contains(&domain) {
+            if domains.iter().any(|known| directory().has_site(known)) {
+                domains.push(domain);
+            } else {
+                domains.insert(0, domain);
+            }
         }
     }
+    let mut tried = Vec::new();
     for domain in domains {
-        let found = match site_logo(&domain).await {
-            Ok(Some(found)) => Ok(Some(found)),
-            Ok(None) => known_logo(&state, &domain).await,
-            Err(reason) => {
-                eprintln!("Could not get the icon on {domain}'s website: {reason}");
-                known_logo(&state, &domain).await
+        if let Some(response) = logo_response(&state, &domain).await {
+            return Ok(response);
+        }
+        tried.push(domain);
+    }
+    // Only when the person chose Find photo: the AI model, asked for the company's website from its name.
+    if query.ai == Some(1) && !company.is_empty() && company.chars().count() <= 200 {
+        if let Some(domain) = ai_company_domain(&state, company).await? {
+            if !tried.contains(&domain) {
+                if let Some(response) = logo_response(&state, &domain).await {
+                    return Ok(response);
+                }
             }
-        };
-        match found {
-            Ok(Some((bytes, content_type, page))) => {
-                let headers = [
-                    (header::CONTENT_TYPE, content_type.to_string()),
-                    (header::CACHE_CONTROL, "no-store".to_string()),
-                    (PHOTO_SOURCE, "logo".to_string()),
-                    (PHOTO_PAGE, page),
-                    (PHOTO_FOR, domain),
-                ];
-                return Ok((headers, bytes).into_response());
-            }
-            Ok(None) => {}
-            Err(reason) => eprintln!("Could not get the logo of {domain}: {reason}"),
         }
     }
     Err(ApiError::Failed(StatusCode::NOT_FOUND, "No logo found."))
+}
+
+/// The logo for one company domain, from its website or else the directory or a local update, as a photo response.
+async fn logo_response(state: &AppState, domain: &str) -> Option<Response> {
+    let (site, small) = match site_logo(domain).await {
+        Ok(Some((found, true))) => (None, Some(found)),
+        Ok(Some((found, false))) => (Some(found), None),
+        Ok(None) => (None, None),
+        Err(reason) => {
+            eprintln!("Could not get the icon on {domain}'s website: {reason}");
+            (None, None)
+        }
+    };
+    // A full-size site icon, else the known logo, else a small site icon rather than nothing.
+    let found = match site {
+        Some(found) => Ok(Some(found)),
+        None => match known_logo(state, domain).await {
+            Ok(None) => Ok(small),
+            Err(reason) if small.is_some() => {
+                eprintln!("Could not get the logo of {domain}: {reason}");
+                Ok(small)
+            }
+            other => other,
+        },
+    };
+    match found {
+        Ok(Some((bytes, content_type, page))) => {
+            let headers = [
+                (header::CONTENT_TYPE, content_type.to_string()),
+                (header::CACHE_CONTROL, "no-store".to_string()),
+                (PHOTO_SOURCE, "logo".to_string()),
+                (PHOTO_PAGE, page),
+                (PHOTO_FOR, domain.to_string()),
+            ];
+            Some((headers, bytes).into_response())
+        }
+        Ok(None) => None,
+        Err(reason) => {
+            eprintln!("Could not get the logo of {domain}: {reason}");
+            None
+        }
+    }
 }
 
 /// The built-in directory of listed companies: website and Commons logo file, found by name or by domain.
@@ -163,6 +201,11 @@ impl Directory {
 
     fn domain_for(&self, company: &str) -> Option<String> {
         self.domains.get(&normalized_company(company)).cloned()
+    }
+
+    /// Whether the domain is a listed company's website.
+    fn has_site(&self, domain: &str) -> bool {
+        self.logos.contains_key(domain) || self.domains.values().any(|site| site == domain)
     }
 
     fn logo_for(&self, domain: &str) -> Option<&str> {
@@ -210,7 +253,7 @@ fn logo_file(state: &AppState, domain: &str) -> Option<String> {
 
 /// A company name as the directory compares names: lower case, punctuation dropped (but `&`, as in AT&T), and
 /// without a leading "The" or trailing legal forms such as "Inc." or "Ltd".
-fn normalized_company(name: &str) -> String {
+pub(crate) fn normalized_company(name: &str) -> String {
     const LEGAL_FORMS: &[&str] = &[
         "inc", "incorporated", "corp", "corporation", "co", "company", "ltd", "limited", "plc", "llc", "lp", "llp",
         "sa", "ag", "nv", "se", "spa", "gmbh", "bv", "ab", "asa", "oyj", "as", "kk", "bhd", "tbk", "pte", "pty",
@@ -228,7 +271,7 @@ fn normalized_company(name: &str) -> String {
     words.join(" ")
 }
 
-type FoundLogo = (Vec<u8>, &'static str, String);
+pub(crate) type FoundLogo = (Vec<u8>, &'static str, String);
 
 /// The company's logo as the directory, or an update made in the field, names it.
 async fn known_logo(state: &AppState, domain: &str) -> Result<Option<FoundLogo>, String> {
@@ -240,7 +283,7 @@ async fn known_logo(state: &AppState, domain: &str) -> Result<Option<FoundLogo>,
 }
 
 /// An image at an address, checked to be one and large enough for an avatar.
-async fn image_at(address: &str) -> Result<Option<FoundLogo>, String> {
+pub(crate) async fn image_at(address: &str) -> Result<Option<FoundLogo>, String> {
     let url = url::Url::parse(address).map_err(|error| error.to_string())?;
     let Some((bytes, _)) = fetch(&url, Limit::Refuse(MAX_ICON_BYTES)).await? else { return Ok(None) };
     Ok(match image_type(&bytes) {
@@ -249,14 +292,97 @@ async fn image_at(address: &str) -> Result<Option<FoundLogo>, String> {
     })
 }
 
-/// A logo file on Wikimedia Commons, rendered as a PNG at avatar size.
+/// A logo file on Wikimedia Commons, rendered as a PNG large enough to crop an icon out of a wide logo sharply.
 async fn commons_logo(file: &str) -> Result<Option<FoundLogo>, String> {
     let encoded = urlencoding::encode(&file.replace(' ', "_")).into_owned();
-    let image = url::Url::parse(&format!("https://commons.wikimedia.org/wiki/Special:FilePath/{encoded}?width=256"))
+    let image = url::Url::parse(&format!("https://commons.wikimedia.org/wiki/Special:FilePath/{encoded}?width=1280"))
         .map_err(|error| error.to_string())?;
     let Some((bytes, _)) = fetch(&image, Limit::Refuse(MAX_ICON_BYTES)).await? else { return Ok(None) };
     let Some((content_type, _)) = image_type(&bytes) else { return Ok(None) };
     Ok(Some((bytes, content_type, format!("https://commons.wikimedia.org/wiki/File:{encoded}"))))
+}
+
+const DRAW_INSTRUCTIONS: &str = "You draw company logos as SVG for a contacts app's avatars. Search the web for what the \
+company's current official logo looks like: its shapes, colors and any icon or symbol. Then draw it. If the logo has an \
+icon or symbol, draw the icon alone first, then the full logo; otherwise draw the logo, and a compact square version. \
+Give two or three drawings in all. Each must be a complete SVG with a viewBox, using only shapes, paths, gradients and \
+text, with no scripts, no external images, links or fonts, and a transparent background. Reply with only JSON: \
+{\"logos\": [{\"label\": \"Icon\", \"svg\": \"<svg ...>...</svg>\"}]}. If you cannot find what the logo looks \
+like, reply {\"logos\": []}.";
+
+/// The most an AI drawing may be.
+const MAX_SVG_BYTES: usize = 150_000;
+
+#[derive(Deserialize)]
+pub struct DrawQuery {
+    company: String,
+    /// The company's website, when known, to look the logo up by.
+    #[serde(default)]
+    domain: String,
+}
+
+/// The last resort, when no logo can be found: the AI model looks up what the company's logo looks like on the web and
+/// draws it as SVG, in two or three versions to choose from. Only when the person asks, since it costs a request.
+pub async fn drawn_logos(State(state): State<AppState>, Query(query): Query<DrawQuery>) -> ApiResult {
+    let company = query.company.trim();
+    if company.is_empty() || company.chars().count() > 200 {
+        return Err(ApiError::BadRequest("Give the company's name."));
+    }
+    let domain = company_domain(&query.domain).or_else(|| directory().domain_for(company));
+    let question = match &domain {
+        Some(domain) => format!("Company: {company}\nWebsite: {domain}"),
+        None => format!("Company: {company}"),
+    };
+    let answer = ask_model(&state, DRAW_INSTRUCTIONS, &question, 3, 16000).await?;
+    let logos: Vec<Value> = drawings_in_answer(&answer)
+        .into_iter()
+        .map(|(label, svg)| json!({ "label": label, "svg": svg }))
+        .collect();
+    Ok(no_store(json!({ "logos": logos, "domain": domain.unwrap_or_default() })))
+}
+
+/// The drawings in the model's answer that are safe to show: SVG documents with nothing in them that could run code,
+/// load another file or reach the network.
+fn drawings_in_answer(answer: &str) -> Vec<(String, String)> {
+    let (Some(start), Some(end)) = (answer.find('{'), answer.rfind('}')) else { return Vec::new() };
+    let Ok(parsed) = serde_json::from_str::<Value>(&answer[start..=end]) else { return Vec::new() };
+    parsed["logos"].as_array().into_iter().flatten().filter_map(|logo| {
+        let svg = logo["svg"].as_str()?.trim();
+        let label = logo["label"].as_str().unwrap_or("Logo").chars().take(40).collect::<String>();
+        is_safe_svg(svg).then(|| (label, svg.to_string()))
+    }).take(4).collect()
+}
+
+fn is_safe_svg(svg: &str) -> bool {
+    if svg.len() > MAX_SVG_BYTES || !svg.starts_with("<svg") || !svg.ends_with("</svg>") {
+        return false;
+    }
+    let lower = svg.to_ascii_lowercase();
+    let refused = ["<script", "javascript:", "<foreignobject", "<image", "<iframe", "<!entity", "<!doctype", "<?xml-stylesheet",
+        "@import", "url(http", "url(//", "url(data", "<use", "<a ", "<a>", "<feimage", "<animate", "<set", "<handler", "<style"];
+    if refused.iter().any(|tag| lower.contains(tag)) {
+        return false;
+    }
+    // Links only within the drawing, such as to a gradient, and no event handlers.
+    let bytes = lower.as_bytes();
+    for (index, _) in lower.match_indices("href") {
+        let rest = lower[index + 4..].trim_start_matches([' ', '=', '"', '\'']);
+        if !rest.starts_with('#') {
+            return false;
+        }
+    }
+    let mut index = 0;
+    while let Some(found) = lower[index..].find("on") {
+        let at = index + found;
+        let before = if at == 0 { b' ' } else { bytes[at - 1] };
+        let name_end = lower[at + 2..].find(|c: char| !c.is_ascii_alphabetic()).map_or(lower.len(), |end| at + 2 + end);
+        let after = lower[name_end..].trim_start();
+        if (before.is_ascii_whitespace() || before == b'/' || before == b'"' || before == b'\'') && name_end > at + 2 && after.starts_with('=') {
+            return false;
+        }
+        index = at + 2;
+    }
+    true
 }
 
 #[derive(Deserialize)]
@@ -289,7 +415,7 @@ pub async fn newer_logo(State(state): State<AppState>, Query(query): Query<Newer
     if found.is_none() {
         let name = if company.is_empty() { domain.as_str() } else { company };
         let question = format!("Find the current official logo of the company {name:?}, whose website is {domain}.");
-        let answer = ask_model(&state, LOGO_INSTRUCTIONS, &question, 3).await?;
+        let answer = ask_model(&state, LOGO_INSTRUCTIONS, &question, 3, 4000).await?;
         if let Some(address) = logo_address_in_answer(&answer, &domain) {
             if let Ok(Some(logo)) = image_at(&address).await {
                 save_updated_logo(&state, &domain, &address);
@@ -352,9 +478,17 @@ async fn wikidata_logo(domain: &str, company: &str) -> Result<Option<String>, St
     Ok(None)
 }
 
-async fn wikidata_json(url: &url::Url) -> Result<serde_json::Value, String> {
-    let Some((bytes, _)) = fetch(url, Limit::Refuse(MAX_PAGE_BYTES * 4)).await? else { return Err("Wikidata did not answer".into()) };
-    serde_json::from_slice(&bytes).map_err(|error| error.to_string())
+/// JSON from Wikidata or Wikipedia, asked once more after a pause if refused, as they do to bursts of requests.
+pub(crate) async fn wikidata_json(url: &url::Url) -> Result<serde_json::Value, String> {
+    for attempt in 0..2 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+        }
+        if let Some((bytes, _)) = fetch(url, Limit::Refuse(MAX_PAGE_BYTES * 4)).await? {
+            return serde_json::from_slice(&bytes).map_err(|error| error.to_string());
+        }
+    }
+    Err("Wikidata did not answer".into())
 }
 
 fn claim_values(claims: &serde_json::Value) -> Vec<String> {
@@ -362,7 +496,7 @@ fn claim_values(claims: &serde_json::Value) -> Vec<String> {
 }
 
 /// The current value of a claim: the preferred one, else a normal one, never a deprecated or retired one.
-fn current_claim(claims: &serde_json::Value) -> Option<String> {
+pub(crate) fn current_claim(claims: &serde_json::Value) -> Option<String> {
     let current: Vec<&serde_json::Value> = claims.as_array().into_iter().flatten()
         .filter(|claim| claim["rank"] != "deprecated" && claim["qualifiers"]["P582"].is_null())
         .collect();
@@ -386,7 +520,7 @@ async fn ai_company_domain(state: &AppState, company: &str) -> Result<Option<Str
         return Ok(domain.clone());
     }
     let question = format!("What is the official website of the company named {company:?}?");
-    let answer = ask_model(state, WEBSITE_INSTRUCTIONS, &question, 2).await?;
+    let answer = ask_model(state, WEBSITE_INSTRUCTIONS, &question, 2, 4000).await?;
     let domain = domain_in_answer(&answer);
     // An empty answer, such as a search cut short, is not remembered, so a later try can still find it.
     if domain.is_some() || !answer.trim().is_empty() {
@@ -395,37 +529,101 @@ async fn ai_company_domain(state: &AppState, company: &str) -> Result<Option<Str
     Ok(domain)
 }
 
-/// The AI model's short answer to a question. Claude may search the web up to `searches` times; ChatGPT answers from
-/// what it knows.
-async fn ask_model(state: &AppState, instructions: &str, question: &str, searches: u32) -> Result<String, ApiError> {
+/// The AI model's answer to a question, in at most `max_tokens`. Claude may search the web up to `searches` times;
+/// ChatGPT answers from what it knows.
+async fn ask_model(state: &AppState, instructions: &str, question: &str, searches: u32, max_tokens: u32) -> Result<String, ApiError> {
+    ask(state, &Ask { instructions, question, pictures: &[], searches, fetches: 0, max_tokens }).await
+}
+
+/// An image shown to the AI model with a question.
+pub(crate) struct Picture {
+    pub bytes: Vec<u8>,
+    pub media_type: &'static str,
+}
+
+/// A question for the AI model.
+pub(crate) struct Ask<'a> {
+    pub instructions: &'a str,
+    pub question: &'a str,
+    /// Images to look at, numbered from 1 in the order given.
+    pub pictures: &'a [Picture],
+    /// How many web searches Claude may make.
+    pub searches: u32,
+    /// How many web pages Claude may open, among those its searches found (Claude 4.6 and later).
+    pub fetches: u32,
+    pub max_tokens: u32,
+}
+
+/// Whether the configured model can search the web: only Claude can here.
+pub(crate) async fn model_searches_web(state: &AppState) -> bool {
+    matches!(state.llm.connection(None).await, Ok(connection) if matches!(connection.provider, Provider::Anthropic))
+}
+
+/// The AI model's answer: the last text it wrote.
+pub(crate) async fn ask(state: &AppState, ask: &Ask<'_>) -> Result<String, ApiError> {
+    use base64::Engine as _;
     let connection = state.llm.connection(None).await?;
     let model = connection.model.clone().ok_or(ApiError::Failed(StatusCode::CONFLICT, "Choose a model in Settings → AI model first."))?;
     let http = state.llm.http();
+    let encoded = |picture: &Picture| base64::engine::general_purpose::STANDARD.encode(&picture.bytes);
+    // A long answer, such as drawings, or a long search takes longer.
+    let wait = Duration::from_secs(90 + u64::from(ask.max_tokens) / 50 + u64::from(ask.searches + ask.fetches) * 10);
     Ok(match connection.provider {
         Provider::Anthropic => {
+            let mut content = Vec::new();
+            for (index, picture) in ask.pictures.iter().enumerate() {
+                content.push(json!({ "type": "text", "text": format!("Image {}:", index + 1) }));
+                content.push(json!({ "type": "image", "source": { "type": "base64", "media_type": picture.media_type, "data": encoded(picture) } }));
+            }
+            content.push(json!({ "type": "text", "text": ask.question }));
+            let mut tools = Vec::new();
+            if ask.searches > 0 {
+                tools.push(json!({ "type": web_search_tool(&model), "name": "web_search", "max_uses": ask.searches }));
+            }
+            if let (true, Some(fetch)) = (ask.fetches > 0, web_fetch_tool(&model)) {
+                tools.push(json!({ "type": fetch, "name": "web_fetch", "max_uses": ask.fetches }));
+            }
             let mut body = json!({
                 "model": model,
-                "max_tokens": 4000,
-                "system": instructions,
-                "messages": [{ "role": "user", "content": question }],
-                "tools": [{ "type": web_search_tool(&model), "name": "web_search", "max_uses": searches }],
+                "max_tokens": ask.max_tokens,
+                "system": ask.instructions,
+                "messages": [{ "role": "user", "content": content }],
             });
+            if !tools.is_empty() {
+                body["tools"] = Value::Array(tools);
+            }
             if is_claude_5(&model) {
                 body["output_config"] = json!({ "effort": "low" });
             }
-            let request = anthropic_request(http, reqwest::Method::POST, "/messages", &connection.api_key).timeout(Duration::from_secs(90));
-            let request = with_fallbacks(request, &mut body, &model);
-            let response = send(request.json(&body), Provider::Anthropic).await?;
+            let mut response = Value::Null;
+            // A long run of searches may pause; it is continued by sending its work back, a few times at most.
+            for _ in 0..4 {
+                let request = anthropic_request(http, reqwest::Method::POST, "/messages", &connection.api_key).timeout(wait);
+                let request = with_fallbacks(request, &mut body, &model);
+                response = send(request.json(&body), Provider::Anthropic).await?;
+                if response["stop_reason"] != "pause_turn" {
+                    break;
+                }
+                if let Some(messages) = body["messages"].as_array_mut() {
+                    messages.push(json!({ "role": "assistant", "content": response["content"].clone() }));
+                }
+            }
             // The answer is the last text; earlier text may come before a search.
             response["content"].as_array().into_iter().flatten().filter(|block| block["type"] == "text")
                 .filter_map(|block| block["text"].as_str()).next_back().unwrap_or_default().to_string()
         }
         Provider::Openai => {
+            let mut content = Vec::new();
+            for (index, picture) in ask.pictures.iter().enumerate() {
+                content.push(json!({ "type": "text", "text": format!("Image {}:", index + 1) }));
+                content.push(json!({ "type": "image_url", "image_url": { "url": format!("data:{};base64,{}", picture.media_type, encoded(picture)) } }));
+            }
+            content.push(json!({ "type": "text", "text": ask.question }));
             let body = json!({
                 "model": model,
-                "messages": [{ "role": "system", "content": instructions }, { "role": "user", "content": question }],
+                "messages": [{ "role": "system", "content": ask.instructions }, { "role": "user", "content": content }],
             });
-            let request = http.post(format!("{OPENAI_API}/chat/completions")).bearer_auth(&connection.api_key).timeout(Duration::from_secs(60));
+            let request = http.post(format!("{OPENAI_API}/chat/completions")).bearer_auth(&connection.api_key).timeout(wait);
             let response = send(request.json(&body), Provider::Openai).await?;
             response["choices"][0]["message"]["content"].as_str().unwrap_or_default().to_string()
         }
@@ -438,8 +636,16 @@ fn is_claude_5(model: &str) -> bool {
 
 /// The web search tool version the model takes: the newer one from the Claude 4.6 models on.
 fn web_search_tool(model: &str) -> &'static str {
-    let newer = is_claude_5(model) || ["claude-opus-4-6", "claude-opus-4-7", "claude-opus-4-8", "claude-sonnet-4-6"].iter().any(|family| model.starts_with(family));
-    if newer { "web_search_20260318" } else { "web_search_20250305" }
+    if is_newer_claude(model) { "web_search_20260318" } else { "web_search_20250305" }
+}
+
+/// The web fetch tool for the model, from the Claude 4.6 models on; older models search without opening pages.
+fn web_fetch_tool(model: &str) -> Option<&'static str> {
+    is_newer_claude(model).then_some("web_fetch_20260318")
+}
+
+fn is_newer_claude(model: &str) -> bool {
+    is_claude_5(model) || ["claude-opus-4-6", "claude-opus-4-7", "claude-opus-4-8", "claude-sonnet-4-6"].iter().any(|family| model.starts_with(family))
 }
 
 /// The company domain in the model's answer, if it gave one: the first word that is one.
@@ -475,7 +681,7 @@ pub(crate) fn is_public_site(host: &str) -> bool {
 }
 
 /// A host name that can only be a public site: not an IP address, not a local or reserved name.
-fn is_public_name(host: &str) -> bool {
+pub(crate) fn is_public_name(host: &str) -> bool {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
     let local = [".local", ".localhost", ".internal", ".lan", ".home", ".corp", ".test", ".invalid", ".example", ".arpa"]
         .iter()
@@ -509,13 +715,13 @@ async fn check_resolves_publicly(host: &str) -> Result<(), String> {
 
 /// How a download ends: too big is no answer for an icon, but for a page what came so far is enough.
 #[derive(Clone, Copy, PartialEq)]
-enum Limit {
+pub(crate) enum Limit {
     Refuse(usize),
     /// Stops after this many bytes, or once the page's `</head>` has arrived: icon links are in the head.
     PageHead(usize),
 }
 
-async fn fetch(url: &url::Url, limit: Limit) -> Result<Option<(Vec<u8>, url::Url)>, String> {
+pub(crate) async fn fetch(url: &url::Url, limit: Limit) -> Result<Option<(Vec<u8>, url::Url)>, String> {
     let host = url.host_str().filter(|host| is_public_name(host)).ok_or("not a public host")?;
     check_resolves_publicly(host).await?;
     let mut response = HTTP.get(url.clone()).send().await.map_err(|error| error.to_string())?;
@@ -535,7 +741,8 @@ async fn fetch(url: &url::Url, limit: Limit) -> Result<Option<(Vec<u8>, url::Url
     Ok(Some((bytes, final_url)))
 }
 
-async fn site_logo(domain: &str) -> Result<Option<(Vec<u8>, &'static str, String)>, String> {
+/// The best icon on the company's website, and whether it is small: under the size wanted, but kept as a last resort.
+async fn site_logo(domain: &str) -> Result<Option<(FoundLogo, bool)>, String> {
     let home = url::Url::parse(&format!("https://{domain}/")).map_err(|error| error.to_string())?;
     let (page, base) = match fetch(&home, Limit::PageHead(MAX_PAGE_BYTES)).await {
         Ok(Some((bytes, final_url))) => (String::from_utf8_lossy(&bytes).into_owned(), final_url),
@@ -548,30 +755,47 @@ async fn site_logo(domain: &str) -> Result<Option<(Vec<u8>, &'static str, String
             candidates.push(conventional);
         }
     }
+    let mut small: Option<(u32, FoundLogo)> = None;
     for candidate in candidates.into_iter().take(MAX_CANDIDATES) {
         if let Ok(Some((bytes, _))) = fetch(&candidate, Limit::Refuse(MAX_ICON_BYTES)).await {
-            if let (Some((content_type, _)), false) = (image_type(&bytes), too_small(&bytes)) {
-                return Ok(Some((bytes, content_type, base.origin().ascii_serialization())));
+            let Some((content_type, _)) = image_type(&bytes) else { continue };
+            let found = (bytes, content_type, base.origin().ascii_serialization());
+            match png_side(&found.0) {
+                Some(side) if side < MIN_ICON_PIXELS => {
+                    if side >= MIN_SMALL_ICON_PIXELS && small.as_ref().is_none_or(|(best, _)| side > *best) {
+                        small = Some((side, found));
+                    }
+                }
+                _ => return Ok(Some((found, false))),
             }
         }
     }
-    Ok(None)
+    Ok(small.map(|(_, found)| (found, true)))
 }
 
 fn contains_head_end(bytes: &[u8]) -> bool {
     bytes.windows(7).any(|window| window.eq_ignore_ascii_case(b"</head>"))
 }
 
-/// Smallest icon worth using: a 32-pixel favicon is a blur in an avatar. Sizes are read from PNG headers; other
-/// formats are taken as they are.
+/// The icon size wanted: a 32-pixel favicon is a blur in an avatar. Sizes are read from PNG headers; other formats
+/// are taken as they are.
 const MIN_ICON_PIXELS: u32 = 64;
 
-fn too_small(bytes: &[u8]) -> bool {
+/// The smallest site icon kept as a last resort, when neither a larger one nor a known logo is found (Southwest's
+/// largest is 57 pixels).
+const MIN_SMALL_ICON_PIXELS: u32 = 32;
+
+/// A PNG's shorter side, from its header.
+fn png_side(bytes: &[u8]) -> Option<u32> {
     if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") || bytes.len() < 24 {
-        return false;
+        return None;
     }
     let dimension = |at: usize| u32::from_be_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
-    dimension(16).min(dimension(20)) < MIN_ICON_PIXELS
+    Some(dimension(16).min(dimension(20)))
+}
+
+fn too_small(bytes: &[u8]) -> bool {
+    png_side(bytes).is_some_and(|side| side < MIN_ICON_PIXELS)
 }
 
 /// The icons a page links to, best first: apple-touch-icons, then other icons by their stated size. SVG and ICO are
@@ -711,6 +935,8 @@ mod tests {
         assert_eq!(web_search_tool("claude-opus-5-5"), "web_search_20260318");
         assert_eq!(web_search_tool("claude-sonnet-4-6"), "web_search_20260318");
         assert_eq!(web_search_tool("claude-haiku-4-5"), "web_search_20250305");
+        assert_eq!(web_fetch_tool("claude-opus-5-5"), Some("web_fetch_20260318"));
+        assert_eq!(web_fetch_tool("claude-haiku-4-5"), None);
     }
 
     #[test]
@@ -754,4 +980,28 @@ mod tests {
         assert_eq!(attribute_value(r#"<link data-href="x" href='/b.png'"#, "href").as_deref(), Some("/b.png"));
         assert_eq!(attribute_value(r#"<link rel="apple-touch-icon""#, "href"), None);
     }
+    #[test]
+    fn keeps_only_safe_drawings() {
+        let good = r##"<svg viewBox="0 0 10 10"><defs><linearGradient id="g"/></defs><path fill="url(#g)" d="M0 0h10v10z"/><text>Acme</text></svg>"##;
+        assert!(is_safe_svg(good));
+        for bad in [
+            r#"<svg viewBox="0 0 1 1"><script>alert(1)</script></svg>"#,
+            r#"<svg viewBox="0 0 1 1" onload="alert(1)"></svg>"#,
+            r#"<svg viewBox="0 0 1 1"><rect onclick = "x()"/></svg>"#,
+            r#"<svg viewBox="0 0 1 1"><image href="https://example.com/a.png"/></svg>"#,
+            r#"<svg viewBox="0 0 1 1"><a href="https://example.com">x</a></svg>"#,
+            r#"<svg viewBox="0 0 1 1"><rect fill="url(https://example.com/x)"/></svg>"#,
+            r#"<svg viewBox="0 0 1 1"><style>@import "x.css";</style></svg>"#,
+            "<div></div>",
+        ] {
+            assert!(!is_safe_svg(bad), "{bad}");
+        }
+        // Words that merely contain "on", like "content" or a font name, are fine.
+        assert!(is_safe_svg(r#"<svg viewBox="0 0 1 1"><text font-family="Montserrat">Lion</text></svg>"#));
+        let answer = format!("Here you go: {{\"logos\": [{{\"label\": \"Icon\", \"svg\": {}}}, {{\"label\": \"Bad\", \"svg\": \"<svg onload=\\\"x\\\"></svg>\"}}]}}", serde_json::to_string(good).unwrap());
+        let found = drawings_in_answer(&answer);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, "Icon");
+    }
+
 }

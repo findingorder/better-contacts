@@ -161,6 +161,8 @@ button { cursor: pointer; }
 /* The photo covers the initial once it has loaded; until then, and without one, the initial shows. */
 .contact-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; object-fit: cover; opacity: 0; transition: opacity 120ms; }
 .contact-avatar.has-photo img { opacity: 1; }
+/* A photo saved with a transparent background shows what is behind the avatar, not its initial and color. */
+.contact-avatar.has-photo { color: transparent !important; background-color: transparent !important; }
 .contact-avatar-group { display: inline-flex; align-items: center; gap: 6px; }
 .contact-favorite-slot { display: grid; width: 13px; flex: 0 0 auto; place-items: center; }
 .contact-favorite-icon { display: block; color: var(--fo-accent); fill: currentColor; }
@@ -196,7 +198,8 @@ button { cursor: pointer; }
   color: var(--fo-text);
   background: var(--contacts-toolbar-background);
   box-shadow: -10px 0 18px -6px rgb(0 0 0 / 21%);
-  animation: contact-drawer-enter 220ms ease-out both;
+  /* Not "both": a transform left on the drawer would make it the containing block of fixed menus inside it. */
+  animation: contact-drawer-enter 220ms ease-out backwards;
 }
 .better-contacts-layout.fo-theme-dark .contact-drawer { box-shadow: -16px 0 26px -4px rgb(0 0 0 / 50%); }
 @keyframes contact-drawer-enter { from { transform: translateX(100%); } to { transform: translateX(0); } }
@@ -361,7 +364,7 @@ button { cursor: pointer; }
 
 /* Contact actions: right-click menu, delete confirmation, errors, loading */
 .better-contacts-layout { --contacts-danger: #e5534b; }
-.contacts-context-menu { position: fixed; z-index: 1000; min-width: 190px; padding: 4px; border: 1px solid var(--fo-border); border-radius: 6px; background: var(--fo-editor); box-shadow: 0 8px 22px #00000052; }
+.contacts-context-menu { position: fixed; z-index: 1000; min-width: 190px; padding: 4px; border: 1px solid var(--fo-border); border-radius: 6px; background: var(--fo-editor); box-shadow: 0 8px 22px #00000052; font-size: calc(12px * var(--contacts-font-scale)); }
 .contacts-context-menu button { display: grid; width: 100%; grid-template-columns: 22px 1fr; align-items: center; padding: 6px 8px; border: 0; border-radius: 4px; color: var(--fo-text); background: transparent; font-size: calc(12px * var(--contacts-font-scale)); text-align: left; }
 .contacts-context-menu button > span { display: grid; color: var(--fo-muted); place-items: start; }
 .contacts-context-menu button:is(:hover, :focus-visible) { outline: 0; color: var(--fo-text-strong); background: var(--fo-hover); }
@@ -512,6 +515,34 @@ button { cursor: pointer; }
 .photo-finder { display: flex; align-items: center; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--fo-border); color: var(--fo-text); background: var(--fo-tabbar); font-size: calc(12px * var(--contacts-font-scale)); }
 .photo-finder-new { margin-bottom: 14px; padding: 10px 12px; border: 1px solid var(--fo-border); border-radius: 6px; background: var(--fo-sidebar); }
 .photo-finder-preview { width: calc(56px * var(--contacts-font-scale)); height: calc(56px * var(--contacts-font-scale)); flex: 0 0 auto; border: 1px solid var(--fo-border); border-radius: 50%; object-fit: cover; background: var(--fo-editor); }
+.photo-cropper { position: relative; width: calc(150px * var(--contacts-font-scale)); aspect-ratio: 1; flex: 0 0 auto; overflow: hidden; border: 1px solid var(--fo-border); border-radius: 4px; background: #ffffff; touch-action: none; user-select: none; }
+.photo-cropper img { display: block; box-sizing: border-box; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.photo-cropper-box { position: absolute; box-shadow: 0 0 0 9999px rgb(0 0 0 / 55%); outline: 1px solid #ffffff; cursor: move; }
+.photo-cropper-box:focus-visible { outline: 2px solid var(--fo-accent); }
+.photo-cropper-box::before { position: absolute; inset: 0; border: 1px dashed rgb(255 255 255 / 90%); border-radius: 50%; box-shadow: 0 0 0 1px rgb(0 0 0 / 35%); content: ""; pointer-events: none; }
+.photo-cropper-handle { position: absolute; right: -6px; bottom: -6px; width: 12px; height: 12px; border: 1px solid #ffffff; border-radius: 2px; background: var(--fo-accent); cursor: nwse-resize; }
+.photo-transparent { background: repeating-conic-gradient(#c8cbcf 0% 25%, #ffffff 0% 50%) 0 0 / 12px 12px !important; }
+.photo-picker { border-bottom: 1px solid var(--fo-border); background: var(--fo-tabbar); font-size: calc(12px * var(--contacts-font-scale)); }
+.photo-picker .photo-finder { border-bottom: 0; }
+.photo-picker-strip { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 16px; padding: 8px 16px 0; }
+.photo-picker-group { display: grid; gap: 3px; }
+.photo-picker-group-name { color: var(--fo-muted); font-size: 0.9em; }
+.photo-picker-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.photo-picker-notes { display: grid; gap: 2px; padding: 0 16px 8px; color: var(--fo-muted); }
+.photo-choice { --photo-choice-size: calc(44px * var(--contacts-font-scale)); position: relative; display: inline-grid; place-items: center; box-sizing: border-box; width: var(--photo-choice-size); height: var(--photo-choice-size); padding: 0; border: 1px solid var(--fo-border); border-radius: 50%; color: var(--fo-muted); background: #ffffff; font: inherit; }
+.contact-drawer .photo-picker button.photo-choice { padding: 0; border-radius: 50%; }
+.photo-choice img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+.photo-choice[aria-selected="true"] { outline: 2px solid var(--fo-accent); outline-offset: 2px; }
+.photo-choice-badge { position: absolute; right: -4px; bottom: -4px; padding: 0 4px; border-radius: 6px; color: #ffffff; background: var(--fo-accent); font-size: 9px; font-weight: 600; line-height: 14px; }
+.photo-choice-action, .photo-choice-pending { border-style: dashed; background: var(--fo-editor); }
+.contact-drawer .photo-picker button.photo-choice-action { display: inline-grid; align-content: center; gap: 0; color: var(--fo-text-strong); background: var(--fo-editor); font-size: 9px; line-height: 1.1; }
+.contact-drawer .photo-picker button.photo-choice-action:not(:disabled):hover { background: var(--fo-hover); }
+.photo-choice-pending .contacts-spinner { width: 45%; height: 45%; border-width: 2px; }
+.contact-drawer .photo-picker button { cursor: pointer; }
+.contact-drawer .photo-picker button:disabled { cursor: default; }
+.contact-drawer .photo-picker .photo-finder button:not(.photo-finder-link) { padding: 5px 10px; border: 1px solid var(--fo-border); border-radius: 4px; color: var(--fo-text-strong); background: var(--fo-editor); font: inherit; }
+.contact-drawer .photo-picker .photo-finder .photo-finder-use { border-color: var(--fo-accent); background: var(--fo-selection); }
+.photo-finder-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .photo-finder-body { display: grid; min-width: 0; gap: 6px; }
 .photo-finder-origin { color: var(--fo-muted); overflow-wrap: anywhere; }
 .contact-drawer .photo-finder-link { padding: 0; border: 0; color: var(--fo-accent); background: transparent; font: inherit; text-decoration: underline; cursor: pointer; }
@@ -522,5 +553,5 @@ button { cursor: pointer; }
 .contact-drawer .photo-finder button:not(.photo-finder-link):not(:disabled):hover { background: var(--fo-hover); }
 .contact-drawer .photo-finder .photo-finder-use { border-color: var(--fo-accent); background: var(--fo-selection); }
 .contact-drawer .photo-finder .photo-finder-find { display: inline-flex; align-items: center; gap: 6px; }
-.contact-editor .photo-finder-choice { display: flex; align-items: center; gap: 6px; color: var(--fo-text-strong); }
-.contact-editor .photo-finder-choice input { width: auto; }
+.photo-finder-choice { display: flex; align-items: center; gap: 6px; color: var(--fo-text-strong); }
+.photo-finder-choice input { width: auto; margin: 0; }

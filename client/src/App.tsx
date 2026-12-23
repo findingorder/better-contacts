@@ -14,6 +14,7 @@ import { AiSettings } from "./AiSettings";
 import { CardSettings } from "./CardSettings";
 import { PhotoSettings } from "./PhotoSettings";
 import { ContactDrawer } from "./ContactDrawer";
+import { ContactsContext } from "./contactsContext";
 import { FilePicker } from "./FilePicker";
 import { newContact, type CardImport } from "./newContact";
 import { ConfirmDialog, ContextMenu, type ContextMenuItem } from "./ContactMenus";
@@ -171,7 +172,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
   const [cardPickerOpen, setCardPickerOpen] = useState(false);
   const [cardFileDialog, setCardFileDialog] = useState<CardFileDialog>("app");
   const [fontSize, setFontSize] = useState(defaultFontSize);
-  const [photoSources, setPhotoSources] = useState<PhotoSource[]>(["gravatar", "github", "logo", "ai"]);
+  const [photoSources, setPhotoSources] = useState<PhotoSource[]>(["gravatar", "github", "wikipedia", "logo", "ai"]);
   /** Whether this is the desktop app, which opens the file picker's window itself. Unknown until asked. */
   const desktop = useRef<boolean>(undefined);
   const [contactMenu, setContactMenu] = useState<{ x: number; y: number; contact?: Contact }>();
@@ -530,6 +531,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
         cardFileDialog,
         photoLookupGravatar: photoSources.includes("gravatar"),
         photoLookupGitHub: photoSources.includes("github"),
+        photoLookupWikipedia: photoSources.includes("wikipedia"),
         photoLookupLogo: photoSources.includes("logo"),
         photoLookupAi: photoSources.includes("ai"),
       })
@@ -585,11 +587,11 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
       {cardPickerOpen && <FilePicker onClose={() => setCardPickerOpen(false)}
         onPick={(file) => { setCardPickerOpen(false); openNewContactFromCard(file); }}
         onSystemDialog={() => { setCardPickerOpen(false); cardInputRef.current?.click(); }} />}
-      <ContactDrawer contact={isSettings ? undefined : creatingContact ? newContact : selectedContact} cardImport={creatingContact ? cardImport : undefined} avatarColor={selectedContact && avatarColors.get(selectedContact.id)} onUnauthenticated={markUnauthenticated}
+      <ContactsContext.Provider value={contacts}><ContactDrawer contact={isSettings ? undefined : creatingContact ? newContact : selectedContact} cardImport={creatingContact ? cardImport : undefined} avatarColor={selectedContact && avatarColors.get(selectedContact.id)} onUnauthenticated={markUnauthenticated}
         onClose={closeDrawer} onCreated={showAddedContact} onCardScanChange={changeCardScan}
         photoSources={photoSources} onPhotoSaved={(id) => setContacts((current) => current.map((contact) => contact.id === id ? { ...contact, photoVersion: Date.now() } : contact))} onDuplicate={(contact) => void duplicate(contact)} onDelete={requestDelete}
         onFavoriteSaved={(id, favorite) => setContacts((current) => current.map((contact) => contact.id === id ? { ...contact, favorite } : contact))}
-        onSaved={(updated) => setContacts((current) => current.map((contact) => contact.id === updated.id ? { ...contact, ...updated } : contact))} />
+        onSaved={(updated) => setContacts((current) => current.map((contact) => contact.id === updated.id ? { ...contact, ...updated } : contact))} /></ContactsContext.Provider>
     </div>,
   };
 
@@ -1306,10 +1308,10 @@ function SettingsView({ mode, onModeChange, fontSize, onFontSizeChange, accentCo
   </section></div></section>;
 }
 
-const allPhotoSources: readonly PhotoSource[] = ["gravatar", "github", "logo", "ai"];
+const allPhotoSources: readonly PhotoSource[] = ["gravatar", "github", "wikipedia", "logo", "ai"];
 /** The setting each photo source is saved as. */
 const photoSourceSettings = {
-  gravatar: "photoLookupGravatar", github: "photoLookupGitHub", logo: "photoLookupLogo", ai: "photoLookupAi",
+  gravatar: "photoLookupGravatar", github: "photoLookupGitHub", wikipedia: "photoLookupWikipedia", logo: "photoLookupLogo", ai: "photoLookupAi",
 } as const satisfies Record<PhotoSource, keyof UserSettings>;
 
 /** The font size the app was designed at, which every size in its styles is relative to. */

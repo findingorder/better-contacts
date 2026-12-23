@@ -135,7 +135,7 @@ pub async fn save(State(state): State<AppState>, Path(id): Path<String>, Query(q
         .await
         .map_err(|error| error.graph_as("Could not save the contact's photo."))?;
     NO_PHOTO.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(&id);
-    let source = ["gravatar", "github", "logo", "file"].into_iter().find(|name| *name == query.source).unwrap_or("file");
+    let source = ["gravatar", "github", "wikipedia", "web", "logo", "file"].into_iter().find(|name| *name == query.source).unwrap_or("file");
     let domain = if source == "logo" { query.domain.trim().to_lowercase() } else { String::new() };
     record_source(&state, &id, source, &domain).await;
     Ok(StatusCode::NO_CONTENT.into_response())

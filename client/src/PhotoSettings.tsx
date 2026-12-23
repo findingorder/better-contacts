@@ -10,12 +10,16 @@ const sources: { value: PhotoSource; label: string; description: string }[] = [
     description: "The profile picture of a GitHub account that shows exactly this address as its public email. GitHub is sent the address itself.",
   },
   {
+    value: "wikipedia", label: "Wikipedia",
+    description: "The photo on Wikipedia and Wikidata of a notable person with the contact’s name. New contacts only get one when the entry names their company; Find photo offers any match to check. Wikipedia is sent the name and company.",
+  },
+  {
     value: "logo", label: "Company logos",
     description: "When no photo of the person is found, the icon their company publishes on its own website. The site comes from the contact’s business home page or work email address.",
   },
   {
-    value: "ai", label: "Ask the AI model for company websites",
-    description: "When you choose Find photo and the contact has no web address or work email, the AI model chosen under AI model is asked for the company’s website. Only the company name is sent. Each request is billed to your AI account.",
+    value: "ai", label: "Search the web with the AI model",
+    description: "In Find photo, the AI model chosen under AI model searches the web for photos of the person and their company’s logo, looks at what it finds, and offers the ones it judges right, best first. It can also draw a logo, and find a company’s website. It is sent the contact’s name, job title, and company, never their email address. It is sent the company’s website when known. This needs a Claude model, and each search is billed to your AI account.",
   },
 ];
 

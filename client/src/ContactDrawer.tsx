@@ -4,7 +4,7 @@ import { addCardScan, canLookUpPhoto, createContact, deleteContactPhoto, fetchPh
 import type { AvatarColor } from "./avatarPalette";
 import { CardScans, ScanViewer } from "./CardScans";
 import { ContactAvatar } from "./ContactAvatar";
-import { preparedPhoto, toContactPhoto } from "./contactPhoto";
+import { preparedPhoto, toContactPhoto, withSuggestedCrop } from "./contactPhoto";
 import { ConfirmDialog, ContextMenu, type ContextMenuItem } from "./ContactMenus";
 import { FindPhoto, NewContactPhoto } from "./PhotoFinder";
 import { emptyDetails, newContactId, type CardImport } from "./newContact";
@@ -109,7 +109,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
   // Where the shown photo came from, for Find newer logo.
   const [origin, setOrigin] = useState<{ key: string; origin: Partial<PhotoOrigin> }>();
   const [avatarMenu, setAvatarMenu] = useState<{ x: number; y: number }>();
-  const [photoSearch, setPhotoSearch] = useState<{ id: number; key: string; mode: "photo" | "newer-logo" }>();
+  const [photoSearch, setPhotoSearch] = useState<{ id: number; key: string; mode: "photo" | "newer-logo"; initial?: FoundPhoto }>();
   const [photoDelete, setPhotoDelete] = useState<{ key: string; busy: boolean; error?: string }>();
   const [photoFileInput, setPhotoFileInput] = useState<HTMLInputElement | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -202,22 +202,27 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
   const photoCompany = { name: contact.companyName, website: contact.businessHomePage };
   const hasPhoto = photoStatus?.key === photoKey && photoStatus.hasPhoto;
   const shownOrigin = hasPhoto && origin?.key === photoKey ? origin.origin : {};
-  const canFindPhoto = canLookUpPhoto(emailAddresses, photoSources, photoCompany);
+  // The name to search for: first and last name when both are known, since a display name may be "Last, First".
+  const searchName = [contact.givenName?.trim(), contact.surname?.trim()].filter(Boolean).join(" ") || contact.displayName?.trim() || "";
+  const canFindPhoto = canLookUpPhoto(emailAddresses, photoSources, photoCompany, searchName);
   const drawerTitle = isNew ? "New contact" : personName || contact.companyName?.trim() || "Unnamed contact";
   const favorite = pendingFavorite?.id === contact.id ? pendingFavorite.favorite : contact.favorite === true;
   // Each card import gets its own form and draft, so a second card never mixes with the first.
   const editorKey = isNew && cardImport ? `${newContactId}:${cardImport.id}` : contact.id;
 
-  function startPhotoSearch(mode: "photo" | "newer-logo") {
+  function startPhotoSearch(mode: "photo" | "newer-logo", initial?: FoundPhoto) {
     setNotice(undefined);
     // A new id each time, so choosing it again starts a new search.
-    setPhotoSearch((current) => ({ id: (current?.id ?? 0) + 1, key: photoKey, mode }));
+    setPhotoSearch((current) => ({ id: (current?.id ?? 0) + 1, key: photoKey, mode, initial }));
   }
 
   async function applyPhotoFile(file: File) {
     if (!contact) return;
     setNotice(undefined);
     try {
+      // A picture that is not square is shown whole to choose the part to use.
+      const picture = await withSuggestedCrop({ image: file, source: "file", page: "", foundFor: file.name });
+      if (picture.crop) { startPhotoSearch("photo", picture); return; }
       await saveContactPhoto(contact.id, await toContactPhoto(file), { source: "file" });
       onPhotoSaved(contact.id);
     } catch (error) {
@@ -291,8 +296,8 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
       <button type="button" className="contact-drawer-close" aria-label="Close contact details" onClick={closeDrawer}><X size={19} /></button>
     </div>
     {notice?.id === contact.id && <div className="contact-editor-save-status" role="alert">{notice.message}</div>}
-    {photoSearch?.key === photoKey && <FindPhoto key={photoSearch.id} contactId={contact.id} mode={photoSearch.mode} emails={emailAddresses}
-      company={photoCompany} logoDomain={shownOrigin.domain} sources={photoSources} onSaved={() => onPhotoSaved(contact.id)}
+    {photoSearch?.key === photoKey && <FindPhoto key={photoSearch.id} contactId={contact.id} mode={photoSearch.mode} initial={photoSearch.initial} emails={emailAddresses}
+      person={{ name: searchName, jobTitle: contact.jobTitle }} company={photoCompany} logoDomain={shownOrigin.domain} sources={photoSources} onSaved={() => onPhotoSaved(contact.id)}
       onClose={() => setPhotoSearch(undefined)} onUnauthenticated={onUnauthenticated} />}
     {avatarMenu && <ContextMenu x={avatarMenu.x} y={avatarMenu.y} label="Contact photo" items={avatarMenuItems()} onClose={() => setAvatarMenu(undefined)} />}
     {photoDelete?.key === photoKey && <ConfirmDialog title="Delete this contact’s photo?"
@@ -405,6 +410,7 @@ function ContactEditor({ contact, cardImport, changes, saving, canSave, favorite
       <legend className="contact-editor-legend">Contact details</legend>
       {card.state && <ImportedCard state={card.state} onRemove={card.removePage} />}
       {isNew && photoSources.length > 0 && <NewContactPhoto emails={emails.map((email) => email.address ?? "")}
+        person={[values.givenName?.trim(), values.surname?.trim()].filter(Boolean).join(" ") || values.displayName?.trim() || ""}
         company={{ name: values.companyName, website: values.businessHomePage }} sources={photoSources} onChange={setNewPhoto} />}
       {!isNew && <CardScans contactId={contact.id} contactName={details.displayName?.trim() || "this contact"} hasScans={Boolean(contact.cardScanId)} onScansChange={onCardScansChange}
         onUnauthenticated={onUnauthenticated} />}

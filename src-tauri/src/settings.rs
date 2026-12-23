@@ -60,6 +60,8 @@ fn settings_from(candidate: &Value) -> Value {
         // Where a photo is looked up for a contact without one.
         "photoLookupGravatar": flag("photoLookupGravatar", true),
         "photoLookupGitHub": flag("photoLookupGitHub", true),
+        // The photo of a notable person on Wikipedia, found by name and matched by company.
+        "photoLookupWikipedia": flag("photoLookupWikipedia", true),
         // For a contact with a company but no photo of their own: the company's logo, from its website.
         "photoLookupLogo": flag("photoLookupLogo", true),
         // Find photo may ask the AI model for the website of a company the contact has no web address for.

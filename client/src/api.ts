@@ -80,6 +80,7 @@ export interface UserSettings {
   cardFileDialog: CardFileDialog;
   photoLookupGravatar: boolean;
   photoLookupGitHub: boolean;
+  photoLookupWikipedia: boolean;
   photoLookupLogo: boolean;
   photoLookupAi: boolean;
 }
@@ -171,18 +172,49 @@ export function contactPhotoUrl(contactId: string, version = 0) {
  * GitHub, then their company's logo from its website. `ai` lets Find photo ask the AI model for a company's website
  * when the contact has none; it costs the person, so it is never used by the automatic lookup on a new contact.
  */
-export type PhotoSource = "gravatar" | "github" | "logo" | "ai";
+export type PhotoSource = "gravatar" | "github" | "wikipedia" | "logo" | "ai";
 const personSources = ["gravatar", "github"] as const;
 
-export const photoSourceNames: Record<PhotoSource, string> = { gravatar: "Gravatar", github: "GitHub", logo: "the company’s website", ai: "the AI model" };
+export const photoSourceNames: Record<PhotoSource, string> = { gravatar: "Gravatar", github: "GitHub", wikipedia: "Wikipedia", logo: "the company’s website", ai: "the AI model" };
+
+/**
+ * A square to save from a photo, as fractions of its stage: the photo centered in a square a little wider than its
+ * longer side, so a square can take in all of a wide logo, or any part of it.
+ */
+export interface PhotoCrop {
+  x: number;
+  y: number;
+  size: number;
+}
 
 export interface FoundPhoto {
   image: Blob;
-  source: "gravatar" | "github" | "logo";
+  /** Where it was found: "web" by the AI model's web search, "file" a picture the user chose. */
+  source: "gravatar" | "github" | "wikipedia" | "web" | "logo" | "file";
+  /** For a photo found on the web: whether it is of the person or their company's logo. */
+  kind?: "person" | "logo";
+  /** For a photo the AI model looked at: why it chose it. */
+  note?: string;
+  /** The AI model's first choice among those it found. */
+  aiPick?: boolean;
   /** The public page the photo belongs to, to check whose it is. */
   page: string;
-  /** The email address or company domain it was found for. */
+  /** The email address or company domain it was found for, or the file's name. */
   foundFor: string;
+  /** For a photo that is not square: the part to save, which the user can change. */
+  crop?: PhotoCrop;
+  /** For a company logo taken from another contact at the same company: that contact's name. */
+  fromContact?: string;
+  /** For a logo the AI model drew: what the drawing is, such as "Icon". */
+  drawn?: string;
+  /** What shows through a transparent photo: white, or dark for a light logo. */
+  background?: string;
+  /** Whether the image has see-through parts, so it can be saved with them. */
+  hasTransparency?: boolean;
+  /** Save it as a PNG with its see-through parts kept, rather than filled with the background. */
+  transparent?: boolean;
+  /** For an image with no see-through parts: a copy with its plain background taken out, used when transparent. */
+  cutout?: Blob;
 }
 
 /** What a company logo is looked up from. */
@@ -192,30 +224,64 @@ export interface PhotoCompany {
 }
 
 /**
- * The first photo found: for each address, each person source in order; then, for a contact with a company, its
- * logo, from its website or work email domain, or the AI model's answer when `allowAi`.
+ * The first photo found for a new contact, without the AI model, since this runs on its own as the form is filled in:
+ * Gravatar or GitHub, then Wikipedia when the entry names the company, then the company's logo (a coworker's saved
+ * one first). Find photo instead gathers every choice from every source.
  */
 export async function findContactPhoto(emails: readonly string[], sources: readonly PhotoSource[], options: {
   company?: PhotoCompany;
-  allowAi?: boolean;
+  /** The person's full name, for Wikipedia. */
+  person?: string;
+  /** Other contacts at the same company, whose saved company logo is tried before looking it up anywhere else. */
+  colleagues?: readonly Contact[];
   signal?: AbortSignal;
 } = {}): Promise<FoundPhoto | null> {
-  const { company, allowAi = false, signal } = options;
-  const addresses = [...new Set(emails.map((email) => email.trim().toLowerCase()).filter((email) => email.includes("@")))];
-  const people = personSources.filter((source) => sources.includes(source));
-  if (people.length) {
-    for (const email of addresses) {
-      const response = await fetch(`/api/photos/lookup?${new URLSearchParams({ email, sources: people.join(",") })}`, { signal });
-      if (!response.ok) continue;
-      const source = response.headers.get("X-Photo-Source");
-      if (source !== "gravatar" && source !== "github") continue;
-      return { image: await response.blob(), source, page: response.headers.get("X-Photo-Page") ?? "", foundFor: email };
-    }
+  const { company, person, colleagues = [], signal } = options;
+  const [ownPhoto] = await lookUpPeople(emails, sources, signal);
+  if (ownPhoto) return ownPhoto;
+  if (sources.includes("wikipedia") && person) {
+    const notable = await lookUpWikipedia(person, company?.name ?? "", true, signal);
+    if (notable) return notable;
   }
-  const companyName = company?.name?.trim();
-  if (!sources.includes("logo") || !companyName) return null;
-  const query = new URLSearchParams({ domains: [company?.website ?? "", ...addresses].filter(Boolean).join(","), company: companyName });
-  if (allowAi && sources.includes("ai")) query.set("ai", "1");
+  if (!sources.includes("logo") || !company?.name?.trim()) return null;
+  return await colleagueLogo(colleagues, signal) ?? await lookUpLogo(company, emails, false, signal);
+}
+
+/** The photos found for the contact's email addresses on Gravatar and GitHub: one per address at most. */
+export async function lookUpPeople(emails: readonly string[], sources: readonly PhotoSource[], signal?: AbortSignal): Promise<FoundPhoto[]> {
+  const people = personSources.filter((source) => sources.includes(source));
+  const addresses = [...new Set(emails.map((email) => email.trim().toLowerCase()).filter((email) => email.includes("@")))];
+  if (!people.length) return [];
+  const found = await Promise.all(addresses.map(async (email): Promise<FoundPhoto | null> => {
+    const response = await fetch(`/api/photos/lookup?${new URLSearchParams({ email, sources: people.join(",") })}`, { signal });
+    if (!response.ok) return null;
+    const source = response.headers.get("X-Photo-Source");
+    if (source !== "gravatar" && source !== "github") return null;
+    return { image: await response.blob(), source, page: response.headers.get("X-Photo-Page") ?? "", foundFor: email };
+  }));
+  return found.filter((photo): photo is FoundPhoto => photo !== null);
+}
+
+/**
+ * The photo of a notable person with this name on Wikipedia. `strict` takes only a person whose entry names the
+ * company; otherwise the only person with the name will do, for the user to check against the article.
+ */
+export async function lookUpWikipedia(name: string, company: string, strict: boolean, signal?: AbortSignal): Promise<FoundPhoto | null> {
+  if (name.trim().split(/\s+/).length < 2) return null;
+  const query = new URLSearchParams({ name, company });
+  if (strict) query.set("strict", "1");
+  const response = await fetch(`/api/photos/notable?${query}`, { signal });
+  if (!response.ok) return null;
+  return { image: await response.blob(), source: "wikipedia", page: response.headers.get("X-Photo-Page") ?? "", foundFor: name };
+}
+
+/** The company's logo from its website, the built-in company list, or a local update, or with `allowAi` the AI model. */
+export async function lookUpLogo(company: PhotoCompany, emails: readonly string[], allowAi: boolean, signal?: AbortSignal): Promise<FoundPhoto | null> {
+  const companyName = company.name?.trim();
+  if (!companyName) return null;
+  const addresses = emails.map((email) => email.trim().toLowerCase()).filter((email) => email.includes("@"));
+  const query = new URLSearchParams({ domains: [company.website ?? "", ...addresses].filter(Boolean).join(","), company: companyName });
+  if (allowAi) query.set("ai", "1");
   const response = await fetch(`/api/photos/logo?${query}`, { signal });
   if (!response.ok) return null;
   return {
@@ -224,21 +290,129 @@ export async function findContactPhoto(emails: readonly string[], sources: reado
   };
 }
 
+/**
+ * The AI model's search of the web for a photo of the person or their company's logo: every image it found and then
+ * judged to be right, best first. Needs a Claude model.
+ */
+export async function searchWeb(kind: "person" | "logo", about: { name?: string; company?: string; title?: string; domain?: string },
+  signal?: AbortSignal): Promise<FoundPhoto[]> {
+  const query = new URLSearchParams({ kind, name: about.name ?? "", company: about.company ?? "", title: about.title ?? "", domain: about.domain ?? "" });
+  const response = await fetch(`/api/photos/web?${query}`, { signal });
+  if (response.status === 404) return [];
+  if (!response.ok) throw new Error(await serverMessage(response, "The web search did not work. Try again."));
+  const body = await response.json() as { photos?: Array<{ image: string; type: string; page: string; reason?: string }>; for?: string };
+  return (body.photos ?? []).map((photo, index) => ({
+    image: new Blob([Uint8Array.from(atob(photo.image), (char) => char.charCodeAt(0))], { type: photo.type }),
+    source: "web", kind, page: photo.page, foundFor: body.for ?? "", note: photo.reason || undefined, aiPick: index === 0,
+  }));
+}
+
+/** A company's name reduced for comparing: case, punctuation, a leading "The" and legal forms such as "Inc." ignored. */
+export function companyKey(name: string | null | undefined) {
+  const words = (name ?? "").toLowerCase().replace(/\./g, "").replace(/[^\p{L}\p{N}&]+/gu, " ").trim().split(" ").filter(Boolean);
+  if (words[0] === "the") words.shift();
+  const legal = new Set(["inc", "incorporated", "corp", "corporation", "co", "company", "ltd", "limited", "plc", "llc", "llp", "lp", "sa", "ag", "nv", "se", "gmbh", "bv", "pty", "group", "holdings"]);
+  while (words.length > 1 && legal.has(words[words.length - 1])) words.pop();
+  return words.join(" ");
+}
+
+/** Other contacts at the same company as this one, most recently given a photo first. */
+export function colleaguesOf(contacts: readonly Contact[], companyName: string | null | undefined, exceptId?: string) {
+  const key = companyKey(companyName);
+  if (!key) return [];
+  return contacts.filter((contact) => contact.id !== exceptId && companyKey(contact.companyName) === key)
+    .sort((a, b) => (b.photoVersion ?? 0) - (a.photoVersion ?? 0));
+}
+
+/**
+ * The company logo saved on another contact at the same company. Only a photo saved here as a company logo is taken:
+ * any other photo may be that person's own face.
+ */
+export async function colleagueLogo(colleagues: readonly Contact[], signal?: AbortSignal): Promise<FoundPhoto | null> {
+  const candidates = colleagues.slice(0, 12);
+  const origins = await Promise.all(candidates.map((contact) => fetchPhotoOrigin(contact.id, signal).catch(() => ({}) as Partial<PhotoOrigin>)));
+  for (const [index, origin] of origins.entries()) {
+    if (origin.source !== "logo" || !origin.domain) continue;
+    const contact = candidates[index];
+    const response = await fetch(contactPhotoUrl(contact.id, contact.photoVersion), { signal });
+    if (!response.ok) continue;
+    const name = contact.displayName?.trim() || [contact.givenName, contact.surname].filter(Boolean).join(" ") || "another contact";
+    return { image: await response.blob(), source: "logo", page: "", foundFor: origin.domain, fromContact: name };
+  }
+  return null;
+}
+
+/** Logos the AI model drew from what it found on the web, as PNG photos to choose from, and the company's domain. */
+export async function drawLogos(company: string, domain: string, signal?: AbortSignal): Promise<FoundPhoto[]> {
+  const response = await fetch(`/api/photos/drawn-logos?${new URLSearchParams({ company, domain })}`, { signal });
+  if (!response.ok) throw new Error(await serverMessage(response, "The AI model could not draw the logo. Try again."));
+  const body = await response.json() as { logos?: Array<{ label?: string; svg?: string }>; domain?: string };
+  const photos: FoundPhoto[] = [];
+  for (const logo of body.logos ?? []) {
+    if (!logo.svg) continue;
+    try {
+      photos.push({ image: await svgToPng(logo.svg), source: "logo", page: "", foundFor: body.domain || company, drawn: logo.label || "Logo" });
+    } catch {
+      // A drawing that does not render is left out.
+    }
+  }
+  return photos;
+}
+
+/** A drawing rendered as a PNG, 1024 pixels on its longer side, so it can be cropped and saved like any image. */
+async function svgToPng(svg: string): Promise<Blob> {
+  const source = svg.includes("xmlns=") ? svg : svg.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"');
+  // Parsed as data, never run; shown only as an image, where SVG cannot run scripts.
+  const root = new DOMParser().parseFromString(source, "image/svg+xml").documentElement;
+  if (root.nodeName !== "svg") throw new Error("Not an SVG drawing.");
+  const box = root.getAttribute("viewBox")?.split(/[\s,]+/).map(Number);
+  const naturalWidth = box?.[2] || parseFloat(root.getAttribute("width") ?? "") || 512;
+  const naturalHeight = box?.[3] || parseFloat(root.getAttribute("height") ?? "") || 512;
+  const scale = 1024 / Math.max(naturalWidth, naturalHeight);
+  const width = Math.max(1, Math.round(naturalWidth * scale));
+  const height = Math.max(1, Math.round(naturalHeight * scale));
+  root.setAttribute("width", String(width));
+  root.setAttribute("height", String(height));
+  const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(root)], { type: "image/svg+xml" }));
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Could not draw the logo.");
+    context.drawImage(image, 0, 0, width, height);
+    const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (!png) throw new Error("Could not draw the logo.");
+    return png;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 /** Whether there is anything to look a photo up from. */
-export function canLookUpPhoto(emails: readonly string[], sources: readonly PhotoSource[], company?: PhotoCompany) {
+export function canLookUpPhoto(emails: readonly string[], sources: readonly PhotoSource[], company?: PhotoCompany, person?: string) {
   const hasPersonSource = personSources.some((source) => sources.includes(source));
-  return (hasPersonSource && emails.some((email) => email.includes("@"))) || (sources.includes("logo") && Boolean(company?.name?.trim()));
+  const hasName = (person?.trim().split(/\s+/).length ?? 0) >= 2;
+  return (hasPersonSource && emails.some((email) => email.includes("@"))) || (sources.includes("logo") && Boolean(company?.name?.trim()))
+    || (hasName && (sources.includes("wikipedia") || sources.includes("ai")));
 }
 
 /** Where a saved photo came from: recorded with it, so a company logo can later be updated with Find newer logo. */
 export interface PhotoOrigin {
-  source: "gravatar" | "github" | "logo" | "file";
+  source: "gravatar" | "github" | "wikipedia" | "web" | "logo" | "file";
   /** For a logo, the company domain it is the logo of. */
   domain?: string;
 }
 
 export function photoOrigin(photo: FoundPhoto): PhotoOrigin {
-  return photo.source === "logo" ? { source: "logo", domain: photo.foundFor } : { source: photo.source };
+  const isLogo = photo.source === "logo" || (photo.source === "web" && photo.kind === "logo");
+  if (!isLogo) return { source: photo.source };
+  // A drawn logo may be for a company whose website is not known; then there is no domain to record.
+  const isDomain = /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(photo.foundFor);
+  return { source: "logo", domain: isDomain ? photo.foundFor : undefined };
 }
 
 export async function saveContactPhoto(contactId: string, image: Blob, origin: PhotoOrigin): Promise<void> {
@@ -261,7 +435,7 @@ export async function fetchPhotoOrigin(contactId: string, signal?: AbortSignal):
   const response = await fetch(`/api/contacts/${encodeURIComponent(contactId)}/photo/source`, { signal });
   if (!response.ok) return {};
   const body = await response.json() as { source?: unknown; domain?: unknown };
-  const source = ["gravatar", "github", "logo", "file"].find((name) => name === body.source) as PhotoOrigin["source"] | undefined;
+  const source = ["gravatar", "github", "wikipedia", "web", "logo", "file"].find((name) => name === body.source) as PhotoOrigin["source"] | undefined;
   return { source, domain: typeof body.domain === "string" && body.domain ? body.domain : undefined };
 }
 
