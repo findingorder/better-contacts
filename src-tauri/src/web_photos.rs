@@ -29,7 +29,8 @@ their company, then with their job title, and try other queries if those find no
 conference speaker pages, news articles and interviews, university and research pages, patent or paper author pages, \
 Wikipedia), and collect the addresses of photos that are clearly of this person: a portrait or headshot on a page that \
 names them and matches their company or role. Give the direct address of each image file (PNG, JPEG or WebP), not of a page. Never use images from LinkedIn, \
-Facebook, Instagram, X, TikTok or Pinterest. Reply with only JSON: {\"candidates\": [{\"image\": \"https://...\", \
+Facebook, Instagram, X, TikTok or Pinterest. Work quickly, since someone is waiting: make your searches together in one turn, then open the two or three most \
+likely pages together, and stop as soon as you have two good images. Reply with only JSON: {\"candidates\": [{\"image\": \"https://...\", \
 \"page\": \"https://...\"}]}, best first, at most 4. If you find none, reply {\"candidates\": []}.";
 
 const FIND_LOGO: &str = "You find a company's current official logo for a contact card, searching the web as a careful \
@@ -37,7 +38,8 @@ person would. Search for the company's logo and brand pages, open the likely pag
 or brand page, Wikipedia or Wikimedia Commons), and collect the addresses of the current logo as an image file (PNG, \
 JPEG or WebP, not SVG). Prefer the icon or symbol on its own when the company has one, and a large version. Give the \
 direct address of each image file, not of a page. Never use images from LinkedIn, Facebook, Instagram, X, TikTok or \
-Pinterest. Reply with only JSON: {\"candidates\": [{\"image\": \"https://...\", \"page\": \"https://...\"}]}, best \
+Pinterest. Work quickly, since someone is waiting: make your searches together in one turn, then open the two or three most \
+likely pages together, and stop as soon as you have two good images. Reply with only JSON: {\"candidates\": [{\"image\": \"https://...\", \"page\": \"https://...\"}]}, best \
 first, at most 4. If you find none, reply {\"candidates\": []}.";
 
 const JUDGE_PERSON: &str = "You check photos found on the web for a contact card. Keep only the images that are clearly \
@@ -100,23 +102,31 @@ pub async fn web_photo(State(state): State<AppState>, Query(query): Query<WebQue
     }
     let known = known.join("\n");
 
+    let started = std::time::Instant::now();
     let answer = ask(&state, &Ask {
         instructions: if person { FIND_PERSON } else { FIND_LOGO },
-        question: &known, pictures: &[], searches: if person { 6 } else { 4 }, fetches: if person { 6 } else { 4 }, max_tokens: 6000,
+        question: &known, pictures: &[], searches: 3, fetches: 3, max_tokens: 6000,
     }).await?;
+    let searched = started.elapsed();
+    // The images are downloaded all at once, and kept in the model's order.
+    let downloads: Vec<_> = candidates_in_answer(&answer).into_iter().map(|candidate| tokio::spawn(async move {
+        (fetch(&candidate.image, Limit::Refuse(MAX_ICON_BYTES)).await, candidate.page)
+    })).collect();
     let mut pictures = Vec::new();
     let mut pages = Vec::new();
-    for candidate in candidates_in_answer(&answer) {
-        let Ok(Some((bytes, _))) = fetch(&candidate.image, Limit::Refuse(MAX_ICON_BYTES)).await else { continue };
+    for download in downloads {
+        let Ok((Ok(Some((bytes, _))), page)) = download.await else { continue };
         let Some((media_type, _)) = image_type(&bytes) else { continue };
         if png_side(&bytes).is_some_and(|side| side < 64) {
             continue;
         }
         pictures.push(Picture { bytes, media_type });
-        pages.push(candidate.page);
+        pages.push(page);
     }
+    let downloaded = started.elapsed();
     let not_found = ApiError::Failed(StatusCode::NOT_FOUND, if person { "No photo of this person was found on the web." } else { "No logo was found on the web." });
     if pictures.is_empty() {
+        eprintln!("Web {} search: {:.1} s searching, no images to download", if person { "photo" } else { "logo" }, searched.as_secs_f32());
         return Err(not_found);
     }
     let sources = pages.iter().enumerate().map(|(index, page)| format!("Image {} is from {page}", index + 1)).collect::<Vec<_>>().join("\n");
@@ -125,6 +135,11 @@ pub async fn web_photo(State(state): State<AppState>, Query(query): Query<WebQue
         question: &format!("{known}\n\n{sources}"), pictures: &pictures, searches: 0, fetches: 0, max_tokens: 2000,
     }).await?;
     let kept = verdict_in_answer(&verdict, pictures.len());
+    eprintln!(
+        "Web {} search: {:.1} s searching, {:.1} s downloading {} images, {:.1} s judging; {} kept",
+        if person { "photo" } else { "logo" }, searched.as_secs_f32(), (downloaded - searched).as_secs_f32(), pictures.len(),
+        (started.elapsed() - downloaded).as_secs_f32(), kept.len(),
+    );
     if kept.is_empty() {
         return Err(not_found);
     }
