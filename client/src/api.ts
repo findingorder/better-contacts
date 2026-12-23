@@ -15,6 +15,8 @@ export interface Contact {
   cardScanId?: string | null;
   /** Changed when a photo is saved here, so avatars load the new one instead of the one the window kept. */
   photoVersion?: number;
+  /** When Outlook last changed the contact, saving a photo included: tells a new photo from the one the window kept. */
+  lastModifiedDateTime?: string | null;
 }
 
 export interface ContactEmailAddress {
@@ -163,8 +165,13 @@ export function cardScanUrl(contactId: string, scanId: string) {
   return `${cardScansPath(contactId)}/${encodeURIComponent(scanId)}`;
 }
 
-export function contactPhotoUrl(contactId: string, version = 0) {
-  return `/api/contacts/${encodeURIComponent(contactId)}/photo?v=${version}`;
+/**
+ * Where the contact's photo loads from. The address changes when the photo does, so the window shows the new one rather
+ * than one it kept: on a photo saved here, and on any change Outlook records, which survives reloading the page.
+ */
+export function contactPhotoUrl(contact: Pick<Contact, "id" | "photoVersion" | "lastModifiedDateTime">) {
+  const version = contact.photoVersion ?? contact.lastModifiedDateTime ?? "0";
+  return `/api/contacts/${encodeURIComponent(contact.id)}/photo?v=${encodeURIComponent(String(version))}`;
 }
 
 /**
@@ -338,7 +345,7 @@ export async function colleagueLogo(colleagues: readonly Contact[], signal?: Abo
   for (const [index, origin] of origins.entries()) {
     if (origin.source !== "logo" || !origin.domain) continue;
     const contact = candidates[index];
-    const response = await fetch(contactPhotoUrl(contact.id, contact.photoVersion), { signal });
+    const response = await fetch(contactPhotoUrl(contact), { signal });
     if (!response.ok) continue;
     const name = contact.displayName?.trim() || [contact.givenName, contact.surname].filter(Boolean).join(" ") || "another contact";
     return { image: await response.blob(), source: "logo", page: "", foundFor: origin.domain, fromContact: name };

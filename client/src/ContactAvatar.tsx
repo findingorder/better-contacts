@@ -13,7 +13,7 @@ export function ContactAvatar({ contact, color, onPhotoStatus }: {
   onPhotoStatus?: (hasPhoto: boolean) => void;
 }) {
   const initial = avatarInitial(contact);
-  const url = contactPhotoUrl(contact.id, contact.photoVersion);
+  const url = contactPhotoUrl(contact);
   const [photo, setPhoto] = useState<{ url: string; loaded: boolean }>();
   const known = photo?.url === url ? photo : undefined;
 

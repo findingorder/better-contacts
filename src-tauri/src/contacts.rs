@@ -49,7 +49,7 @@ async fn list_with(state: &AppState, extension_filter: &str) -> ApiResult {
     let expand = urlencoding::encode(&format!("extensions($filter={extension_filter})")).into_owned();
     let mut next = Some(format!(
         "/me/contacts?$top=200&$select=id,displayName,givenName,surname,companyName,jobTitle,businessHomePage,emailAddresses,\
-         businessPhones,homePhones,mobilePhone&$orderby=displayName&$expand={expand}"
+         businessPhones,homePhones,mobilePhone,lastModifiedDateTime&$orderby=displayName&$expand={expand}"
     ));
     let mut contacts = Vec::new();
     while let Some(path) = next.take() {

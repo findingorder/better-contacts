@@ -51,12 +51,15 @@ fn no_photo_known(id: &str) -> bool {
     known.contains_key(id)
 }
 
-/// The page asks with a `v` that changes when a photo is saved; the window may keep each answer for an hour.
+/// The page asks with a `v` that changes when a photo is saved (the contact's last-modified time, which saving a photo
+/// changes); the window may keep each photo for an hour.
 const CACHE: &str = "private, max-age=3600";
 
 pub async fn photo(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     let path = photo_path(&id)?;
-    let not_found = || ([(header::CACHE_CONTROL, CACHE)], StatusCode::NOT_FOUND).into_response();
+    // Not kept by the window: a photo saved since must show on the next load. Asking again is cheap, since this server
+    // remembers which contacts have none.
+    let not_found = || ([(header::CACHE_CONTROL, "no-cache")], StatusCode::NOT_FOUND).into_response();
     if no_photo_known(&id) {
         return Ok(not_found());
     }
