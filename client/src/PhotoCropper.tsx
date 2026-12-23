@@ -13,12 +13,14 @@ function clamped(crop: PhotoCrop): PhotoCrop {
  * The whole photo, with a square to save from it: drag the square to move it, drag its corner to resize it, or use the
  * arrow keys and + and − with it focused. The dashed circle is what the round avatar shows.
  */
-export function PhotoCropper({ url, crop, background, transparent, onChange }: {
+export function PhotoCropper({ url, crop, background, transparent, staged, onChange }: {
   url: string;
   crop: PhotoCrop;
   background?: string;
   /** Shows a checkerboard where the photo is see-through, as it will be saved. */
   transparent?: boolean;
+  /** The image is already the whole stage, with the room around the photo filled. */
+  staged?: boolean;
   onChange: (crop: PhotoCrop) => void;
 }) {
   const stageRef = useRef<HTMLDivElement>(null);
@@ -50,7 +52,7 @@ export function PhotoCropper({ url, crop, background, transparent, onChange }: {
 
   return <div className={transparent ? "photo-cropper photo-transparent" : "photo-cropper"} ref={stageRef}
     style={transparent ? undefined : { background }}>
-    <img src={url} alt="" draggable={false} style={{ padding: `${(stageMargin / (1 + 2 * stageMargin)) * 100}%` }} />
+    <img src={url} alt="" draggable={false} style={{ padding: staged ? 0 : `${(stageMargin / (1 + 2 * stageMargin)) * 100}%` }} />
     <div className="photo-cropper-box" tabIndex={0} role="group"
       aria-label="Part of the photo to use. Arrow keys move it; plus and minus resize it."
       style={{ left: `${crop.x * 100}%`, top: `${crop.y * 100}%`, width: `${crop.size * 100}%`, height: `${crop.size * 100}%` }}

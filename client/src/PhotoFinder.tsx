@@ -1,13 +1,13 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ImageUp, Search, Sparkles } from "lucide-react";
 import { colleagueLogo, colleaguesOf, drawLogos, findContactPhoto, findNewerLogo, lookUpLogo, lookUpPeople, lookUpWikipedia, openPhotoSource, photoOrigin, photoSourceNames, saveContactPhoto, searchWeb, type FoundPhoto, type PhotoCompany, type PhotoSource } from "./api";
-import { fittedCrop, preparedPhoto, shownImage, withSuggestedCrop, withTransparentBackground } from "./contactPhoto";
+import { fittedCrop, preparedPhoto, previewImage, shownImage, withExtendedBackground, withSuggestedCrop, withTransparentBackground } from "./contactPhoto";
 import { PhotoCropper } from "./PhotoCropper";
 import { ContactsContext } from "./contactsContext";
 
 /** A found photo with an address to show it at, released when it is no longer shown. */
 function usePhotoUrl(photo: FoundPhoto | undefined) {
-  const image = photo && shownImage(photo);
+  const image = photo && previewImage(photo);
   const url = useMemo(() => image && URL.createObjectURL(image), [image]);
   useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
   return url;
@@ -38,6 +38,7 @@ function PhotoOrigin({ photo }: { photo: FoundPhoto }) {
 function PhotoPreview({ photo, url, onCrop }: { photo: FoundPhoto; url: string; onCrop: (photo: FoundPhoto) => void }) {
   if (photo.crop) {
     return <PhotoCropper url={url} crop={photo.crop} background={photo.background} transparent={photo.transparent}
+      staged={photo.extend && photo.extended !== undefined}
       onChange={(crop) => onCrop({ ...photo, crop })} />;
   }
   return <img className={photo.transparent ? "photo-finder-preview photo-transparent" : "photo-finder-preview"} src={url}
@@ -66,6 +67,7 @@ function FitButton({ photo, disabled, onChange }: { photo: FoundPhoto; disabled?
 function PhotoTools({ photo, disabled, onChange }: { photo: FoundPhoto; disabled?: boolean; onChange: (photo: FoundPhoto) => void }) {
   return <div className="photo-finder-tools">
     <TransparentChoice photo={photo} disabled={disabled} onChange={onChange} />
+    <ExtendChoice photo={photo} disabled={disabled} onChange={onChange} />
     <FitButton photo={photo} disabled={disabled} onChange={onChange} />
   </div>;
 }
@@ -94,6 +96,33 @@ function TransparentChoice({ photo, disabled, onChange }: { photo: FoundPhoto; d
       onChange={(event) => void choose(event.target.checked)} /> Transparent background
     {working && <span className="photo-finder-origin"> Taking out the background…</span>}
     {failed && <span className="photo-finder-error" role="alert"> Could not take out the background.</span>}
+  </label>;
+}
+
+/**
+ * Save the photo with its background carried out to the edges of the circle, filling the room around it and any
+ * blank bars along its edges, rather than a plain white or black fill.
+ */
+function ExtendChoice({ photo, disabled, onChange }: { photo: FoundPhoto; disabled?: boolean; onChange: (photo: FoundPhoto) => void }) {
+  const [working, setWorking] = useState(false);
+  const [failed, setFailed] = useState(false);
+  async function choose(extend: boolean) {
+    setFailed(false);
+    if (!extend) { onChange({ ...photo, extend: false }); return; }
+    setWorking(true);
+    try {
+      onChange(await withExtendedBackground(photo));
+    } catch {
+      setFailed(true);
+    } finally {
+      setWorking(false);
+    }
+  }
+  return <label className="photo-finder-choice" title="Fill empty space at the edges of the circle by carrying the background outward">
+    <input type="checkbox" checked={photo.extend === true} disabled={disabled || working}
+      onChange={(event) => void choose(event.target.checked)} /> Extend background
+    {working && <span className="photo-finder-origin"> Extending the background…</span>}
+    {failed && <span className="photo-finder-error" role="alert"> Could not extend the background.</span>}
   </label>;
 }
 
@@ -450,7 +479,7 @@ export function NewContactPhoto({ emails, person, company, sources, onChange }: 
   const [found, setFound] = useState<{ key: string; photo: FoundPhoto | null }>();
   const [declined, setDeclined] = useState<FoundPhoto>();
   // The crop and background chosen for the photo found.
-  const [edited, setEdited] = useState<{ photo: FoundPhoto; changes: Pick<FoundPhoto, "crop" | "transparent" | "cutout"> }>();
+  const [edited, setEdited] = useState<{ photo: FoundPhoto; changes: Pick<FoundPhoto, "crop" | "transparent" | "cutout" | "extend" | "extended"> }>();
   const addresses = emails.map((email) => email.trim().toLowerCase()).filter((email) => email.includes("@")).join(",");
   const companyKey = [company.name?.trim() ?? "", company.website?.trim() ?? ""].join(",");
   const lookFor = addresses || company.name?.trim() ? `${sources.join(",")}|${addresses}|${companyKey}|${person.trim()}` : "";
@@ -475,7 +504,7 @@ export function NewContactPhoto({ emails, person, company, sources, onChange }: 
   const use = photo !== undefined && declined !== photo;
   const changes = photo && edited?.photo === photo ? edited.changes : undefined;
   const chosen = useMemo(() => photo && (changes ? { ...photo, ...changes } : photo), [photo, changes]);
-  const edit = (next: FoundPhoto) => { if (photo) setEdited({ photo, changes: { crop: next.crop, transparent: next.transparent, cutout: next.cutout } }); };
+  const edit = (next: FoundPhoto) => { if (photo) setEdited({ photo, changes: { crop: next.crop, transparent: next.transparent, cutout: next.cutout, extend: next.extend, extended: next.extended } }); };
   useEffect(() => { onChange(use ? chosen : undefined); }, [onChange, chosen, use]);
   const url = usePhotoUrl(chosen);
 

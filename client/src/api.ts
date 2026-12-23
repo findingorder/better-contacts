@@ -215,6 +215,10 @@ export interface FoundPhoto {
   transparent?: boolean;
   /** For an image with no see-through parts: a copy with its plain background taken out, used when transparent. */
   cutout?: Blob;
+  /** Saved with its background carried out to the edges of the circle, instead of a plain fill. */
+  extend?: boolean;
+  /** For `extend`: the photo's whole stage, with the room around it, and any blank bars along its edges, filled. */
+  extended?: Blob;
 }
 
 /** What a company logo is looked up from. */

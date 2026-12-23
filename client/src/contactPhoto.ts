@@ -2,7 +2,13 @@ import type { FoundPhoto, PhotoCrop } from "./api";
 
 /** A found photo ready to save: the part the user chose, or else a person's photo cropped and a logo fitted whole. */
 export function preparedPhoto(photo: FoundPhoto) {
+  if (photo.extend && photo.extended) return toContactPhoto(photo.extended, "cover", photo.crop, undefined, false, true);
   return toContactPhoto(shownImage(photo), photo.source === "logo" ? "contain" : "cover", photo.crop, photo.background, photo.transparent);
+}
+
+/** The image to show while editing: the filled stage when the background is extended. */
+export function previewImage(photo: FoundPhoto) {
+  return photo.extend && photo.extended ? photo.extended : shownImage(photo);
 }
 
 /** The image as it will be saved: with its background taken out when it is to be transparent and had none. */
@@ -12,8 +18,148 @@ export function shownImage(photo: FoundPhoto) {
 
 /** The photo set to save with a transparent background, taking out a plain background first if it has no see-through parts. */
 export async function withTransparentBackground(photo: FoundPhoto): Promise<FoundPhoto> {
-  if (photo.hasTransparency || photo.cutout) return { ...photo, transparent: true };
-  return { ...photo, transparent: true, cutout: await withoutBackground(photo.image) };
+  if (photo.hasTransparency || photo.cutout) return { ...photo, transparent: true, extend: false };
+  return { ...photo, transparent: true, extend: false, cutout: await withoutBackground(photo.image) };
+}
+
+/**
+ * The photo set to save with its background extended to the edges of the circle. A photo with no crop gets one: the
+ * photo itself when square, else its whole stage, so there is room to fill.
+ */
+export async function withExtendedBackground(photo: FoundPhoto): Promise<FoundPhoto> {
+  const extended = photo.extended ?? await extendedStage(photo.image, photo.background);
+  let crop = photo.crop;
+  if (!crop) {
+    const bitmap = await createImageBitmap(photo.image);
+    const square = bitmap.width === bitmap.height && photo.source !== "logo";
+    bitmap.close();
+    const margin = stageMargin / (1 + 2 * stageMargin);
+    crop = square ? { x: margin, y: margin, size: 1 - 2 * margin } : { x: 0, y: 0, size: 1 };
+  }
+  return { ...photo, crop, extend: true, transparent: false, extended };
+}
+
+/** The most pixels on a side of an extended stage: plenty for a 360-pixel avatar cropped from part of it. */
+const maxStagePixels = 1600;
+
+/**
+ * The image's whole stage, as a JPEG, with the room around the image filled by a blurred, mirrored repetition of the
+ * bands along its edges, so it reads as more of its background. Blank bars along an edge (white, black, or see-through, straight across like letterboxing)
+ * are filled the same way. Plain margins around a logo are left as they are, since carrying them out just repeats them.
+ */
+async function extendedStage(image: Blob, background?: string): Promise<Blob> {
+  const bitmap = await createImageBitmap(image);
+  try {
+    const scale = Math.min(1, maxStagePixels / stageSide(bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const stage = Math.round(stageSide(width, height));
+    const source = document.createElement("canvas");
+    source.width = width;
+    source.height = height;
+    const sourceContext = source.getContext("2d", { willReadFrequently: true });
+    if (!sourceContext) throw new Error("Could not prepare the photo.");
+    sourceContext.fillStyle = background ?? "#ffffff";
+    sourceContext.fillRect(0, 0, width, height);
+    sourceContext.drawImage(bitmap, 0, 0, width, height);
+    // Bars are found on the image as it is, so see-through ones count as blank.
+    const bars = blankBars(bitmap, width, height);
+    const content = { x: bars.left, y: bars.top, width: width - bars.left - bars.right, height: height - bars.top - bars.bottom };
+
+    const canvas = document.createElement("canvas");
+    canvas.width = stage;
+    canvas.height = stage;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Could not prepare the photo.");
+    const left = Math.round((stage - width) / 2) + content.x;
+    const top = Math.round((stage - height) / 2) + content.y;
+    // A band along each edge, repeated outward and mirrored so the repeats meet seamlessly, and each corner's block
+    // likewise into its corner: more of the background, not more of what is in the middle of the picture.
+    const { x, y, width: w, height: h } = content;
+    const right = left + w;
+    const bottom = top + h;
+    const band = Math.max(1, Math.round(Math.min(w, h) * 0.12));
+    const copy = (sx: number, sy: number, sw: number, sh: number, dx: number, dy: number, flipX: boolean, flipY: boolean) => {
+      context.save();
+      context.translate(dx + (flipX ? sw : 0), dy + (flipY ? sh : 0));
+      context.scale(flipX ? -1 : 1, flipY ? -1 : 1);
+      context.drawImage(source, sx, sy, sw, sh, 0, 0, sw, sh);
+      context.restore();
+    };
+    const out = (from: number, to: number) => Array.from({ length: Math.max(0, Math.ceil(Math.abs(to - from) / band)) }, (_, step) => step);
+    for (const step of out(left, 0)) copy(x, y, band, h, left - (step + 1) * band, top, step % 2 === 0, false);
+    for (const step of out(right, stage)) copy(x + w - band, y, band, h, right + step * band, top, step % 2 === 0, false);
+    for (const step of out(top, 0)) copy(x, y, w, band, left, top - (step + 1) * band, false, step % 2 === 0);
+    for (const step of out(bottom, stage)) copy(x, y + h - band, w, band, left, bottom + step * band, false, step % 2 === 0);
+    for (const across of out(left, 0)) for (const down of out(top, 0)) {
+      copy(x, y, band, band, left - (across + 1) * band, top - (down + 1) * band, across % 2 === 0, down % 2 === 0);
+    }
+    for (const across of out(right, stage)) for (const down of out(top, 0)) {
+      copy(x + w - band, y, band, band, right + across * band, top - (down + 1) * band, across % 2 === 0, down % 2 === 0);
+    }
+    for (const across of out(left, 0)) for (const down of out(bottom, stage)) {
+      copy(x, y + h - band, band, band, left - (across + 1) * band, bottom + down * band, across % 2 === 0, down % 2 === 0);
+    }
+    for (const across of out(right, stage)) for (const down of out(bottom, stage)) {
+      copy(x + w - band, y + h - band, band, band, right + across * band, bottom + down * band, across % 2 === 0, down % 2 === 0);
+    }
+    // Blurred, the repeats become a soft continuation of the background; the photo is then drawn sharp over it.
+    const blurred = document.createElement("canvas");
+    blurred.width = stage;
+    blurred.height = stage;
+    const blurContext = blurred.getContext("2d");
+    if (!blurContext) throw new Error("Could not prepare the photo.");
+    blurContext.filter = `blur(${Math.max(3, Math.round(stage * 0.03))}px)`;
+    blurContext.drawImage(canvas, 0, 0);
+    context.drawImage(blurred, 0, 0);
+    context.drawImage(source, x, y, w, h, left, top, w, h);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
+    if (!blob) throw new Error("Could not prepare the photo.");
+    return blob;
+  } finally {
+    bitmap.close();
+  }
+}
+
+/**
+ * How many pixels of blank bar run along each edge, at the given size: rows or columns of nothing but white, black,
+ * or see-through pixels, ending where the picture runs straight across most of the width (as at letterboxing), not
+ * where a logo merely begins. At most a third of each side.
+ */
+function blankBars(bitmap: ImageBitmap, width: number, height: number) {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  if (!context) return { left: 0, top: 0, right: 0, bottom: 0 };
+  context.drawImage(bitmap, 0, 0, width, height);
+  const { data } = context.getImageData(0, 0, width, height);
+  const blank = (index: number) => {
+    const [r, g, b, a] = [data[index], data[index + 1], data[index + 2], data[index + 3]];
+    return a < 24 || (r > 235 && g > 235 && b > 235) || (r < 20 && g < 20 && b < 20);
+  };
+  // The share of a row or column that is not blank.
+  const filled = (count: number, at: (step: number) => number) => {
+    let marked = 0;
+    for (let step = 0; step < count; step++) if (!blank(at(step))) marked++;
+    return marked / count;
+  };
+  const row = (y: number) => filled(width, (step) => (y * width + step) * 4);
+  const column = (x: number) => filled(height, (step) => (step * width + x) * 4);
+  const bar = (lines: number, share: (line: number) => number) => {
+    let line = 0;
+    while (line < lines / 3 && share(line) < 0.02) line++;
+    if (line === 0) return 0;
+    // The edge of a bar is often a line or two of blended pixels; the picture proper starts just past them.
+    for (let edge = line; edge < Math.min(line + 4, lines / 3); edge++) if (share(edge) >= 0.6) return edge;
+    return 0;
+  };
+  return {
+    top: bar(height, row),
+    bottom: bar(height, (line) => row(height - 1 - line)),
+    left: bar(width, column),
+    right: bar(width, (line) => column(width - 1 - line)),
+  };
 }
 
 /**
@@ -153,11 +299,12 @@ const photoSize = 360;
  * a whole logo fitted inside with a margin so a wide one is not cut off. A PNG instead when it is to stay transparent.
  */
 export async function toContactPhoto(image: Blob, fit: "cover" | "contain" = "cover", crop?: PhotoCrop, background?: string,
-  transparent = false): Promise<Blob> {
+  transparent = false, staged = false): Promise<Blob> {
   const bitmap = await createImageBitmap(image);
   try {
     const side = Math.min(bitmap.width, bitmap.height);
-    const stage = stageSide(bitmap.width, bitmap.height);
+    // A staged image is already the whole stage, room included.
+    const stage = staged ? bitmap.width : stageSide(bitmap.width, bitmap.height);
     const size = fit === "contain" ? photoSize : Math.min(photoSize, crop ? Math.round(crop.size * stage) : side);
     const canvas = document.createElement("canvas");
     canvas.width = size;
