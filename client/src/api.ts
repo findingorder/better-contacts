@@ -230,12 +230,50 @@ export function canLookUpPhoto(emails: readonly string[], sources: readonly Phot
   return (hasPersonSource && emails.some((email) => email.includes("@"))) || (sources.includes("logo") && Boolean(company?.name?.trim()));
 }
 
-export async function saveContactPhoto(contactId: string, image: Blob): Promise<void> {
-  const response = await fetch(`/api/contacts/${encodeURIComponent(contactId)}/photo`, {
+/** Where a saved photo came from: recorded with it, so a company logo can later be updated with Find newer logo. */
+export interface PhotoOrigin {
+  source: "gravatar" | "github" | "logo" | "file";
+  /** For a logo, the company domain it is the logo of. */
+  domain?: string;
+}
+
+export function photoOrigin(photo: FoundPhoto): PhotoOrigin {
+  return photo.source === "logo" ? { source: "logo", domain: photo.foundFor } : { source: photo.source };
+}
+
+export async function saveContactPhoto(contactId: string, image: Blob, origin: PhotoOrigin): Promise<void> {
+  const query = new URLSearchParams({ source: origin.source, domain: origin.domain ?? "" });
+  const response = await fetch(`/api/contacts/${encodeURIComponent(contactId)}/photo?${query}`, {
     method: "PUT", headers: { "Content-Type": image.type }, body: image,
   });
   if (response.status === 401) throw new Error("UNAUTHENTICATED");
   if (!response.ok) throw new Error(await serverMessage(response, "Could not save the photo. Try again."));
+}
+
+export async function deleteContactPhoto(contactId: string): Promise<void> {
+  const response = await fetch(`/api/contacts/${encodeURIComponent(contactId)}/photo`, { method: "DELETE" });
+  if (response.status === 401) throw new Error("UNAUTHENTICATED");
+  if (!response.ok) throw new Error(await serverMessage(response, "Could not delete the photo. Try again."));
+}
+
+/** Where the contact's photo came from, when it was saved here. */
+export async function fetchPhotoOrigin(contactId: string, signal?: AbortSignal): Promise<Partial<PhotoOrigin>> {
+  const response = await fetch(`/api/contacts/${encodeURIComponent(contactId)}/photo/source`, { signal });
+  if (!response.ok) return {};
+  const body = await response.json() as { source?: unknown; domain?: unknown };
+  const source = ["gravatar", "github", "logo", "file"].find((name) => name === body.source) as PhotoOrigin["source"] | undefined;
+  return { source, domain: typeof body.domain === "string" && body.domain ? body.domain : undefined };
+}
+
+/** The company's current logo, looked up now (Wikidata, then the AI model), rather than the built-in one. */
+export async function findNewerLogo(domain: string, company: string, signal?: AbortSignal): Promise<FoundPhoto | null> {
+  const response = await fetch(`/api/photos/newer-logo?${new URLSearchParams({ domain, company })}`, { signal });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(await serverMessage(response, "Could not look for a newer logo. Try again."));
+  return {
+    image: await response.blob(), source: "logo",
+    page: response.headers.get("X-Photo-Page") ?? "", foundFor: response.headers.get("X-Photo-For") ?? domain,
+  };
 }
 
 /** Opens a found photo's page: in the default browser from the desktop app, in a new tab in a browser. */

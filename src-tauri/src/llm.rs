@@ -108,6 +108,11 @@ impl Llm {
         Self { path, http, stored: Mutex::new(stored) }
     }
 
+    /// The app's own data folder, where other parts keep their files.
+    pub(crate) fn data_dir(&self) -> &std::path::Path {
+        self.path.parent().unwrap_or(&self.path)
+    }
+
     pub(crate) fn http(&self) -> &reqwest::Client {
         &self.http
     }

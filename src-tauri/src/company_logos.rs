@@ -5,7 +5,13 @@
 //! logo service. The domains come from the contact's business home page and work email addresses; free email
 //! providers and placeholder domains are skipped, since their logo is not the contact's company.
 //!
-//! When none of the contact's addresses gives a company domain, and the request asks (`ai=1`, sent only when the
+//! Sites that block automated requests (many large companies do) give no icon, so the company's official logo on
+//! Wikimedia Commons, as Wikidata records it, is used instead. A built-in directory (`data/company-sites.tsv`, built
+//! from Wikidata by `scripts/build-company-sites.py`) holds the website and logo file of about ten thousand listed
+//! companies, so a contact with only a company name still gets its logo, without asking the AI model.
+//!
+//! When none of the contact's addresses gives a company domain, and the directory does not know the company, and the
+//! request asks (`ai=1`, sent only when the
 //! person chooses Find photo, since it costs them), the AI model chosen in Settings is asked for the official website
 //! of the company by name. Only the company name is sent. Claude may search the web for it; ChatGPT answers from what
 //! it knows. The domain it names is checked like any other before its site is fetched.
@@ -83,6 +89,9 @@ pub async fn logo(State(state): State<AppState>, Query(query): Query<LogoQuery>)
     }
     domains.truncate(3);
     let company = query.company.trim();
+    if domains.is_empty() {
+        domains.extend(directory().domain_for(company));
+    }
     if domains.is_empty() && query.ai == Some(1) && !company.is_empty() && company.chars().count() <= 200 {
         match ai_company_domain(&state, company).await {
             Ok(Some(domain)) => domains.push(domain),
@@ -91,7 +100,15 @@ pub async fn logo(State(state): State<AppState>, Query(query): Query<LogoQuery>)
         }
     }
     for domain in domains {
-        match site_logo(&domain).await {
+        let found = match site_logo(&domain).await {
+            Ok(Some(found)) => Ok(Some(found)),
+            Ok(None) => known_logo(&state, &domain).await,
+            Err(reason) => {
+                eprintln!("Could not get the icon on {domain}'s website: {reason}");
+                known_logo(&state, &domain).await
+            }
+        };
+        match found {
             Ok(Some((bytes, content_type, page))) => {
                 let headers = [
                     (header::CONTENT_TYPE, content_type.to_string()),
@@ -109,6 +126,250 @@ pub async fn logo(State(state): State<AppState>, Query(query): Query<LogoQuery>)
     Err(ApiError::Failed(StatusCode::NOT_FOUND, "No logo found."))
 }
 
+/// The built-in directory of listed companies: website and Commons logo file, found by name or by domain.
+struct Directory {
+    /// Normalized name to domain; names used by companies with different websites are left out.
+    domains: HashMap<String, String>,
+    /// Domain to the logo's file name on Wikimedia Commons.
+    logos: HashMap<String, String>,
+}
+
+static DIRECTORY: LazyLock<Directory> = LazyLock::new(|| Directory::parse(include_str!("../data/company-sites.tsv")));
+
+fn directory() -> &'static Directory {
+    &DIRECTORY
+}
+
+impl Directory {
+    fn parse(text: &str) -> Self {
+        let mut domains: HashMap<String, Option<String>> = HashMap::new();
+        let mut logos = HashMap::new();
+        for line in text.lines().filter(|line| !line.starts_with('#')) {
+            let mut fields = line.split('\t');
+            let (Some(domain), Some(logo)) = (fields.next(), fields.next()) else { continue };
+            if !logo.is_empty() {
+                logos.entry(domain.to_string()).or_insert_with(|| logo.to_string());
+            }
+            for name in fields.map(normalized_company).filter(|name| !name.is_empty()) {
+                domains
+                    .entry(name)
+                    .and_modify(|known| if known.as_deref() != Some(domain) { *known = None })
+                    .or_insert_with(|| Some(domain.to_string()));
+            }
+        }
+        let domains = domains.into_iter().filter_map(|(name, domain)| Some((name, domain?))).collect();
+        Self { domains, logos }
+    }
+
+    fn domain_for(&self, company: &str) -> Option<String> {
+        self.domains.get(&normalized_company(company)).cloned()
+    }
+
+    fn logo_for(&self, domain: &str) -> Option<&str> {
+        self.logos.get(domain).map(String::as_str)
+    }
+}
+
+/// Logos updated in the field with Find newer logo, by domain: a Commons file name, or an image's address. They take
+/// the place of the built-in directory's, and are kept in `logo-updates.json` in the app's data folder.
+static UPDATES: LazyLock<Mutex<Option<HashMap<String, String>>>> = LazyLock::new(Default::default);
+
+fn updates_file(state: &AppState) -> std::path::PathBuf {
+    state.llm.data_dir().join("logo-updates.json")
+}
+
+fn updated_logo(state: &AppState, domain: &str) -> Option<String> {
+    let mut updates = UPDATES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let updates = updates.get_or_insert_with(|| {
+        std::fs::read(updates_file(state)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+    });
+    updates.get(domain).cloned()
+}
+
+fn save_updated_logo(state: &AppState, domain: &str, logo: &str) {
+    let _ = updated_logo(state, domain);
+    let mut updates = UPDATES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let updates = updates.get_or_insert_with(HashMap::new);
+    updates.insert(domain.to_string(), logo.to_string());
+    let path = updates_file(state);
+    let saved = serde_json::to_vec_pretty(updates).map_err(std::io::Error::other).and_then(|bytes| {
+        if let Some(folder) = path.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        std::fs::write(&path, bytes)
+    });
+    if let Err(error) = saved {
+        eprintln!("Could not save the updated logo of {domain}: {error}");
+    }
+}
+
+/// The logo to use for a domain: one updated in the field, or the directory's.
+fn logo_file(state: &AppState, domain: &str) -> Option<String> {
+    updated_logo(state, domain).or_else(|| directory().logo_for(domain).map(str::to_string))
+}
+
+/// A company name as the directory compares names: lower case, punctuation dropped (but `&`, as in AT&T), and
+/// without a leading "The" or trailing legal forms such as "Inc." or "Ltd".
+fn normalized_company(name: &str) -> String {
+    const LEGAL_FORMS: &[&str] = &[
+        "inc", "incorporated", "corp", "corporation", "co", "company", "ltd", "limited", "plc", "llc", "lp", "llp",
+        "sa", "ag", "nv", "se", "spa", "gmbh", "bv", "ab", "asa", "oyj", "as", "kk", "bhd", "tbk", "pte", "pty",
+    ];
+    // Dots are dropped rather than spaced, so "S.A." is the legal form "sa" and "Amazon.com" one word.
+    let cleaned: String = name.to_lowercase().chars().filter(|c| *c != '.')
+        .map(|c| if c.is_alphanumeric() || c == '&' { c } else { ' ' }).collect();
+    let mut words: Vec<&str> = cleaned.split_whitespace().collect();
+    if words.len() > 1 && words[0] == "the" {
+        words.remove(0);
+    }
+    while words.len() > 1 && words.last().is_some_and(|word| LEGAL_FORMS.contains(word)) {
+        words.pop();
+    }
+    words.join(" ")
+}
+
+type FoundLogo = (Vec<u8>, &'static str, String);
+
+/// The company's logo as the directory, or an update made in the field, names it.
+async fn known_logo(state: &AppState, domain: &str) -> Result<Option<FoundLogo>, String> {
+    match logo_file(state, domain) {
+        Some(logo) if logo.starts_with("https://") => image_at(&logo).await,
+        Some(file) => commons_logo(&file).await,
+        None => Ok(None),
+    }
+}
+
+/// An image at an address, checked to be one and large enough for an avatar.
+async fn image_at(address: &str) -> Result<Option<FoundLogo>, String> {
+    let url = url::Url::parse(address).map_err(|error| error.to_string())?;
+    let Some((bytes, _)) = fetch(&url, Limit::Refuse(MAX_ICON_BYTES)).await? else { return Ok(None) };
+    Ok(match image_type(&bytes) {
+        Some((content_type, _)) if !too_small(&bytes) => Some((bytes, content_type, url.origin().ascii_serialization())),
+        _ => None,
+    })
+}
+
+/// A logo file on Wikimedia Commons, rendered as a PNG at avatar size.
+async fn commons_logo(file: &str) -> Result<Option<FoundLogo>, String> {
+    let encoded = urlencoding::encode(&file.replace(' ', "_")).into_owned();
+    let image = url::Url::parse(&format!("https://commons.wikimedia.org/wiki/Special:FilePath/{encoded}?width=256"))
+        .map_err(|error| error.to_string())?;
+    let Some((bytes, _)) = fetch(&image, Limit::Refuse(MAX_ICON_BYTES)).await? else { return Ok(None) };
+    let Some((content_type, _)) = image_type(&bytes) else { return Ok(None) };
+    Ok(Some((bytes, content_type, format!("https://commons.wikimedia.org/wiki/File:{encoded}"))))
+}
+
+#[derive(Deserialize)]
+pub struct NewerLogoQuery {
+    domain: String,
+    #[serde(default)]
+    company: String,
+}
+
+/// Find newer logo: the company's current logo, looked up now rather than taken from the built-in directory. Wikidata
+/// is asked first; when it has no logo for the company, the AI model is asked for the logo image on the company's own
+/// website. What is found replaces the directory's logo for this company from then on.
+pub async fn newer_logo(State(state): State<AppState>, Query(query): Query<NewerLogoQuery>) -> ApiResult {
+    let domain = company_domain(&query.domain).ok_or(ApiError::BadRequest("Invalid company domain."))?;
+    let company = query.company.trim();
+    let from_wikidata = match wikidata_logo(&domain, company).await {
+        Ok(found) => found,
+        Err(reason) => {
+            eprintln!("Could not ask Wikidata for the logo of {domain}: {reason}");
+            None
+        }
+    };
+    let mut found = None;
+    if let Some(file) = from_wikidata {
+        if let Ok(Some(logo)) = commons_logo(&file).await {
+            save_updated_logo(&state, &domain, &file);
+            found = Some(logo);
+        }
+    }
+    if found.is_none() {
+        let name = if company.is_empty() { domain.as_str() } else { company };
+        let question = format!("Find the current official logo of the company {name:?}, whose website is {domain}.");
+        let answer = ask_model(&state, LOGO_INSTRUCTIONS, &question, 3).await?;
+        if let Some(address) = logo_address_in_answer(&answer, &domain) {
+            if let Ok(Some(logo)) = image_at(&address).await {
+                save_updated_logo(&state, &domain, &address);
+                found = Some(logo);
+            }
+        }
+    }
+    let Some((bytes, content_type, page)) = found else {
+        return Err(ApiError::Failed(StatusCode::NOT_FOUND, "No newer logo found."));
+    };
+    let headers = [
+        (header::CONTENT_TYPE, content_type.to_string()),
+        (header::CACHE_CONTROL, "no-store".to_string()),
+        (PHOTO_SOURCE, "logo".to_string()),
+        (PHOTO_PAGE, page),
+        (PHOTO_FOR, domain),
+    ];
+    Ok((headers, bytes).into_response())
+}
+
+const LOGO_INSTRUCTIONS: &str = "You find a company's current official logo. Reply with only the full https address of \
+the logo as a PNG, JPEG or WebP image file, on the company's own website or on upload.wikimedia.org, and nothing else. \
+Prefer a large, square or nearly square version. If you cannot find one, reply NONE.";
+
+/// The logo image address in the model's answer: https, on the company's own domain or Wikimedia's.
+fn logo_address_in_answer(answer: &str, domain: &str) -> Option<String> {
+    answer.split(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\'' | '(' | ')' | '`' | '*')).find_map(|word| {
+        let url = url::Url::parse(word.trim_end_matches(['.', ','])).ok()?;
+        let host = url.host_str()?.to_ascii_lowercase();
+        let own = host == domain || host.ends_with(&format!(".{domain}")) || host == "upload.wikimedia.org";
+        (url.scheme() == "https" && own && is_public_name(&host) && url.username().is_empty()).then(|| url.to_string())
+    })
+}
+
+/// The company's current logo file on Commons, from Wikidata: the company found by name whose website is `domain`.
+async fn wikidata_logo(domain: &str, company: &str) -> Result<Option<String>, String> {
+    let mut names = vec![company.to_string()];
+    names.push(domain.split('.').next().unwrap_or(domain).to_string());
+    for name in names.into_iter().filter(|name| !name.is_empty()) {
+        let search = url::Url::parse_with_params("https://www.wikidata.org/w/api.php", &[
+            ("action", "wbsearchentities"), ("search", name.as_str()), ("language", "en"), ("type", "item"), ("limit", "7"), ("format", "json"),
+        ]).map_err(|error| error.to_string())?;
+        let results = wikidata_json(&search).await?;
+        let ids: Vec<&str> = results["search"].as_array().into_iter().flatten().filter_map(|item| item["id"].as_str()).collect();
+        if ids.is_empty() {
+            continue;
+        }
+        let entities = url::Url::parse_with_params("https://www.wikidata.org/w/api.php", &[
+            ("action", "wbgetentities"), ("ids", ids.join("|").as_str()), ("props", "claims"), ("format", "json"),
+        ]).map_err(|error| error.to_string())?;
+        let entities = wikidata_json(&entities).await?;
+        for id in ids {
+            let claims = &entities["entities"][id]["claims"];
+            let sites = claim_values(&claims["P856"]);
+            if sites.iter().filter_map(|site| company_domain(site)).any(|site| site == domain) {
+                return Ok(current_claim(&claims["P154"]));
+            }
+        }
+    }
+    Ok(None)
+}
+
+async fn wikidata_json(url: &url::Url) -> Result<serde_json::Value, String> {
+    let Some((bytes, _)) = fetch(url, Limit::Refuse(MAX_PAGE_BYTES * 4)).await? else { return Err("Wikidata did not answer".into()) };
+    serde_json::from_slice(&bytes).map_err(|error| error.to_string())
+}
+
+fn claim_values(claims: &serde_json::Value) -> Vec<String> {
+    claims.as_array().into_iter().flatten().filter_map(|claim| claim["mainsnak"]["datavalue"]["value"].as_str().map(str::to_string)).collect()
+}
+
+/// The current value of a claim: the preferred one, else a normal one, never a deprecated or retired one.
+fn current_claim(claims: &serde_json::Value) -> Option<String> {
+    let current: Vec<&serde_json::Value> = claims.as_array().into_iter().flatten()
+        .filter(|claim| claim["rank"] != "deprecated" && claim["qualifiers"]["P582"].is_null())
+        .collect();
+    let chosen = current.iter().find(|claim| claim["rank"] == "preferred").or(current.first())?;
+    chosen["mainsnak"]["datavalue"]["value"].as_str().map(str::to_string)
+}
+
 /// The company websites the AI model named, by company name, so asking again costs nothing.
 type DomainCache = HashMap<String, (Instant, Option<String>)>;
 static AI_DOMAINS: LazyLock<Mutex<DomainCache>> = LazyLock::new(Default::default);
@@ -124,18 +385,30 @@ async fn ai_company_domain(state: &AppState, company: &str) -> Result<Option<Str
     if let Some((_, domain)) = AI_DOMAINS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get(&key).filter(|(since, _)| since.elapsed() < AI_DOMAIN_FOR) {
         return Ok(domain.clone());
     }
+    let question = format!("What is the official website of the company named {company:?}?");
+    let answer = ask_model(state, WEBSITE_INSTRUCTIONS, &question, 2).await?;
+    let domain = domain_in_answer(&answer);
+    // An empty answer, such as a search cut short, is not remembered, so a later try can still find it.
+    if domain.is_some() || !answer.trim().is_empty() {
+        AI_DOMAINS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(key, (Instant::now(), domain.clone()));
+    }
+    Ok(domain)
+}
+
+/// The AI model's short answer to a question. Claude may search the web up to `searches` times; ChatGPT answers from
+/// what it knows.
+async fn ask_model(state: &AppState, instructions: &str, question: &str, searches: u32) -> Result<String, ApiError> {
     let connection = state.llm.connection(None).await?;
     let model = connection.model.clone().ok_or(ApiError::Failed(StatusCode::CONFLICT, "Choose a model in Settings → AI model first."))?;
-    let question = format!("What is the official website of the company named {company:?}?");
     let http = state.llm.http();
-    let answer = match connection.provider {
+    Ok(match connection.provider {
         Provider::Anthropic => {
             let mut body = json!({
                 "model": model,
                 "max_tokens": 4000,
-                "system": WEBSITE_INSTRUCTIONS,
+                "system": instructions,
                 "messages": [{ "role": "user", "content": question }],
-                "tools": [{ "type": web_search_tool(&model), "name": "web_search", "max_uses": 2 }],
+                "tools": [{ "type": web_search_tool(&model), "name": "web_search", "max_uses": searches }],
             });
             if is_claude_5(&model) {
                 body["output_config"] = json!({ "effort": "low" });
@@ -150,19 +423,13 @@ async fn ai_company_domain(state: &AppState, company: &str) -> Result<Option<Str
         Provider::Openai => {
             let body = json!({
                 "model": model,
-                "messages": [{ "role": "system", "content": WEBSITE_INSTRUCTIONS }, { "role": "user", "content": question }],
+                "messages": [{ "role": "system", "content": instructions }, { "role": "user", "content": question }],
             });
             let request = http.post(format!("{OPENAI_API}/chat/completions")).bearer_auth(&connection.api_key).timeout(Duration::from_secs(60));
             let response = send(request.json(&body), Provider::Openai).await?;
             response["choices"][0]["message"]["content"].as_str().unwrap_or_default().to_string()
         }
-    };
-    let domain = domain_in_answer(&answer);
-    // An empty answer, such as a search cut short, is not remembered, so a later try can still find it.
-    if domain.is_some() || !answer.trim().is_empty() {
-        AI_DOMAINS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(key, (Instant::now(), domain.clone()));
-    }
-    Ok(domain)
+    })
 }
 
 fn is_claude_5(model: &str) -> bool {
@@ -383,6 +650,50 @@ mod tests {
             "https://192.168.1.10/", "nobody@example.com", "x@[127.0.0.1]", "intranet"] {
             assert_eq!(company_domain(not_a_company), None, "{not_a_company}");
         }
+    }
+
+    #[test]
+    fn takes_logo_addresses_only_from_the_company_or_wikimedia() {
+        assert_eq!(logo_address_in_answer("https://www.att.com/logo.png", "att.com").as_deref(), Some("https://www.att.com/logo.png"));
+        assert!(logo_address_in_answer("Here: https://upload.wikimedia.org/a/b/Logo.png.", "att.com").is_some());
+        assert_eq!(logo_address_in_answer("https://evil.example/logo.png", "att.com"), None);
+        assert_eq!(logo_address_in_answer("http://www.att.com/logo.png", "att.com"), None);
+        assert_eq!(logo_address_in_answer("NONE", "att.com"), None);
+    }
+
+    #[test]
+    fn picks_the_current_claim() {
+        let claims = serde_json::json!([
+            { "rank": "normal", "mainsnak": { "datavalue": { "value": "Old.svg" } }, "qualifiers": { "P582": [{}] } },
+            { "rank": "normal", "mainsnak": { "datavalue": { "value": "Normal.svg" } } },
+            { "rank": "preferred", "mainsnak": { "datavalue": { "value": "New.svg" } } },
+        ]);
+        assert_eq!(current_claim(&claims).as_deref(), Some("New.svg"));
+    }
+
+    #[test]
+    fn normalizes_company_names() {
+        assert_eq!(normalized_company("AT&T Inc."), "at&t");
+        assert_eq!(normalized_company("The Toro Company"), "toro");
+        assert_eq!(normalized_company("Johnson & Johnson"), "johnson & johnson");
+        assert_eq!(normalized_company("Nestlé S.A."), "nestlé");
+        assert_eq!(normalized_company("Company"), "company");
+    }
+
+    #[test]
+    fn finds_companies_in_the_directory_and_skips_shared_names() {
+        let directory = Directory::parse("# header\natt.com\tAT&T logo.svg\tAT&T\tAT&T Inc.\nacme.com\t\tAcme\nacme.de\t\tAcme GmbH\n");
+        assert_eq!(directory.domain_for("AT&T, Inc.").as_deref(), Some("att.com"));
+        assert_eq!(directory.logo_for("att.com"), Some("AT&T logo.svg"));
+        assert_eq!(directory.domain_for("Acme"), None);
+        assert_eq!(directory.logo_for("acme.com"), None);
+    }
+
+    #[test]
+    fn the_built_in_directory_knows_large_companies() {
+        assert_eq!(directory().domain_for("AT&T").as_deref(), Some("att.com"));
+        assert!(directory().logo_for("att.com").is_some());
+        assert!(directory().domains.len() > 5_000);
     }
 
     #[test]

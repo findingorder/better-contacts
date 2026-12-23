@@ -131,11 +131,14 @@ pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::i
             "/api/contacts/{id}/photo",
             get(contact_photos::photo)
                 .put(contact_photos::save)
+                .delete(contact_photos::remove)
                 .layer(DefaultBodyLimit::max(contact_photos::MAX_PHOTO_BYTES + 1)),
         )
         // Fetches from other services on the page's behalf, so only this app's own pages may ask.
+        .route("/api/contacts/{id}/photo/source", get(contact_photos::source))
         .route("/api/photos/lookup", get(contact_photos::lookup).layer(middleware::from_fn(files::only_this_app)))
         .route("/api/photos/logo", get(company_logos::logo).layer(middleware::from_fn(files::only_this_app)))
+        .route("/api/photos/newer-logo", get(company_logos::newer_logo).layer(middleware::from_fn(files::only_this_app)))
         .route("/api/photos/open-source", post(contact_photos::open_source_page).layer(middleware::from_fn(files::only_this_app)))
         .route(
             "/api/contacts/{id}/scans",

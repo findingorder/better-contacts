@@ -95,12 +95,22 @@ without a photo, Better Contacts can look one up from its email addresses:
 - **GitHub**, asked with the address itself; only an account whose public email is exactly that address counts.
 
 - **The company's logo**, when no photo of the person is found: the icon the company publishes on its own website,
-  found from the contact's business home page or work email domain (free email providers are skipped). Only public
-  sites are fetched, never local or private addresses. When the contact has neither, **Find photo** can ask the AI
-  model chosen in Settings for the company's website, sending only the company name.
+  found from the contact's business home page or work email domain (free email providers are skipped), or from the
+  company name in a built-in list of about 11,000 listed companies (`src-tauri/data/company-sites.tsv`, built from
+  Wikidata by `scripts/build-company-sites.py`). When the site has no usable icon, the company's logo on Wikimedia
+  Commons is used. Only public sites are fetched, never local or private addresses. When nothing else finds the
+  company, **Find photo** can ask the AI model chosen in Settings for its website, sending only the company name.
 
-A new contact is looked up as its email addresses are filled in, and an existing one with **Find photo** under the
-drawer header. The photo is shown with the page it came from, and saved to the Outlook contact only when accepted, so
+Right-click the avatar in the drawer header (or press Shift+F10 on it) for its menu:
+
+- **Find photo** looks the contact up now.
+- **Find newer logo**, for a company logo saved here, looks up the company's current logo on Wikidata, then asks the
+  AI model. An accepted logo replaces the built-in one for every contact at that company, and is kept in
+  `logo-updates.json` in the app's data folder.
+- **Choose image file…** uses a JPEG, PNG, or WebP picture.
+- **Delete avatar image…** removes the photo from the Outlook contact.
+
+A new contact is looked up as its email addresses are filled in. The photo is shown with the page it came from, and saved to the Outlook contact only when accepted, so
 Outlook and phones show it too. Placeholder addresses (`example.com`, `.test`, no-reply addresses) are never looked
 up. Either service can be turned off under Settings → Contact photos.
 

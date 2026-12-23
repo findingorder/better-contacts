@@ -16,13 +16,13 @@ use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderName, StatusCode};
 use axum::response::IntoResponse;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use tokio::sync::Semaphore;
 
 use crate::card_scans::image_type;
-use crate::contacts::contact_path;
-use crate::server::{ApiError, ApiResult, AppState};
+use crate::contacts::{contact_path, extension_path, save_extension};
+use crate::server::{no_store, ApiError, ApiResult, AppState};
 
 /// Graph accepts photos up to 4 MB; the page sends a small JPEG.
 pub const MAX_PHOTO_BYTES: usize = 4_000_000;
@@ -74,7 +74,53 @@ pub async fn photo(State(state): State<AppState>, Path(id): Path<String>) -> Api
     }
 }
 
-pub async fn save(State(state): State<AppState>, Path(id): Path<String>, body: Bytes) -> ApiResult {
+/// Where a saved photo came from, kept on the contact so the drawer can offer Find newer logo for a logo.
+const SOURCE_EXTENSION: &str = "com.bettercontacts.photo";
+
+#[derive(Deserialize)]
+pub struct SaveQuery {
+    /// gravatar, github, logo, or file.
+    #[serde(default)]
+    source: String,
+    /// For a logo, the company domain it is the logo of.
+    #[serde(default)]
+    domain: String,
+}
+
+/// Where the contact's photo came from: `{ "source": …, "domain": … }`, or `{}` when not recorded.
+pub async fn source(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    match state.graph.get(&extension_path(&id, SOURCE_EXTENSION)?).await {
+        Ok(extension) => Ok(no_store(json!({ "source": extension["source"], "domain": extension["domain"] }))),
+        Err(error) if error.is_graph_status(StatusCode::NOT_FOUND) => Ok(no_store(json!({}))),
+        Err(error) => Err(error.graph_as("Could not load where the photo came from.")),
+    }
+}
+
+async fn record_source(state: &AppState, id: &str, source: &str, domain: &str) {
+    let mut fields = Map::new();
+    fields.insert("source".into(), json!(source));
+    fields.insert("domain".into(), json!(domain));
+    if let Err(error) = save_extension(&state.graph, id, SOURCE_EXTENSION, fields).await {
+        eprintln!("Could not record where a contact's photo came from: {error:?}");
+    }
+}
+
+/// Removes the contact's photo, so its avatar shows the initial again.
+pub async fn remove(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    let path = photo_path(&id)?;
+    match state.graph.send(axum::http::Method::DELETE, &path, None).await {
+        Ok(_) => {}
+        Err(error) if error.is_graph_status(StatusCode::NOT_FOUND) => {}
+        Err(error) => return Err(error.graph_as("Outlook did not allow the photo to be removed.")),
+    }
+    if let Ok(extension) = extension_path(&id, SOURCE_EXTENSION) {
+        let _ = state.graph.send(axum::http::Method::DELETE, &extension, None).await;
+    }
+    NO_PHOTO.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(id, Instant::now());
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+pub async fn save(State(state): State<AppState>, Path(id): Path<String>, Query(query): Query<SaveQuery>, body: Bytes) -> ApiResult {
     let path = photo_path(&id)?;
     if body.len() > MAX_PHOTO_BYTES {
         return Err(ApiError::Failed(StatusCode::PAYLOAD_TOO_LARGE, "The photo is too large."));
@@ -89,6 +135,9 @@ pub async fn save(State(state): State<AppState>, Path(id): Path<String>, body: B
         .await
         .map_err(|error| error.graph_as("Could not save the contact's photo."))?;
     NO_PHOTO.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(&id);
+    let source = ["gravatar", "github", "logo", "file"].into_iter().find(|name| *name == query.source).unwrap_or("file");
+    let domain = if source == "logo" { query.domain.trim().to_lowercase() } else { String::new() };
+    record_source(&state, &id, source, &domain).await;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 

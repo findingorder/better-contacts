@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { UserRoundSearch } from "lucide-react";
-import { findContactPhoto, openPhotoSource, photoSourceNames, saveContactPhoto, type FoundPhoto, type PhotoCompany, type PhotoSource } from "./api";
+import { findContactPhoto, findNewerLogo, openPhotoSource, photoOrigin, photoSourceNames, saveContactPhoto, type FoundPhoto, type PhotoCompany, type PhotoSource } from "./api";
 import { preparedPhoto } from "./contactPhoto";
 
 /** A found photo with an address to show it at, released when it is no longer shown. */
@@ -28,7 +28,6 @@ function sourceList(sources: readonly PhotoSource[]) {
 }
 
 type Search =
-  | { status: "idle" }
   | { status: "searching" }
   | { status: "found"; photo: FoundPhoto }
   | { status: "saving"; photo: FoundPhoto }
@@ -36,55 +35,64 @@ type Search =
   | { status: "failed"; message: string; photo?: FoundPhoto };
 
 /**
- * For a contact without a photo: looks one up from its email addresses when asked, and saves it to the contact only
- * when accepted.
+ * A photo search started from the avatar's menu: Find photo, from the contact's addresses and company, or Find newer
+ * logo, for the company whose logo it shows. Saves to the contact only when accepted; closes when done or dismissed.
  */
-export function FindPhoto({ contactId, emails, company, sources, onSaved, onUnauthenticated }: {
+export function FindPhoto({ contactId, mode, emails, company, logoDomain, sources, onSaved, onClose, onUnauthenticated }: {
   contactId: string;
+  mode: "photo" | "newer-logo";
   emails: readonly string[];
   company: PhotoCompany;
+  /** For Find newer logo: the domain of the company whose logo the avatar shows. */
+  logoDomain?: string;
   sources: readonly PhotoSource[];
   onSaved: () => void;
+  onClose: () => void;
   onUnauthenticated: () => void;
 }) {
-  const [search, setSearch] = useState<Search>({ status: "idle" });
+  const [search, setSearch] = useState<Search>({ status: "searching" });
   const shown = "photo" in search ? search.photo : undefined;
   const url = usePhotoUrl(shown);
 
-  async function find() {
-    setSearch({ status: "searching" });
-    try {
-      // Asked for, so the AI model may be used to find the company's website.
-      const photo = await findContactPhoto(emails, sources, { company, allowAi: true });
-      setSearch(photo ? { status: "found", photo } : { status: "none" });
-    } catch {
-      setSearch({ status: "failed", message: "Could not look for a photo. Try again." });
-    }
-  }
+  useEffect(() => {
+    const controller = new AbortController();
+    // Asked for, so the AI model may be used: to find the company's website, or its newer logo.
+    const finding = mode === "newer-logo" && logoDomain
+      ? findNewerLogo(logoDomain, company.name ?? "", controller.signal)
+      : findContactPhoto(emails, sources, { company, allowAi: true, signal: controller.signal });
+    finding.then((photo) => { if (!controller.signal.aborted) setSearch(photo ? { status: "found", photo } : { status: "none" }); })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        setSearch({ status: "failed", message: error instanceof Error && error.message !== "Failed to fetch" ? error.message : "Could not look for a photo. Try again." });
+      });
+    return () => controller.abort();
+    // Runs once per menu choice; the drawer gives each search its own key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function accept(photo: FoundPhoto) {
     setSearch({ status: "saving", photo });
     try {
-      await saveContactPhoto(contactId, await preparedPhoto(photo));
+      await saveContactPhoto(contactId, await preparedPhoto(photo), photoOrigin(photo));
       onSaved();
+      onClose();
     } catch (error) {
       if (error instanceof Error && error.message === "UNAUTHENTICATED") { onUnauthenticated(); return; }
       setSearch({ status: "failed", photo, message: error instanceof Error ? error.message : "Could not save the photo. Try again." });
     }
   }
 
-  if (search.status === "idle" || search.status === "searching") {
-    return <div className="photo-finder">
-      <button type="button" className="photo-finder-find" disabled={search.status === "searching"} onClick={() => void find()}
-        title={`Look for a photo on ${sourceList(sources)}`}>
-        <UserRoundSearch size={15} aria-hidden="true" /> {search.status === "searching" ? "Looking for a photo…" : "Find photo"}
-      </button>
+  if (search.status === "searching") {
+    return <div className="photo-finder" role="status">
+      <span className="photo-finder-message"><UserRoundSearch size={15} aria-hidden="true" />
+        {mode === "newer-logo" ? " Looking for a newer logo…" : " Looking for a photo…"}</span>
+      <button type="button" className="photo-finder-dismiss" onClick={onClose}>Cancel</button>
     </div>;
   }
   if (search.status === "none") {
     return <div className="photo-finder" role="status">
-      <span className="photo-finder-message">No photo found on {sourceList(sources)}.</span>
-      <button type="button" className="photo-finder-dismiss" onClick={() => setSearch({ status: "idle" })}>OK</button>
+      <span className="photo-finder-message">{mode === "newer-logo" ? "No newer logo found." : `No photo found on ${sourceList(sources)}.`}</span>
+      <button type="button" className="photo-finder-dismiss" onClick={onClose}>OK</button>
     </div>;
   }
   return <div className="photo-finder" role="status">
@@ -95,7 +103,7 @@ export function FindPhoto({ contactId, emails, company, sources, onSaved, onUnau
       <div className="photo-finder-actions">
         {shown && <button type="button" className="photo-finder-use" disabled={search.status === "saving"} onClick={() => void accept(shown)}>
           {search.status === "saving" ? "Saving…" : "Use this photo"}</button>}
-        <button type="button" disabled={search.status === "saving"} onClick={() => setSearch({ status: "idle" })}>{shown ? "Not this one" : "OK"}</button>
+        <button type="button" disabled={search.status === "saving"} onClick={onClose}>{shown ? "Not this one" : "OK"}</button>
       </div>
     </div>
   </div>;

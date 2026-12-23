@@ -504,6 +504,10 @@ button { cursor: pointer; }
 .font-size-sample.large { font-size: 19px; }
 .font-size-setting output { min-width: 4ch; color: var(--fo-text-strong); font-variant-numeric: tabular-nums; }
 
+.contact-drawer .contact-drawer-avatar { display: grid; flex: 0 0 auto; padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: context-menu; }
+.contact-drawer .contact-drawer-avatar:focus-visible { outline: 2px solid var(--fo-accent); outline-offset: 2px; }
+.photo-finder-message { display: inline-flex; align-items: center; gap: 6px; }
+
 /* Finding a photo for a contact: a bar under the drawer header, or on a new contact, above its fields. */
 .photo-finder { display: flex; align-items: center; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--fo-border); color: var(--fo-text); background: var(--fo-tabbar); font-size: calc(12px * var(--contacts-font-scale)); }
 .photo-finder-new { margin-bottom: 14px; padding: 10px 12px; border: 1px solid var(--fo-border); border-radius: 6px; background: var(--fo-sidebar); }
