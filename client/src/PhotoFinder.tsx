@@ -97,6 +97,27 @@ function TransparentChoice({ photo, disabled, onChange }: { photo: FoundPhoto; d
   </label>;
 }
 
+/** A place Find photo looks in, and how that search went. */
+interface Place {
+  id: number;
+  label: string;
+  kind: "person" | "logo" | "other";
+  /** "held": logos found but kept back, since a photo of the person was found. */
+  status: "searching" | "found" | "none" | "held" | "failed";
+  count?: number;
+  message?: string;
+}
+
+const placeMarks: Record<Exclude<Place["status"], "searching">, string> = { found: "✓", held: "✓", none: "–", failed: "!" };
+
+function placeStatus(place: Place) {
+  if (place.status === "searching") return "searching…";
+  if (place.status === "none") return "nothing found";
+  if (place.status === "failed") return place.message ? `did not work: ${place.message}` : "did not work";
+  const found = place.count === 1 ? "1 found" : `${place.count ?? 0} found`;
+  return place.status === "held" ? `${found}, kept back since a photo of the person was found` : found;
+}
+
 /** A photo offered in Find photo, with an id to keep it apart from the others while it is edited. */
 type Choice = FoundPhoto & { id: number };
 
@@ -186,8 +207,7 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
   const [choices, setChoices] = useState<Choice[]>(() => initial ? [{ ...initial, id: 1 }] : []);
   const [selected, setSelected] = useState<{ id: number; byUser: boolean } | undefined>(() => initial ? { id: 1, byUser: true } : undefined);
   // What is still being searched, for the "searching" tile.
-  const [pending, setPending] = useState<string[]>([]);
-  const [notes, setNotes] = useState<string[]>([]);
+  const [places, setPlaces] = useState<Place[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const [fileInput, setFileInput] = useState<HTMLInputElement | null>(null);
@@ -229,12 +249,16 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
     const state = fallback.current;
     if (state.settled || state.personPending > 0 || !state.logoDone) return;
     state.settled = true;
-    if (state.faceFound) { setHeldLogos(state.logos); return; }
+    if (state.faceFound) {
+      setHeldLogos(state.logos);
+      setPlaces((current) => current.map((place) => place.kind === "logo" && place.status === "found" ? { ...place, status: "held" } : place));
+      return;
+    }
     setNoFace(true);
     if (state.logos.length > 0) offer(state.logos);
     else if (useAi && companyName && sources.includes("logo")) {
       // Only now, with no face and no logo found, is the AI model paid to find the company's website or logo.
-      search("AI search for the logo", async () => {
+      search(`The web, searched by the AI model, for the ${companyName} logo`, async () => {
         const logo = await lookUpLogo(company, emails, true, signal);
         return logo ? [logo] : searchWeb("logo", { company: companyName, domain: logoDomain ?? company.website ?? "" }, signal);
       }, signal);
@@ -245,13 +269,16 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
    * Runs one search, showing it as pending until it is done. A person search's photos are offered at once; a logo
    * search's wait for `settle`.
    */
-  function search(label: string, run: () => Promise<FoundPhoto[]>, signal?: AbortSignal, kind: "person" | "logo" | "other" = "other") {
-    setPending((current) => [...current, label]);
+  function search(label: string, run: () => Promise<FoundPhoto[]>, signal?: AbortSignal, kind: Place["kind"] = "other") {
+    const placeId = nextId.current++;
+    const report = (change: Partial<Place>) => setPlaces((current) => current.map((place) => place.id === placeId ? { ...place, ...change } : place));
+    setPlaces((current) => [...current, { id: placeId, label, kind, status: "searching" }]);
     if (kind === "person") fallback.current.personPending += 1;
     if (kind === "logo") fallback.current.logoDone = false;
     run().then((photos) => Promise.all(photos.map(withSuggestedCrop)))
       .then((photos) => {
         if (signal?.aborted) return;
+        report({ status: photos.length > 0 ? "found" : "none", count: photos.length });
         if (kind === "logo") { fallback.current.logos.push(...photos); return; }
         if (kind === "person" && photos.length > 0) fallback.current.faceFound = true;
         offer(photos);
@@ -260,11 +287,10 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
         if (signal?.aborted) return;
         if (caught instanceof Error && caught.message === "UNAUTHENTICATED") { onUnauthenticated(); return; }
         // A source that fails is noted, and the others go on.
-        if (caught instanceof Error && caught.name !== "AbortError") setNotes((current) => [...current, `${label}: ${caught.message}`]);
+        report({ status: "failed", message: caught instanceof Error ? caught.message : undefined });
       })
       .finally(() => {
         if (signal?.aborted) return;
-        setPending((current) => { const at = current.indexOf(label); return at < 0 ? current : current.filter((_, index) => index !== at); });
         if (kind === "person") fallback.current.personPending -= 1;
         if (kind === "logo") fallback.current.logoDone = true;
         if (kind !== "other") settle(signal);
@@ -277,22 +303,22 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
     const { signal } = controller;
     const domain = logoDomain ?? company.website ?? "";
     if (mode === "newer-logo") {
-      if (logoDomain) search("Newer logo", async () => { const logo = await findNewerLogo(logoDomain, companyName, signal); return logo ? [logo] : []; }, signal);
-      if (useAi && companyName) search("Web search for the logo", () => searchWeb("logo", { company: companyName, domain }, signal), signal);
+      if (logoDomain) search(`Wikidata, for a newer ${companyName || logoDomain} logo`, async () => { const logo = await findNewerLogo(logoDomain, companyName, signal); return logo ? [logo] : []; }, signal);
+      if (useAi && companyName) search(`The web, searched by the AI model, for a newer ${companyName} logo`, () => searchWeb("logo", { company: companyName, domain }, signal), signal);
       return () => controller.abort();
     }
     // A fresh start, also when React runs this twice in development.
     fallback.current = { personPending: 0, faceFound: false, logoDone: true, logos: [], settled: false };
-    search("Gravatar and GitHub", () => lookUpPeople(emails, sources, signal), signal, "person");
+    search("Gravatar and GitHub, by email address", () => lookUpPeople(emails, sources, signal), signal, "person");
     if (sources.includes("wikipedia") && name) {
       // Any one person with the name is offered; the user checks the article it links to.
-      search("Wikipedia", async () => { const found = await lookUpWikipedia(name, companyName, false, signal); return found ? [found] : []; }, signal, "person");
+      search(`Wikipedia, for ${name}`, async () => { const found = await lookUpWikipedia(name, companyName, false, signal); return found ? [found] : []; }, signal, "person");
     }
     if (useAi && name.split(/\s+/).length >= 2) {
-      search("Web search for the person", () => searchWeb("person", { name, company: companyName, title: person.jobTitle ?? "", domain }, signal), signal, "person");
+      search(`The web, searched by the AI model, for ${name}`, () => searchWeb("person", { name, company: companyName, title: person.jobTitle ?? "", domain }, signal), signal, "person");
     }
     if (sources.includes("logo") && companyName) {
-      search("Company logo", async () => {
+      search(`The company’s website, for the ${companyName} logo`, async () => {
         const [shared, own] = await Promise.all([
           colleagueLogo(colleaguesOf(contacts, companyName, contactId), signal),
           lookUpLogo(company, emails, false, signal),
@@ -313,7 +339,7 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
   }
 
   function draw() {
-    search("AI drawings", async () => {
+    search(`The AI model, drawing the ${companyName} logo`, async () => {
       const domain = logoDomain ?? company.website ?? choices.find((choice) => choice.source === "logo")?.foundFor ?? "";
       return drawLogos(companyName, domain);
     });
@@ -343,7 +369,9 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
 
   const groups = groupOrder.map((group) => ({ group, items: choices.filter((choice) => groupOf(choice) === group).sort((a, b) => rank(a) - rank(b)) }))
     .filter(({ items }) => items.length > 0);
+  const pending = places.filter((place) => place.status === "searching");
   const searching = pending.length > 0;
+  const drawing = pending.some((place) => place.label.startsWith("The AI model, drawing"));
 
   return <div className="photo-picker" role="group" aria-label={mode === "newer-logo" ? "Find a newer logo" : "Find a photo"}>
     <div className="photo-picker-strip" role="listbox" aria-label="Photos to choose from">
@@ -357,12 +385,12 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
       <div className="photo-picker-group">
         <span className="photo-picker-group-name">{searching ? "Searching" : "More"}</span>
         <div className="photo-picker-row">
-          {searching && <span className="photo-choice photo-choice-pending" role="status" title={`Still searching: ${pending.join(", ")}`}
-            aria-label={`Still searching: ${pending.join(", ")}`}><span className="contacts-spinner" aria-hidden="true" /></span>}
+          {searching && <span className="photo-choice photo-choice-pending" role="status" title={`Still searching: ${pending.map((place) => place.label).join("; ")}`}
+            aria-label="Still searching"><span className="contacts-spinner" aria-hidden="true" /></span>}
           {heldLogos.length > 0 && <button type="button" className="photo-choice photo-choice-action" disabled={saving}
             title="A photo of the person was found, so the company logo is not offered unless you ask"
             onClick={() => { offer(heldLogos, true); setHeldLogos([]); }}><Building2 size={16} aria-hidden="true" /><span>Logo</span></button>}
-          {canDraw && !pending.includes("AI drawings") && <button type="button" className="photo-choice photo-choice-action" disabled={saving}
+          {canDraw && !drawing && <button type="button" className="photo-choice photo-choice-action" disabled={saving}
             title="Have the AI model look the logo up and draw it" onClick={draw}><Sparkles size={16} aria-hidden="true" /><span>Draw</span></button>}
           <button type="button" className="photo-choice photo-choice-action" disabled={saving} title="Choose a picture file"
             onClick={() => fileInput?.click()}><ImageUp size={16} aria-hidden="true" /><span>File</span></button>
@@ -387,12 +415,19 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
         </div>
       </div>
     </div> : <div className="photo-finder" role="status">
-      <span className="photo-finder-message">{searching ? <><UserRoundSearch size={15} aria-hidden="true" /> Looking for photos…</>
+      <span className="photo-finder-message">{searching ? <><UserRoundSearch size={15} aria-hidden="true" /> Looking for photos in {pending.length === 1 ? "one place" : `${pending.length} places`}…</>
         : mode === "newer-logo" ? "No newer logo found." : canDraw ? "No photo or logo found. Draw the logo with the AI model, or choose a picture file." : "No photo or logo found. Choose a picture file."}</span>
       {error && <span className="photo-finder-error" role="alert">{error}</span>}
       <button type="button" onClick={onClose}>{searching ? "Cancel" : "Close"}</button>
     </div>}
-    {notes.length > 0 && !searching && <div className="photo-picker-notes">{notes.map((note, index) => <span key={index}>{note}</span>)}</div>}
+    {/* Each place searched and how it went: while searching, and afterwards when it explains a fallback to the logo, or an empty or failed search. */}
+    {places.length > 0 && (searching || !shown || (noFace && mode === "photo") || places.some((place) => place.status === "failed")) && <ul className="photo-picker-places" aria-label="Where photos are looked for">
+      {places.map((place) => <li key={place.id} className={`photo-picker-place is-${place.status}`}>
+        {place.status === "searching" ? <span className="contacts-spinner" aria-hidden="true" /> : <span className="photo-picker-place-mark" aria-hidden="true">{placeMarks[place.status]}</span>}
+        <span>{place.label}</span>
+        <span className="photo-picker-place-status">{placeStatus(place)}</span>
+      </li>)}
+    </ul>}
   </div>;
 }
 

@@ -528,7 +528,13 @@ button { cursor: pointer; }
 .photo-picker-group { display: grid; gap: 3px; }
 .photo-picker-group-name { color: var(--fo-muted); font-size: 0.9em; }
 .photo-picker-row { display: flex; flex-wrap: wrap; gap: 6px; }
-.photo-picker-notes { display: grid; gap: 2px; padding: 0 16px 8px; color: var(--fo-muted); }
+.photo-picker-places { display: grid; gap: 3px; margin: 0; padding: 4px 16px 10px; list-style: none; color: var(--fo-text); }
+.photo-picker-place { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.photo-picker-place .contacts-spinner { box-sizing: border-box; width: 9px; height: 9px; flex: 0 0 auto; align-self: center; margin: 0 2px; border-width: 2px; }
+.photo-picker-place-mark { width: 13px; flex: 0 0 auto; text-align: center; }
+.photo-picker-place.is-found .photo-picker-place-mark, .photo-picker-place.is-held .photo-picker-place-mark { color: var(--fo-accent); }
+.photo-picker-place.is-failed .photo-picker-place-mark, .photo-picker-place.is-failed .photo-picker-place-status { color: var(--contacts-danger); }
+.photo-picker-place-status { color: var(--fo-muted); }
 .photo-choice { --photo-choice-size: calc(44px * var(--contacts-font-scale)); position: relative; display: inline-grid; place-items: center; box-sizing: border-box; width: var(--photo-choice-size); height: var(--photo-choice-size); padding: 0; border: 1px solid var(--fo-border); border-radius: 50%; color: var(--fo-muted); background: #ffffff; font: inherit; }
 .contact-drawer .photo-picker button.photo-choice { padding: 0; border-radius: 50%; }
 .photo-choice img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
