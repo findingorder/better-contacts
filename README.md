@@ -110,12 +110,14 @@ cropped by hand, fitted to its content with **Fit**, and saved with a **Transpar
 background when it has none. When nothing is found, **Ask the AI to draw the logo** has the AI model look the logo up on
 the web and draw two or three SVG versions to choose from; drawings with scripts, links or external files are refused.
 
-A photo of the person's face always comes first; the company logo is only the fallback. **Find photo** asks every
-person source at once and offers everything found, not just the first. Each result joins a strip of round thumbnails as
-it arrives, showing each as it would be saved, with a spinner while sources are still searching and a **File** tile at
-the end. The company's logo is looked up alongside but held back: it is offered only when no source finds a face (then
-with a **Draw** tile for an AI drawing), or when you click **Logo**. The selection starts on the best result so far and
-follows better ones as they arrive until you pick or edit one. The selected choice opens below to crop, fit, make transparent, and save.
+A photo of the person's face always comes first; the company logo is only the fallback. **Find photo** looks in one
+place at a time, quickest first: Gravatar and GitHub, Wikipedia, then the web with the AI model; then, only if no face
+was found, a coworker's saved logo, the company's website, and the web for the logo. The free places are asked in the
+background from the start, so they are ready when their turn comes; the AI model is only asked when its turn comes. It
+shows only the place it is looking now, stops at the first place with a hit, and offers what it found with **Keep
+searching** to go on to the next place. Results join a strip of round thumbnails, each shown as it would be saved, with
+**Draw** (an AI drawing of the logo, once no face was found) and **File** tiles. The selected one opens below to crop,
+fit, make transparent, and save.
 
 With a Claude model chosen in Settings and **Search the web with the AI model** on, Find photo also has the model search
 the web as a person would (`src-tauri/src/web_photos.rs`): for photos of the person, from their name, job title and
