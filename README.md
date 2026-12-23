@@ -124,7 +124,7 @@ LinkedIn, Facebook, Instagram, X, TikTok or Pinterest), shows them to the model,
 right, best first, with its reason; its first choice is marked **AI**. The contact's email address is never sent.
 Automatic lookups for new contacts never use the AI model, so they cost nothing.
 
-Right-click the avatar in the drawer header (or press Shift+F10 on it) for its menu:
+Click or right-click the avatar in the drawer header (or press Enter, Space or Shift+F10 on it) for its menu:
 
 - **Find photo** looks the contact up now.
 - **Find newer logo**, for a company logo saved here, looks up the company's current logo on Wikidata, then asks the

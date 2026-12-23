@@ -109,6 +109,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
   // Where the shown photo came from, for Find newer logo.
   const [origin, setOrigin] = useState<{ key: string; origin: Partial<PhotoOrigin> }>();
   const [avatarMenu, setAvatarMenu] = useState<{ x: number; y: number }>();
+  const avatarMenuWasOpen = useRef(false);
   const [photoSearch, setPhotoSearch] = useState<{ id: number; key: string; mode: "photo" | "newer-logo"; initial?: FoundPhoto }>();
   const [photoDelete, setPhotoDelete] = useState<{ key: string; busy: boolean; error?: string }>();
   const [photoFileInput, setPhotoFileInput] = useState<HTMLInputElement | null>(null);
@@ -280,8 +281,16 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
   }}>
     <div className="contact-drawer-header">
       <div className="contact-drawer-heading">
-        {avatarColor && !isNew && <button type="button" className="contact-drawer-avatar" title="Right-click for photo options"
-          aria-label="Contact photo options" aria-haspopup="menu"
+        {avatarColor && !isNew && <button type="button" className="contact-drawer-avatar" title="Photo options"
+          aria-label="Contact photo options" aria-haspopup="menu" aria-expanded={Boolean(avatarMenu)}
+          // A click on the avatar while its menu is open closes it, rather than opening it again.
+          onPointerDown={() => { avatarMenuWasOpen.current = Boolean(avatarMenu); }}
+          onClick={(event) => {
+            if (avatarMenuWasOpen.current) { avatarMenuWasOpen.current = false; return; }
+            // A mouse click opens the menu where it was made; Enter or Space, below the avatar.
+            const box = event.currentTarget.getBoundingClientRect();
+            setAvatarMenu(event.detail > 0 ? { x: event.clientX, y: event.clientY } : { x: box.left, y: box.bottom + 4 });
+          }}
           onContextMenu={(event) => { event.preventDefault(); setAvatarMenu({ x: event.clientX, y: event.clientY }); }}
           onKeyDown={(event) => {
             if (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey)) return;
