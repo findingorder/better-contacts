@@ -491,10 +491,11 @@ export function FindPhoto({ contactId, initial, person, emails, company, skip, s
     </div>;
   }
 
-  // Still looking, or done: every image found to choose from, with drawing and picture files.
+  // Still looking: nothing but what is being looked at now, the same whether the search has just started or the user
+  // chose Keep Looking. Done: every image found to choose from, with drawing and picture files.
   return <div className="photo-picker" role="group" aria-label={label} onKeyDown={closeOnEscape}>
     {closeButton}
-    {(groups.length > 0 || !busy) && <div className="photo-picker-strip" role="listbox" aria-label="Images to choose from">
+    {!busy && <div className="photo-picker-strip" role="listbox" aria-label="Images to choose from">
       {groups.map(({ group, items }) => <div className="photo-picker-group" key={group}>
         <span className="photo-picker-group-name">{groupNames[group]}</span>
         <div className="photo-picker-row">
