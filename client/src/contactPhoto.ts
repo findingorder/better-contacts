@@ -23,20 +23,13 @@ export async function withTransparentBackground(photo: FoundPhoto): Promise<Foun
 }
 
 /**
- * The image set to save with its background extended to the edges of the circle. An image with no crop gets one: the
- * image itself when square, else its whole stage, so there is room to fill.
+ * The image set to save with its background extended to the edges of the circle. An image with no crop gets one of
+ * the whole image.
  */
 export async function withExtendedBackground(photo: FoundPhoto): Promise<FoundPhoto> {
   const extended = photo.extended ?? await extendedStage(photo.image, photo.background);
-  let crop = photo.crop;
-  if (!crop) {
-    const bitmap = await createImageBitmap(photo.image);
-    const square = bitmap.width === bitmap.height && photo.source !== "logo";
-    bitmap.close();
-    const margin = stageMargin / (1 + 2 * stageMargin);
-    crop = square ? { x: margin, y: margin, size: 1 - 2 * margin } : { x: 0, y: 0, size: 1 };
-  }
-  return { ...photo, crop, extend: true, transparent: false, extended };
+  // The whole image: a wide or tall one leaves room above and below, or beside it, to fill.
+  return { ...photo, crop: photo.crop ?? wholeImageCrop(), extend: true, transparent: false, extended };
 }
 
 /** The most pixels on a side of an extended stage: plenty for a 360-pixel avatar cropped from part of it. */
@@ -283,8 +276,22 @@ function isLight(bitmap: ImageBitmap) {
 
 const darkBackground = "#1f2328";
 
-/** Room around an image on its stage, as a share of its longer side: lets a crop center an icon at the very edge. */
-export const stageMargin = 0.08;
+/**
+ * Room around an image on its stage, as a share of its longer side: lets the crop circle move well past each edge, to
+ * center an icon at the very edge or leave room around the whole image.
+ */
+export const stageMargin = 0.25;
+
+/** The margin images were staged with before it grew, which crops kept with their originals without a margin used. */
+export const earlierStageMargin = 0.08;
+
+/** A crop made on a stage with another margin, as the same part of the image on this stage. */
+export function cropOnThisStage(crop: PhotoCrop, margin: number): PhotoCrop {
+  const scale = (1 + 2 * margin) / (1 + 2 * stageMargin);
+  const size = Math.min(1, crop.size * scale);
+  const clamp = (value: number) => Math.min(1 - size, Math.max(0, value));
+  return { x: clamp((crop.x - 0.5) * scale + 0.5), y: clamp((crop.y - 0.5) * scale + 0.5), size };
+}
 
 /** The side of an image's stage: its longer side, with the margin all around. */
 function stageSide(width: number, height: number) {
@@ -762,7 +769,7 @@ export async function saveContactImage(contactId: string, photo: FoundPhoto): Pr
   await saveContactPhoto(contactId, await preparedPhoto(photo), photoOrigin(photo));
   try {
     await saveContactOriginal(contactId, await keptOriginal(photo.image), {
-      crop: photo.crop, transparent: photo.transparent === true, extend: photo.extend === true, background: photo.background,
+      crop: photo.crop, margin: stageMargin, transparent: photo.transparent === true, extend: photo.extend === true, background: photo.background,
     });
   } catch (error) {
     if (error instanceof Error && error.message === "UNAUTHENTICATED") throw error;

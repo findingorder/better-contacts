@@ -463,6 +463,8 @@ export interface PhotoOrigin {
 /** How a saved image was cut from its original. */
 export interface ImageSettings {
   crop?: PhotoCrop;
+  /** The room around the image on the stage the crop was made on; crops kept without one used the earlier margin. */
+  margin?: number;
   transparent?: boolean;
   extend?: boolean;
   background?: string;

@@ -151,6 +151,8 @@ pub const MAX_ORIGINAL_BYTES: usize = 12_000_000;
 #[serde(rename_all = "camelCase")]
 struct ImageSettings {
     crop: Option<Crop>,
+    /// The room around the image on the stage the crop was made on, as a share of its longer side.
+    margin: Option<f64>,
     #[serde(default)]
     transparent: bool,
     #[serde(default)]
@@ -173,7 +175,8 @@ impl ImageSettings {
         let background_ok = self.background.as_deref().is_none_or(|color| {
             color.len() <= 40 && color.chars().all(|c| c.is_ascii_alphanumeric() || "#(),. %".contains(c))
         });
-        crop_ok && background_ok
+        let margin_ok = self.margin.is_none_or(|margin| margin.is_finite() && (0.0..=2.0).contains(&margin));
+        crop_ok && margin_ok && background_ok
     }
 }
 

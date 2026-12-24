@@ -5,7 +5,7 @@ import type { AvatarColor } from "./avatarPalette";
 import { CardScans, ScanViewer } from "./CardScans";
 import { ContactAvatar } from "./ContactAvatar";
 import { avatarInitial } from "./avatarInitial";
-import { initialPhoto, saveContactImage, stageMargin, wholeImageCrop, withExtendedBackground, withSuggestedCrop, withTransparentBackground } from "./contactPhoto";
+import { cropOnThisStage, earlierStageMargin, initialPhoto, saveContactImage, stageMargin, wholeImageCrop, withExtendedBackground, withSuggestedCrop, withTransparentBackground } from "./contactPhoto";
 import { ConfirmDialog, ContextMenu, type ContextMenuItem } from "./ContactMenus";
 import { FindPhoto, NewContactPhoto } from "./PhotoFinder";
 import { emptyDetails, newContactId, type CardImport } from "./newContact";
@@ -240,7 +240,8 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
       const source = origin.source && origin.source !== "placeholder" ? origin.source : "file";
       let photo = await withSuggestedCrop({ image, source, page: "", foundFor: origin.domain ?? "the contact’s current image", current: true });
       const margin = stageMargin / (1 + 2 * stageMargin);
-      photo = { ...photo, crop: settings.crop ?? photo.crop ?? { x: margin, y: margin, size: 1 - 2 * margin },
+      const saved = settings.crop && cropOnThisStage(settings.crop, settings.margin ?? earlierStageMargin);
+      photo = { ...photo, crop: saved ?? photo.crop ?? { x: margin, y: margin, size: 1 - 2 * margin },
         background: settings.background ?? photo.background };
       if (settings.transparent) photo = await withTransparentBackground(photo);
       if (settings.extend) photo = await withExtendedBackground(photo);
