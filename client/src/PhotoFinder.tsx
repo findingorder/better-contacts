@@ -242,7 +242,7 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
           run: (signal) => one(findNewerLogo(logoDomain, companyName, signal)) });
       }
       if (useAi && companyName) {
-        list.push({ looking: `Having the AI model search the web for a newer ${companyName} logo…`, name: "the web, with the AI model", kind: "logo", free: false,
+        list.push({ looking: `AI model is searching the web for a newer ${companyName} logo…`, name: "the web, with the AI model", kind: "logo", free: false,
           run: (signal) => searchWeb("logo", { company: companyName, domain }, signal) });
       }
       return list;
@@ -257,7 +257,7 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
         run: (signal) => one(lookUpWikipedia(name, companyName, false, signal)) });
     }
     if (useAi && name.split(/\s+/).length >= 2) {
-      list.push({ looking: `Having the AI model search the web for ${name}…`, name: "the web, with the AI model", kind: "person", free: false,
+      list.push({ looking: `AI model is searching the web for ${name}…`, name: "the web, with the AI model", kind: "person", free: false,
         run: (signal) => searchWeb("person", { name, company: companyName, title: person.jobTitle ?? "", domain }, signal) });
     }
     if (sources.includes("logo") && companyName) {
@@ -269,7 +269,7 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
       list.push({ looking: `Looking on ${companyName}’s website for its logo…`, name: "the company’s website", kind: "logo", free: true,
         run: (signal) => one(lookUpLogo(company, emails, false, signal)) });
       if (useAi) {
-        list.push({ looking: `Having the AI model search the web for the ${companyName} logo…`, name: "the web, with the AI model", kind: "logo", free: false,
+        list.push({ looking: `AI model is searching the web for the ${companyName} logo…`, name: "the web, with the AI model", kind: "logo", free: false,
           run: async (signal) => {
             const logo = await lookUpLogo(company, emails, true, signal);
             return logo ? [logo] : searchWeb("logo", { company: companyName, domain }, signal);
@@ -406,7 +406,7 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
   const groups = groupOrder.map((group) => ({ group, items: choices.filter((choice) => groupOf(choice) === group).sort((a, b) => rank(a) - rank(b)) }))
     .filter(({ items }) => items.length > 0);
   const busy = running || drawing;
-  const looking = drawing ? `The AI model is drawing the ${companyName} logo…` : running ? steps[at]?.looking : undefined;
+  const looking = drawing ? `AI model is drawing the ${companyName} logo…` : running ? steps[at]?.looking : undefined;
   const next = !running && at < steps.length ? steps[at] : undefined;
   // What is being looked at now, or the button to look further.
   // What is being looked at now, across the whole width of the panel.
