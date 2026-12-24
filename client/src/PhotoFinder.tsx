@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { ImageUp, Search, Sparkles, X } from "lucide-react";
+import { ImageUp, Sparkles, X } from "lucide-react";
 import { colleagueLogo, colleaguesOf, drawLogos, findContactPhoto, lookUpLogo, lookUpPeople, lookUpWikipedia, openPhotoSource, photoOrigin, photoSourceNames, searchWeb, type FoundPhoto, type PhotoCompany, type PhotoOrigin, type PhotoSource } from "./api";
-import { fittedCrop, preparedPhoto, previewImage, saveContactImage, shownImage, stageMargin, withExtendedBackground, withSuggestedCrop, withTransparentBackground } from "./contactPhoto";
+import { fittedCrop, previewImage, saveContactImage, shownImage, stageMargin, withExtendedBackground, withSuggestedCrop, withTransparentBackground } from "./contactPhoto";
 import { PhotoCropper } from "./PhotoCropper";
 import { ContactsContext } from "./contactsContext";
 
@@ -142,18 +142,6 @@ interface Step {
 /** An image offered in Find Image, with an id to keep it apart from the others while it is edited. */
 type Choice = FoundPhoto & { id: number };
 
-type ChoiceGroup = "person" | "logo" | "drawn" | "file";
-
-function groupOf(photo: FoundPhoto): ChoiceGroup {
-  if (photo.source === "file") return "file";
-  if (photo.drawn) return "drawn";
-  if (photo.source === "logo" || photo.kind === "logo") return "logo";
-  return "person";
-}
-
-const groupNames: Record<ChoiceGroup, string> = { person: "Person", logo: "Company logo", drawn: "AI drawings", file: "Your picture" };
-const groupOrder: readonly ChoiceGroup[] = ["file", "person", "logo", "drawn"];
-
 /**
  * How good a choice is to start on, lowest first: a picture the user chose, then an image matched by email, then the
  * AI agent's pick from the web (it checked the company), then Wikipedia (which may only match the name); then logos, a coworker's before the website's before the web's;
@@ -171,43 +159,11 @@ function rank(photo: FoundPhoto) {
   return 9;
 }
 
-/** The image as it would be saved, cropped and with its background, to show as a choice. */
-function usePreparedUrl(photo: FoundPhoto) {
-  const [prepared, setPrepared] = useState<{ photo: FoundPhoto; url: string }>();
-  useEffect(() => {
-    let url: string | undefined;
-    let stale = false;
-    preparedPhoto(photo).then((image) => {
-      if (stale) return;
-      url = URL.createObjectURL(image);
-      setPrepared({ photo, url });
-    }).catch(() => { /* the raw image is shown instead */ });
-    return () => { stale = true; if (url) URL.revokeObjectURL(url); };
-  }, [photo]);
-  return prepared?.photo === photo ? prepared.url : undefined;
-}
-
-/** A choice, small and round, as the avatar would show it. */
-function ChoiceThumb({ photo, selected, disabled, onSelect }: { photo: FoundPhoto; selected: boolean; disabled?: boolean; onSelect: () => void }) {
-  const raw = usePhotoUrl(photo);
-  const prepared = usePreparedUrl(photo);
-  const url = prepared ?? raw;
-  const label = photo.drawn ? `AI drawing: ${photo.drawn}` : photo.source === "file" ? photo.foundFor
-    : photo.source === "web" ? `Found on the web${photo.note ? `: ${photo.note}` : ""}` : photo.fromContact ? `From ${photo.fromContact}’s contact`
-      : photo.source === "logo" ? `Logo from ${photo.foundFor}` : `${photoSourceNames[photo.source as PhotoSource] ?? photo.source}`;
-  return <button type="button" role="option" aria-selected={selected} className="photo-choice" disabled={disabled} title={label} aria-label={label}
-    onClick={onSelect}>
-    {url && <img src={url} alt="" className={photo.transparent ? "photo-transparent" : undefined}
-      style={!prepared && photo.background && !photo.transparent ? { background: photo.background } : undefined} />}
-    {photo.aiPick && <span className="photo-choice-badge" aria-hidden="true">AI</span>}
-  </button>;
-}
-
 /**
- * Find Image: looks in one place at a time, quickest first, and the person's face before any logo. At the first place
- * with a hit it stops and offers what it found, with Keep searching to go on to the next place. The free places are
- * asked in the background from the start, so going on to them is instant; the AI agent is only asked when its turn
- * comes. The image selected opens below to crop, fit, and save.
+ * Find Image: looks in one place at a time, quickest first, and the person's face before any logo, showing only where
+ * it is looking. At the first place with a hit it stops and shows each image found alone, to use or keep looking past.
+ * The free places are asked in the background from the start, so going on to them is instant; the AI agent is only
+ * asked when its turn comes. An image chosen opens to crop, fit, and save.
  */
 export function FindPhoto({ contactId, initial, person, emails, company, skip, sources, onSaved, onClose, onUnauthenticated }: {
   contactId: string;
@@ -382,7 +338,7 @@ export function FindPhoto({ contactId, initial, person, emails, company, skip, s
     const domain = company.website ?? choices.find((choice) => choice.source === "logo")?.foundFor ?? "";
     drawLogos(companyName, domain)
       .then((drawings) => Promise.all(drawings.map(withSuggestedCrop)))
-      .then((drawings) => { if (drawings.length === 0) setNotes((current) => [...current, "The AI agent could not draw the logo."]); offer(drawings, true); })
+      .then((drawings) => { if (drawings.length === 0) setNotes((current) => [...current, "The AI agent could not draw the logo."]); offer(drawings, false, true); })
       .catch((caught: unknown) => {
         if (caught instanceof Error && caught.message === "UNAUTHENTICATED") { onUnauthenticated(); return; }
         setNotes((current) => [...current, caught instanceof Error ? caught.message : "The AI agent could not draw the logo."]);
@@ -417,8 +373,9 @@ export function FindPhoto({ contactId, initial, person, emails, company, skip, s
 
   /** Passes over the image shown: on to the next one found, or the next place to look, or else all those found. */
   function keepLooking() {
+    const current = editing ? shown?.id : toReview[0];
     setEditing(false);
-    const rest = toReview.slice(1);
+    const rest = toReview.filter((id) => id !== current);
     setToReview(rest);
     if (rest.length === 0 && at < steps.length) void lookFrom(at);
   }
@@ -434,16 +391,10 @@ export function FindPhoto({ contactId, initial, person, emails, company, skip, s
     setEditing(true);
   }
 
-  const groups = groupOrder.map((group) => ({ group, items: choices.filter((choice) => groupOf(choice) === group).sort((a, b) => rank(a) - rank(b)) }))
-    .filter(({ items }) => items.length > 0);
   const busy = running || drawing;
   const looking = drawing ? `AI agent is drawing the ${companyName} logo…` : running ? steps[at]?.looking : undefined;
-  const next = !running && at < steps.length ? steps[at] : undefined;
-  // What is being looked at now, or the button to look further.
   // What is being looked at now, across the whole width of the panel.
   const progress = looking && <span className="photo-picker-looking" role="status"><span className="contacts-spinner" aria-hidden="true" />{looking}</span>;
-  const keepSearching = next && <button type="button" className="photo-picker-more" disabled={saving} title={`Next: ${next.name}`}
-    onClick={() => void lookFrom(at)}><Search size={13} aria-hidden="true" /> Keep searching</button>;
 
   const canLookFurther = toReview.length > 1 || at < steps.length;
   const fileInputElement = <input ref={setFileInput} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(event) => {
@@ -492,46 +443,22 @@ export function FindPhoto({ contactId, initial, person, emails, company, skip, s
   }
 
   // Still looking: nothing but what is being looked at now, the same whether the search has just started or the user
-  // chose Keep Looking. Done: every image found to choose from, with drawing and picture files.
+  // chose Keep Looking. When there is nowhere left to look: drawing the logo, or an image file.
+  const nothingFound = choices.length === 0 ? "No image found." : "No more images found.";
   return <div className="photo-picker" role="group" aria-label={label} onKeyDown={closeOnEscape}>
     {closeButton}
-    {!busy && <div className="photo-picker-strip" role="listbox" aria-label="Images to choose from">
-      {groups.map(({ group, items }) => <div className="photo-picker-group" key={group}>
-        <span className="photo-picker-group-name">{groupNames[group]}</span>
-        <div className="photo-picker-row">
-          {items.map((choice) => <ChoiceThumb key={choice.id} photo={choice} selected={choice.id === shown?.id} disabled={saving}
-            onSelect={() => setSelected({ id: choice.id, byUser: true })} />)}
-        </div>
-      </div>)}
-      <div className="photo-picker-group">
-        <span className="photo-picker-group-name">More</span>
-        <div className="photo-picker-row">
-          {canDraw && !drawing && <button type="button" className="photo-choice photo-choice-action" disabled={saving}
-            title="Have the AI agent look the logo up and draw it" onClick={draw}><Sparkles size={16} aria-hidden="true" /><span>Draw</span></button>}
-          <button type="button" className="photo-choice photo-choice-action" disabled={saving} title="Choose a picture file"
-            onClick={() => fileInput?.click()}><ImageUp size={16} aria-hidden="true" /><span>File</span></button>
-        </div>
-      </div>
-    </div>}
     {fileInputElement}
-    {shown && url && !busy ? <div className="photo-finder">
-      <PhotoPreview photo={shown} url={url} onCrop={update} />
-      <div className="photo-finder-body">
-        <PhotoOrigin photo={shown} />
-        {shown.note && <span className="photo-finder-origin">AI: {shown.note}</span>}
-        <PhotoTools photo={shown} disabled={saving} onChange={update} />
-        {error && <span className="photo-finder-error" role="alert">{error}</span>}
-        <div className="photo-finder-actions">
-          <button type="button" className="photo-finder-use" disabled={saving} onClick={() => void accept(shown)}>{saving ? "Saving…" : "Use this image"}</button>
-          {keepSearching}
-        </div>
-      </div>
-    </div> : <div className="photo-finder">
-      {progress || <span className="photo-finder-message">{canDraw ? "No image or logo found. Draw the logo with the AI agent, or choose a picture file." : "No image or logo found. Choose a picture file."}</span>}
-      {keepSearching}
+    <div className="photo-finder photo-finder-searching">
+      {progress || <span className="photo-finder-message">
+        {nothingFound} {canDraw ? "Have the AI agent draw the logo, or choose an image file." : "Choose an image file instead."}
+      </span>}
+      {!busy && <div className="photo-finder-actions">
+        {canDraw && <button type="button" className="photo-picker-action" disabled={saving} title="Have the AI agent look the logo up and draw it" onClick={draw}>
+          <Sparkles size={13} aria-hidden="true" /> Draw the Logo</button>}
+        <button type="button" className="photo-picker-action" disabled={saving} onClick={() => fileInput?.click()}><ImageUp size={13} aria-hidden="true" /> Choose Image File…</button>
+      </div>}
       {error && <span className="photo-finder-error" role="alert">{error}</span>}
-    </div>}
-
+    </div>
     {notes.length > 0 && !busy && <div className="photo-picker-notes">{notes.map((note, index) => <span key={index}>{note}</span>)}</div>}
   </div>;
 }

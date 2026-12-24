@@ -116,10 +116,12 @@ place at a time, quickest first: Gravatar and GitHub, Wikipedia, then the web wi
 was found, a coworker's saved logo, the company's website, and the web for the logo. The free places are asked in the
 background from the start, so they are ready when their turn comes; the AI agent is only asked when its turn comes. It
 shows only the place it is looking now. At the first image found it shows nothing but that image, whole, with **Use
-This Image** and **Keep Looking** beside it. Keep Looking shows the next image found, or goes on to the next place. Use This Image
-opens the image to crop, with Fit and the background choices, before saving it. When every place has been searched, all the images found are offered in a strip of round
-thumbnails, with **Draw** (an AI drawing of the logo, once no face was found) and **File** tiles. The × in the panel's
-corner, or Escape, closes it.
+This Image** and **Keep Looking** beside it. Keep Looking shows the next image found, or goes back to searching, with
+only the progress line, at the next place. Use This Image opens the image to crop, with Fit and the background
+choices, before saving it. Those are the only three views: searching, the image found, and cropping. When every place
+has been searched, the searching view says so and offers **Draw the Logo** (an AI drawing, once no face was found;
+each drawing is shown like an image found) and **Choose Image File…**. The × in the panel's corner, or Escape, closes
+it.
 
 With a Claude model chosen in Settings and **Search the web with the AI agent** on, Find Image also has the model search
 the web as a person would (`src-tauri/src/web_photos.rs`): for images of the person, from their name, job title and
