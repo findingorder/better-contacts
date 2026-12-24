@@ -531,7 +531,7 @@ export function FindPhoto({ contactId, initial, person, emails, company, skip, s
     if (typed) searchAgain(renaming.kind, typed);
   }} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setRenaming(undefined); } }}>
     <label>
-      <span>{renaming.kind === "logo" ? "Company name to search for" : "Person’s name to search for"}</span>
+      <span>{renaming.kind === "logo" ? "Company name to search for" : "Text to search for"}</span>
       {/* eslint-disable-next-line jsx-a11y/no-autofocus -- it opens at the user's click, to type in */}
       <input type="text" autoFocus value={renaming.text} onChange={(event) => setRenaming({ ...renaming, text: event.target.value })} />
     </label>
