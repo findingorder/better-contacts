@@ -1,5 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { ImageUp, Sparkles, X } from "lucide-react";
+import { ImageUp, Search, Sparkles, X } from "lucide-react";
 import { colleagueLogo, colleaguesOf, drawLogos, findContactPhoto, lookUpLogo, lookUpLogos, lookUpPeople, lookUpWikipedia, openPhotoSource, photoOrigin, photoSourceNames, searchWeb, type FoundPhoto, type PhotoCompany, type PhotoOrigin, type PhotoSource } from "./api";
 import { fittedCrop, previewImage, saveContactImage, shownImage, stageMargin, withExtendedBackground, withSuggestedCrop, withTransparentBackground } from "./contactPhoto";
 import { PhotoCropper } from "./PhotoCropper";
@@ -139,6 +139,14 @@ interface Step {
   run: (signal: AbortSignal) => Promise<FoundPhoto[]>;
 }
 
+/** The names Find Image searches for, and where it starts: every place, or only the places for the company's logo. */
+type SearchNames = { person: string; company: string; companyChanged: boolean; from: "person" | "logo" };
+
+/** Whether an image found is a logo rather than an image of the person. */
+function isLogo(photo: FoundPhoto) {
+  return photo.source === "logo" || photo.kind === "logo" || Boolean(photo.drawn);
+}
+
 /** An image offered in Find Image, with an id to keep it apart from the others while it is edited. */
 type Choice = FoundPhoto & { id: number };
 
@@ -183,13 +191,20 @@ export function FindPhoto({ contactId, initial, person, emails, company, skip, s
   const contacts = useContext(ContactsContext);
   const [choices, setChoices] = useState<Choice[]>(() => initial ? [{ ...initial, id: 1 }] : []);
   const [selected, setSelected] = useState<{ id: number; byUser: boolean } | undefined>(() => initial ? { id: 1, byUser: true } : undefined);
-  const companyName = company.name?.trim() ?? "";
-  const name = person.name.trim();
+  // The names searched for: the contact's, until the user changes one with Update Search Name. A company name the
+  // user typed is looked up by name alone, since the contact's website and email domains may be what misled the search.
+  const [search, setSearch] = useState<SearchNames>(() => ({ person: person.name.trim(), company: company.name?.trim() ?? "", companyChanged: false, from: "person" }));
+  const companyName = search.company;
+  const name = search.person;
   const useAi = sources.includes("ai");
-  // The places to look, in order: built once, since a Find Image is for one contact as it was when opened.
-  const [steps] = useState<Step[]>(() => {
+  // The places to look, in order: built anew only when the user changes a name to search for.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const steps = useMemo(() => makeSteps(), [search]);
+  function makeSteps(): Step[] {
     if (initial) return [];
-    const domain = company.website ?? "";
+    const logoCompany: PhotoCompany = search.companyChanged ? { name: search.company } : company;
+    const logoEmails = search.companyChanged ? [] : emails;
+    const domain = logoCompany.website ?? "";
     const one = (find: Promise<FoundPhoto | null>) => find.then((photo) => photo ? [photo] : []);
     const list: Step[] = [];
     if (emails.length > 0 && sources.some((source) => source === "gravatar" || source === "github")) {
@@ -212,22 +227,22 @@ export function FindPhoto({ contactId, initial, person, emails, company, skip, s
           run: (signal) => one(colleagueLogo(colleagues, signal)) });
       }
       list.push({ looking: `Looking on ${companyName}’s website for its logo…`, name: "the company’s website", kind: "logo", free: true,
-        run: (signal) => lookUpLogos("site", company, emails, signal) });
+        run: (signal) => lookUpLogos("site", logoCompany, logoEmails, signal) });
       list.push({ looking: `Looking on Wikimedia Commons for the ${companyName} logo…`, name: "Wikimedia Commons", kind: "logo", free: true,
-        run: (signal) => lookUpLogos("commons", company, emails, signal) });
+        run: (signal) => lookUpLogos("commons", logoCompany, logoEmails, signal) });
       if (useAi) {
         // The AI agent finds the website of a company whose domain is not known, and searches the web for its logo.
         list.push({ looking: `AI agent is searching the web for the ${companyName} logo…`, name: "the web, with the AI agent", kind: "logo", free: false,
           run: async (signal) => {
             const [logo, found] = await Promise.all([
-              lookUpLogo(company, emails, true, signal).catch(() => null), searchWeb("logo", { company: companyName, domain }, signal),
+              lookUpLogo(logoCompany, logoEmails, true, signal).catch(() => null), searchWeb("logo", { company: companyName, domain }, signal),
             ]);
             return logo ? [logo, ...found] : found;
           } });
       }
     }
     return list;
-  });
+  }
   // The next place to look, and whether it is being looked in now.
   const [at, setAt] = useState(0);
   const [running, setRunning] = useState(!initial);
@@ -238,6 +253,8 @@ export function FindPhoto({ contactId, initial, person, emails, company, skip, s
   // Editing the chosen image (cropping it and the like) before saving.
   const [editing, setEditing] = useState(Boolean(initial));
   const [notes, setNotes] = useState<string[]>([]);
+  // Update Search Name: which name is being changed, and the text typed.
+  const [renaming, setRenaming] = useState<{ kind: "person" | "logo"; text: string }>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const [fileInput, setFileInput] = useState<HTMLInputElement | null>(null);
@@ -341,11 +358,12 @@ export function FindPhoto({ contactId, initial, person, emails, company, skip, s
     results.current = new Map();
     // The free places are asked at once, so each is ready when its turn comes.
     steps.forEach((step, index) => { if (step.free) void resultsOf(index, searching.signal); });
-    void lookFrom(0);
+    const firstLogo = steps.findIndex((step) => step.kind === "logo");
+    void lookFrom(search.from === "person" ? 0 : firstLogo < 0 ? steps.length : firstLogo);
     return () => searching.abort();
-    // Runs once per Find Image; the drawer gives each its own key.
+    // Runs once per Find Image, and again with each name the user types to search for.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [steps]);
 
   function update(photo: FoundPhoto) {
     if (!shown) return;
@@ -391,6 +409,25 @@ export function FindPhoto({ contactId, initial, person, emails, company, skip, s
   const reviewing = editing ? undefined : choices.find((choice) => choice.id === toReview[0]);
   const reviewUrl = usePhotoUrl(reviewing);
 
+  /**
+   * Searches again with a name the user typed: the person's name searches every place again, the company's name only
+   * the places for its logo. Images already shown are not shown again.
+   */
+  function searchAgain(kind: "person" | "logo", typed: string) {
+    setRenaming(undefined);
+    setEditing(false);
+    setNotes([]);
+    setToReview([]);
+    setAt(0);
+    setRunning(true);
+    if (kind === "person") {
+      setFaceFound(false);
+      setSearch((current) => ({ ...current, person: typed, from: "person" }));
+    } else {
+      setSearch((current) => ({ ...current, company: typed, companyChanged: true, from: "logo" }));
+    }
+  }
+
   /** Passes over the image shown: on to the next one found, or the next place to look, or else all those found. */
   function keepLooking() {
     const current = editing ? shown?.id : toReview[0];
@@ -428,16 +465,38 @@ export function FindPhoto({ contactId, initial, person, emails, company, skip, s
   </button>;
   const closeOnEscape = (event: React.KeyboardEvent) => { if (event.key === "Escape" && !saving) { event.stopPropagation(); onClose(); } };
 
+  function startRenaming(kind: "person" | "logo") {
+    setRenaming({ kind, text: kind === "logo" ? companyName : name });
+  }
+
+  // Update Search Name: the name to search for instead, for the person or for the company's logo.
+  const renameForm = renaming && <form className="photo-search-name" onSubmit={(event) => {
+    event.preventDefault();
+    const typed = renaming.text.trim();
+    if (typed) searchAgain(renaming.kind, typed);
+  }} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setRenaming(undefined); } }}>
+    <label>
+      <span>{renaming.kind === "logo" ? "Company name to search for" : "Person’s name to search for"}</span>
+      {/* eslint-disable-next-line jsx-a11y/no-autofocus -- it opens at the user's click, to type in */}
+      <input type="text" autoFocus value={renaming.text} onChange={(event) => setRenaming({ ...renaming, text: event.target.value })} />
+    </label>
+    <div className="photo-search-name-actions">
+      <button type="submit" className="photo-finder-use" disabled={!renaming.text.trim()}>Search</button>
+      <button type="button" onClick={() => setRenaming(undefined)}>Cancel</button>
+    </div>
+  </form>;
+
   // An image found: shown whole, with nothing but the choice to use it or keep looking.
   if (reviewing) {
     return <div className="photo-picker photo-review" role="group" aria-label={label} onKeyDown={closeOnEscape}>
       {closeButton}
       {reviewUrl && <img className={reviewing.hasTransparency ? "photo-review-image photo-transparent" : "photo-review-image"} src={reviewUrl}
         alt="Image found for this contact" style={reviewing.background && !reviewing.hasTransparency ? { background: reviewing.background } : undefined} />}
-      <div className="photo-review-actions">
+      {renaming ? renameForm : <div className="photo-review-actions">
         <button type="button" className="photo-finder-use" onClick={() => chooseImage(reviewing)}>Use This Image</button>
         <button type="button" onClick={keepLooking}>Keep Looking</button>
-      </div>
+        <button type="button" onClick={() => startRenaming(isLogo(reviewing) ? "logo" : "person")}>Update Search Name</button>
+      </div>}
     </div>;
   }
 
@@ -472,10 +531,13 @@ export function FindPhoto({ contactId, initial, person, emails, company, skip, s
       {progress || <span className="photo-finder-message">
         {nothingFound} {canDraw ? "Have the AI agent draw the logo, or choose an image file." : "Choose an image file instead."}
       </span>}
-      {!busy && <div className="photo-finder-actions">
+      {!busy && renaming && renameForm}
+      {!busy && !renaming && <div className="photo-finder-actions">
         {canDraw && <button type="button" className="photo-picker-action" disabled={saving} title="Have the AI agent look the logo up and draw it" onClick={draw}>
           <Sparkles size={13} aria-hidden="true" /> Draw the Logo</button>}
         <button type="button" className="photo-picker-action" disabled={saving} onClick={() => fileInput?.click()}><ImageUp size={13} aria-hidden="true" /> Choose Image File…</button>
+        <button type="button" className="photo-picker-action" disabled={saving}
+          onClick={() => startRenaming(steps.at(-1)?.kind === "logo" && companyName ? "logo" : "person")}><Search size={13} aria-hidden="true" /> Update Search Name</button>
       </div>}
       {error && <span className="photo-finder-error" role="alert">{error}</span>}
     </div>

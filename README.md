@@ -119,7 +119,10 @@ free and with no key), and the web for the logo. These come from `GET /api/photo
 (`src-tauri/src/logo_images.rs`). The same image found in two places is shown only once. The free places are asked in the
 background from the start, so they are ready when their turn comes; the AI agent is only asked when its turn comes. It
 shows only the place it is looking now. At the first image found it shows nothing but that image, whole, with **Use
-This Image** and **Keep Looking** beside it. Keep Looking shows the next image found, or goes back to searching, with
+This Image**, **Keep Looking** and **Update Search Name** beside it. Update Search Name opens a box to type a
+different name to search for: the company's name when the image is a logo (looked up by that name alone, not the
+contact's website or email domains, and only in the places for logos), otherwise the person's name (every place
+again). Images already shown are not shown again. The view that says nothing more was found has it too. Keep Looking shows the next image found, or goes back to searching, with
 only the progress line, at the next place. Use This Image opens the image to crop, with Fit and the background
 choices, before saving it. Those are the only three views: searching, the image found, and cropping. When every place
 has been searched, the searching view says so and offers **Draw the Logo** (an AI drawing, once no face was found;

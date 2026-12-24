@@ -558,3 +558,9 @@ button { cursor: pointer; }
 .photo-finder-searching .photo-finder-message { display: block; flex: 1 1 auto; min-width: 0; }
 .photo-finder-searching .photo-finder-actions { display: grid; flex: 0 0 auto; gap: 6px; }
 .contact-drawer .photo-picker .photo-finder-searching .photo-picker-action { justify-content: flex-start; }
+/* Update Search Name: the name to search for instead, with Search and Cancel. */
+.photo-search-name { display: grid; flex: 0 1 260px; gap: 8px; min-width: 0; }
+.photo-search-name label { display: grid; gap: 4px; color: var(--fo-muted); }
+.contact-drawer .photo-search-name input { box-sizing: border-box; width: 100%; min-width: 0; padding: 5px 8px; border: 1px solid var(--fo-border); border-radius: 4px; color: var(--fo-text-strong); background: var(--fo-editor); font: inherit; }
+.contact-drawer .photo-search-name input:focus { border-color: var(--fo-accent); outline: none; }
+.photo-search-name-actions { display: flex; gap: 8px; }
