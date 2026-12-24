@@ -204,6 +204,8 @@ export interface FoundPhoto {
   note?: string;
   /** The AI agent's first choice among those it found. */
   aiPick?: boolean;
+  /** The contact's own image as saved, opened to adjust its cropping. */
+  current?: boolean;
   /** The public page the image belongs to, to check whose it is. */
   page: string;
   /** The email address or company domain it was found for, or the file's name. */
@@ -411,7 +413,7 @@ export function canLookUpPhoto(emails: readonly string[], sources: readonly Phot
     || (hasName && (sources.includes("wikipedia") || sources.includes("ai")));
 }
 
-/** Where a saved image came from: recorded with it, so a company logo can later be updated with Find newer logo. */
+/** Where a saved image came from: recorded with it, so Find a Different Image can pass over the same one. */
 export interface PhotoOrigin {
   /** "placeholder": the contact's initial, saved in place of a removed image. */
   source: "gravatar" | "github" | "wikipedia" | "web" | "logo" | "file" | "placeholder";
@@ -440,6 +442,14 @@ export async function saveContactPhoto(contactId: string, image: Blob, origin: P
  * Removes the contact's image. Outlook does not let apps remove one, only replace it, so when it refuses, the
  * contact's initial from `placeholder` is saved in its place: Outlook and phones show that, and this app its own initial.
  */
+/** The contact's image as saved in Outlook, to adjust its cropping. */
+export async function fetchContactImage(contact: Contact): Promise<Blob> {
+  const response = await fetch(contactPhotoUrl(contact));
+  if (response.status === 401) throw new Error("UNAUTHENTICATED");
+  if (!response.ok) throw new Error(await serverMessage(response, "Could not load the contact’s image. Try again."));
+  return response.blob();
+}
+
 export async function deleteContactPhoto(contactId: string, placeholder: () => Promise<Blob>): Promise<void> {
   const response = await fetch(`/api/contacts/${encodeURIComponent(contactId)}/photo`, { method: "DELETE" });
   if (response.status === 401) throw new Error("UNAUTHENTICATED");
@@ -454,17 +464,6 @@ export async function fetchPhotoOrigin(contactId: string, signal?: AbortSignal):
   const body = await response.json() as { source?: unknown; domain?: unknown };
   const source = ["gravatar", "github", "wikipedia", "web", "logo", "file", "placeholder"].find((name) => name === body.source) as PhotoOrigin["source"] | undefined;
   return { source, domain: typeof body.domain === "string" && body.domain ? body.domain : undefined };
-}
-
-/** The company's current logo, looked up now (Wikidata, then the AI agent), rather than the built-in one. */
-export async function findNewerLogo(domain: string, company: string, signal?: AbortSignal): Promise<FoundPhoto | null> {
-  const response = await fetch(`/api/photos/newer-logo?${new URLSearchParams({ domain, company })}`, { signal });
-  if (response.status === 404) return null;
-  if (!response.ok) throw new Error(await serverMessage(response, "Could not look for a newer logo. Try again."));
-  return {
-    image: await response.blob(), source: "logo",
-    page: response.headers.get("X-Photo-Page") ?? "", foundFor: response.headers.get("X-Photo-For") ?? domain,
-  };
 }
 
 /** Opens a found image's page: in the default browser from the desktop app, in a new tab in a browser. */

@@ -213,8 +213,8 @@ impl Directory {
     }
 }
 
-/// Logos updated in the field with Find newer logo, by domain: a Commons file name, or an image's address. They take
-/// the place of the built-in directory's, and are kept in `logo-updates.json` in the app's data folder.
+/// Logos updated in the field by Find newer logo in earlier versions, by domain: a Commons file name, or an image's
+/// address. They take the place of the built-in directory's, and are kept in `logo-updates.json` in the app's data folder.
 static UPDATES: LazyLock<Mutex<Option<HashMap<String, String>>>> = LazyLock::new(Default::default);
 
 fn updates_file(state: &AppState) -> std::path::PathBuf {
@@ -227,23 +227,6 @@ fn updated_logo(state: &AppState, domain: &str) -> Option<String> {
         std::fs::read(updates_file(state)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
     });
     updates.get(domain).cloned()
-}
-
-fn save_updated_logo(state: &AppState, domain: &str, logo: &str) {
-    let _ = updated_logo(state, domain);
-    let mut updates = UPDATES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let updates = updates.get_or_insert_with(HashMap::new);
-    updates.insert(domain.to_string(), logo.to_string());
-    let path = updates_file(state);
-    let saved = serde_json::to_vec_pretty(updates).map_err(std::io::Error::other).and_then(|bytes| {
-        if let Some(folder) = path.parent() {
-            std::fs::create_dir_all(folder)?;
-        }
-        std::fs::write(&path, bytes)
-    });
-    if let Err(error) = saved {
-        eprintln!("Could not save the updated logo of {domain}: {error}");
-    }
 }
 
 /// The logo to use for a domain: one updated in the field, or the directory's.
@@ -385,99 +368,6 @@ fn is_safe_svg(svg: &str) -> bool {
     true
 }
 
-#[derive(Deserialize)]
-pub struct NewerLogoQuery {
-    domain: String,
-    #[serde(default)]
-    company: String,
-}
-
-/// Find newer logo: the company's current logo, looked up now rather than taken from the built-in directory. Wikidata
-/// is asked first; when it has no logo for the company, the AI agent is asked for the logo image on the company's own
-/// website. What is found replaces the directory's logo for this company from then on.
-pub async fn newer_logo(State(state): State<AppState>, Query(query): Query<NewerLogoQuery>) -> ApiResult {
-    let domain = company_domain(&query.domain).ok_or(ApiError::BadRequest("Invalid company domain."))?;
-    let company = query.company.trim();
-    let from_wikidata = match wikidata_logo(&domain, company).await {
-        Ok(found) => found,
-        Err(reason) => {
-            eprintln!("Could not ask Wikidata for the logo of {domain}: {reason}");
-            None
-        }
-    };
-    let mut found = None;
-    if let Some(file) = from_wikidata {
-        if let Ok(Some(logo)) = commons_logo(&file).await {
-            save_updated_logo(&state, &domain, &file);
-            found = Some(logo);
-        }
-    }
-    if found.is_none() {
-        let name = if company.is_empty() { domain.as_str() } else { company };
-        let question = format!("Find the current official logo of the company {name:?}, whose website is {domain}.");
-        let answer = ask_model(&state, LOGO_INSTRUCTIONS, &question, 3, 4000).await?;
-        if let Some(address) = logo_address_in_answer(&answer, &domain) {
-            if let Ok(Some(logo)) = image_at(&address).await {
-                save_updated_logo(&state, &domain, &address);
-                found = Some(logo);
-            }
-        }
-    }
-    let Some((bytes, content_type, page)) = found else {
-        return Err(ApiError::Failed(StatusCode::NOT_FOUND, "No newer logo found."));
-    };
-    let headers = [
-        (header::CONTENT_TYPE, content_type.to_string()),
-        (header::CACHE_CONTROL, "no-store".to_string()),
-        (PHOTO_SOURCE, "logo".to_string()),
-        (PHOTO_PAGE, page),
-        (PHOTO_FOR, domain),
-    ];
-    Ok((headers, bytes).into_response())
-}
-
-const LOGO_INSTRUCTIONS: &str = "You find a company's current official logo. Reply with only the full https address of \
-the logo as a PNG, JPEG or WebP image file, on the company's own website or on upload.wikimedia.org, and nothing else. \
-Prefer a large, square or nearly square version. If you cannot find one, reply NONE.";
-
-/// The logo image address in the model's answer: https, on the company's own domain or Wikimedia's.
-fn logo_address_in_answer(answer: &str, domain: &str) -> Option<String> {
-    answer.split(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\'' | '(' | ')' | '`' | '*')).find_map(|word| {
-        let url = url::Url::parse(word.trim_end_matches(['.', ','])).ok()?;
-        let host = url.host_str()?.to_ascii_lowercase();
-        let own = host == domain || host.ends_with(&format!(".{domain}")) || host == "upload.wikimedia.org";
-        (url.scheme() == "https" && own && is_public_name(&host) && url.username().is_empty()).then(|| url.to_string())
-    })
-}
-
-/// The company's current logo file on Commons, from Wikidata: the company found by name whose website is `domain`.
-async fn wikidata_logo(domain: &str, company: &str) -> Result<Option<String>, String> {
-    let mut names = vec![company.to_string()];
-    names.push(domain.split('.').next().unwrap_or(domain).to_string());
-    for name in names.into_iter().filter(|name| !name.is_empty()) {
-        let search = url::Url::parse_with_params("https://www.wikidata.org/w/api.php", &[
-            ("action", "wbsearchentities"), ("search", name.as_str()), ("language", "en"), ("type", "item"), ("limit", "7"), ("format", "json"),
-        ]).map_err(|error| error.to_string())?;
-        let results = wikidata_json(&search).await?;
-        let ids: Vec<&str> = results["search"].as_array().into_iter().flatten().filter_map(|item| item["id"].as_str()).collect();
-        if ids.is_empty() {
-            continue;
-        }
-        let entities = url::Url::parse_with_params("https://www.wikidata.org/w/api.php", &[
-            ("action", "wbgetentities"), ("ids", ids.join("|").as_str()), ("props", "claims"), ("format", "json"),
-        ]).map_err(|error| error.to_string())?;
-        let entities = wikidata_json(&entities).await?;
-        for id in ids {
-            let claims = &entities["entities"][id]["claims"];
-            let sites = claim_values(&claims["P856"]);
-            if sites.iter().filter_map(|site| company_domain(site)).any(|site| site == domain) {
-                return Ok(current_claim(&claims["P154"]));
-            }
-        }
-    }
-    Ok(None)
-}
-
 /// JSON from Wikidata or Wikipedia, asked once more after a pause if refused, as they do to bursts of requests.
 pub(crate) async fn wikidata_json(url: &url::Url) -> Result<serde_json::Value, String> {
     for attempt in 0..2 {
@@ -489,10 +379,6 @@ pub(crate) async fn wikidata_json(url: &url::Url) -> Result<serde_json::Value, S
         }
     }
     Err("Wikidata did not answer".into())
-}
-
-fn claim_values(claims: &serde_json::Value) -> Vec<String> {
-    claims.as_array().into_iter().flatten().filter_map(|claim| claim["mainsnak"]["datavalue"]["value"].as_str().map(str::to_string)).collect()
 }
 
 /// The current value of a claim: the preferred one, else a normal one, never a deprecated or retired one.
@@ -874,15 +760,6 @@ mod tests {
             "https://192.168.1.10/", "nobody@example.com", "x@[127.0.0.1]", "intranet"] {
             assert_eq!(company_domain(not_a_company), None, "{not_a_company}");
         }
-    }
-
-    #[test]
-    fn takes_logo_addresses_only_from_the_company_or_wikimedia() {
-        assert_eq!(logo_address_in_answer("https://www.att.com/logo.png", "att.com").as_deref(), Some("https://www.att.com/logo.png"));
-        assert!(logo_address_in_answer("Here: https://upload.wikimedia.org/a/b/Logo.png.", "att.com").is_some());
-        assert_eq!(logo_address_in_answer("https://evil.example/logo.png", "att.com"), None);
-        assert_eq!(logo_address_in_answer("http://www.att.com/logo.png", "att.com"), None);
-        assert_eq!(logo_address_in_answer("NONE", "att.com"), None);
     }
 
     #[test]

@@ -130,10 +130,12 @@ Automatic lookups for new contacts never use the AI agent, so they cost nothing.
 
 Click or right-click the avatar in the drawer header (or press Enter, Space or Shift+F10 on it) for its menu:
 
-- **Find image** looks the contact up now.
-- **Find newer logo**, for a company logo saved here, looks up the company's current logo on Wikidata, then asks the
-  AI agent. An accepted logo replaces the built-in one for every contact at that company, and is kept in
-  `logo-updates.json` in the app's data folder.
+- **Find image**, for a contact without an image, looks the contact up now.
+- **Adjust Cropping**, for a contact with an image, opens the saved image to crop again, with Fit and the background
+  choices. Only the saved image is kept, not the larger original, so cropping can move in from it; Extend background
+  fills any room beyond it.
+- **Find a Different Image**, for a contact with an image, searches again as Keep Looking does, passing over the
+  image the contact already has (the same Gravatar, GitHub or Wikipedia image, or the same company's logo).
 - **Choose image file…** uses a JPEG, PNG, or WebP picture.
 - **Delete avatar image…** takes the image off the contact. Microsoft Graph has no way to remove a contact's image,
   only to replace it, so the contact's initial, drawn like its avatar, is saved in its place for Outlook and phones to

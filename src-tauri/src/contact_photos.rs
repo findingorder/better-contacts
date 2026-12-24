@@ -89,7 +89,7 @@ fn is_placeholder_photo(bytes: &[u8]) -> bool {
     bytes.starts_with(b"\x89PNG") && bytes[..bytes.len().min(256)].windows(PLACEHOLDER_MARK.len()).any(|window| window == PLACEHOLDER_MARK)
 }
 
-/// Where a saved image came from, kept on the contact so the drawer can offer Find newer logo for a logo.
+/// Where a saved image came from, kept on the contact so Find a Different Image can pass over the same one.
 const SOURCE_EXTENSION: &str = "com.bettercontacts.photo";
 
 #[derive(Deserialize)]

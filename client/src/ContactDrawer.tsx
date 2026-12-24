@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Copy, ImageUp, Plus, RefreshCw, Star, Trash2, UserRoundSearch, X } from "lucide-react";
-import { addCardScan, canLookUpPhoto, createContact, deleteContactPhoto, fetchPhotoOrigin, photoOrigin, saveContactPhoto, type FoundPhoto, type PhotoOrigin, type PhotoSource, fetchContact, readBusinessCard, updateContact, updateContactFavorite, type Contact, type CardScan, type ContactAddress, type ContactChanges, type ContactDetails, type ContactEmailAddress } from "./api";
+import { Copy, Crop, ImageUp, Plus, Star, Trash2, UserRoundSearch, X } from "lucide-react";
+import { addCardScan, canLookUpPhoto, createContact, deleteContactPhoto, fetchContactImage, fetchPhotoOrigin, photoOrigin, saveContactPhoto, type FoundPhoto, type PhotoOrigin, type PhotoSource, fetchContact, readBusinessCard, updateContact, updateContactFavorite, type Contact, type CardScan, type ContactAddress, type ContactChanges, type ContactDetails, type ContactEmailAddress } from "./api";
 import type { AvatarColor } from "./avatarPalette";
 import { CardScans, ScanViewer } from "./CardScans";
 import { ContactAvatar } from "./ContactAvatar";
 import { avatarInitial } from "./avatarInitial";
-import { initialPhoto, preparedPhoto, toContactPhoto, withSuggestedCrop } from "./contactPhoto";
+import { initialPhoto, preparedPhoto, stageMargin, toContactPhoto, withSuggestedCrop } from "./contactPhoto";
 import { ConfirmDialog, ContextMenu, type ContextMenuItem } from "./ContactMenus";
 import { FindPhoto, NewContactPhoto } from "./PhotoFinder";
 import { emptyDetails, newContactId, type CardImport } from "./newContact";
@@ -107,11 +107,11 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
   const [notice, setNotice] = useState<{ id: string; message: string }>();
   // Whether the open contact's avatar found an image, for the version of it shown.
   const [photoStatus, setPhotoStatus] = useState<{ key: string; hasPhoto: boolean }>();
-  // Where the shown image came from, for Find newer logo.
+  // Where the shown image came from, so Find a Different Image passes over the same one.
   const [origin, setOrigin] = useState<{ key: string; origin: Partial<PhotoOrigin> }>();
   const [avatarMenu, setAvatarMenu] = useState<{ x: number; y: number }>();
   const avatarMenuWasOpen = useRef(false);
-  const [photoSearch, setPhotoSearch] = useState<{ id: number; key: string; mode: "photo" | "newer-logo"; initial?: FoundPhoto }>();
+  const [photoSearch, setPhotoSearch] = useState<{ id: number; key: string; initial?: FoundPhoto; skip?: Partial<PhotoOrigin> }>();
   const [photoDelete, setPhotoDelete] = useState<{ key: string; busy: boolean; error?: string }>();
   const [photoFileInput, setPhotoFileInput] = useState<HTMLInputElement | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -182,7 +182,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
     }
   }
 
-  // Where the shown image came from, asked once it is known the contact has one (for Find newer logo).
+  // Where the shown image came from, asked once it is known the contact has one (for Find a Different Image).
   const shownPhotoKey = contact && contact.id !== newContactId ? `${contact.id}:${contact.photoVersion ?? 0}` : undefined;
   const photoShown = shownPhotoKey != null && photoStatus?.key === shownPhotoKey && photoStatus.hasPhoto;
   useEffect(() => {
@@ -214,10 +214,28 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
   // Each card import gets its own form and draft, so a second card never mixes with the first.
   const editorKey = isNew && cardImport ? `${newContactId}:${cardImport.id}` : contact.id;
 
-  function startPhotoSearch(mode: "photo" | "newer-logo", initial?: FoundPhoto) {
+  function startPhotoSearch(initial?: FoundPhoto, skip?: Partial<PhotoOrigin>) {
     setNotice(undefined);
     // A new id each time, so choosing it again starts a new search.
-    setPhotoSearch((current) => ({ id: (current?.id ?? 0) + 1, key: photoKey, mode, initial }));
+    setPhotoSearch((current) => ({ id: (current?.id ?? 0) + 1, key: photoKey, initial, skip }));
+  }
+
+  /** Opens the contact's saved image to crop again, starting from all of it. */
+  async function adjustCropping() {
+    if (!contact) return;
+    setNotice(undefined);
+    try {
+      const image = await fetchContactImage(contact);
+      const margin = stageMargin / (1 + 2 * stageMargin);
+      const source = shownOrigin.source ?? "file";
+      startPhotoSearch({
+        image, source: source === "placeholder" ? "file" : source, page: "", foundFor: shownOrigin.domain ?? "the contact’s current image",
+        crop: { x: margin, y: margin, size: 1 - 2 * margin }, current: true,
+      });
+    } catch (error) {
+      if (isUnauthorized(error)) onUnauthenticated();
+      else setNotice({ id: contact.id, message: errorMessage(error, "Could not load the contact’s image. Try again.") });
+    }
   }
 
   async function applyPhotoFile(file: File) {
@@ -226,7 +244,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
     try {
       // A picture that is not square is shown whole to choose the part to use.
       const picture = await withSuggestedCrop({ image: file, source: "file", page: "", foundFor: file.name });
-      if (picture.crop) { startPhotoSearch("photo", picture); return; }
+      if (picture.crop) { startPhotoSearch(picture); return; }
       await saveContactPhoto(contact.id, await toContactPhoto(file), { source: "file" });
       onPhotoSaved(contact.id);
     } catch (error) {
@@ -251,9 +269,13 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
 
   function avatarMenuItems(): ContextMenuItem[] {
     const items: ContextMenuItem[] = [];
-    if (canFindPhoto) items.push({ id: "find", label: "Find image", icon: <UserRoundSearch size={14} />, onSelect: () => startPhotoSearch("photo") });
-    if (shownOrigin.source === "logo" && shownOrigin.domain) {
-      items.push({ id: "newer-logo", label: "Find newer logo", icon: <RefreshCw size={14} />, onSelect: () => startPhotoSearch("newer-logo") });
+    if (hasPhoto) {
+      items.push({ id: "crop", label: "Adjust Cropping", icon: <Crop size={14} />, onSelect: () => void adjustCropping() });
+      if (canFindPhoto) {
+        items.push({ id: "find", label: "Find a Different Image", icon: <UserRoundSearch size={14} />, onSelect: () => startPhotoSearch(undefined, shownOrigin) });
+      }
+    } else if (canFindPhoto) {
+      items.push({ id: "find", label: "Find image", icon: <UserRoundSearch size={14} />, onSelect: () => startPhotoSearch() });
     }
     items.push({ id: "file", label: "Choose image file…", icon: <ImageUp size={14} />, onSelect: () => photoFileInput?.click() });
     if (hasPhoto) {
@@ -309,8 +331,8 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
       <button type="button" className="contact-drawer-close" aria-label="Close contact details" onClick={closeDrawer}><X size={19} /></button>
     </div>
     {notice?.id === contact.id && <div className="contact-editor-save-status" role="alert">{notice.message}</div>}
-    {photoSearch?.key === photoKey && <FindPhoto key={photoSearch.id} contactId={contact.id} mode={photoSearch.mode} initial={photoSearch.initial} emails={emailAddresses}
-      person={{ name: searchName, jobTitle: contact.jobTitle }} company={photoCompany} logoDomain={shownOrigin.domain} sources={photoSources} onSaved={() => onPhotoSaved(contact.id)}
+    {photoSearch?.key === photoKey && <FindPhoto key={photoSearch.id} contactId={contact.id} initial={photoSearch.initial} skip={photoSearch.skip} emails={emailAddresses}
+      person={{ name: searchName, jobTitle: contact.jobTitle }} company={photoCompany} sources={photoSources} onSaved={() => onPhotoSaved(contact.id)}
       onClose={() => setPhotoSearch(undefined)} onUnauthenticated={onUnauthenticated} />}
     {avatarMenu && <ContextMenu x={avatarMenu.x} y={avatarMenu.y} label="Contact image" items={avatarMenuItems()} onClose={() => setAvatarMenu(undefined)} />}
     {photoDelete?.key === photoKey && <ConfirmDialog title="Delete this contact’s image?"

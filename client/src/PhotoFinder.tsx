@@ -1,6 +1,6 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ImageUp, Search, Sparkles, X } from "lucide-react";
-import { colleagueLogo, colleaguesOf, drawLogos, findContactPhoto, findNewerLogo, lookUpLogo, lookUpPeople, lookUpWikipedia, openPhotoSource, photoOrigin, photoSourceNames, saveContactPhoto, searchWeb, type FoundPhoto, type PhotoCompany, type PhotoSource } from "./api";
+import { colleagueLogo, colleaguesOf, drawLogos, findContactPhoto, lookUpLogo, lookUpPeople, lookUpWikipedia, openPhotoSource, photoOrigin, photoSourceNames, saveContactPhoto, searchWeb, type FoundPhoto, type PhotoCompany, type PhotoOrigin, type PhotoSource } from "./api";
 import { fittedCrop, preparedPhoto, previewImage, shownImage, stageMargin, withExtendedBackground, withSuggestedCrop, withTransparentBackground } from "./contactPhoto";
 import { PhotoCropper } from "./PhotoCropper";
 import { ContactsContext } from "./contactsContext";
@@ -21,6 +21,7 @@ function PhotoOrigin({ photo }: { photo: FoundPhoto }) {
   const link = (label: string) => photo.page
     ? <button type="button" className="photo-finder-link" title={photo.page} onClick={() => void openPhotoSource(photo.page)}>{label}</button>
     : label;
+  if (photo.current) return <span className="photo-finder-origin">The contact’s current image</span>;
   if (photo.source === "file") return <span className="photo-finder-origin">From {photo.foundFor}</span>;
   if (photo.drawn) return <span className="photo-finder-origin">Drawn by the AI agent ({photo.drawn.toLowerCase()}): check it against the real logo</span>;
   if (photo.fromContact) return <span className="photo-finder-origin">Company logo from {photo.fromContact}’s contact</span>;
@@ -208,17 +209,16 @@ function ChoiceThumb({ photo, selected, disabled, onSelect }: { photo: FoundPhot
  * asked in the background from the start, so going on to them is instant; the AI agent is only asked when its turn
  * comes. The image selected opens below to crop, fit, and save.
  */
-export function FindPhoto({ contactId, mode, initial, person, emails, company, logoDomain, sources, onSaved, onClose, onUnauthenticated }: {
+export function FindPhoto({ contactId, initial, person, emails, company, skip, sources, onSaved, onClose, onUnauthenticated }: {
   contactId: string;
-  mode: "photo" | "newer-logo";
   /** An image to offer first, such as a picture file to crop; nothing is searched for. */
   initial?: FoundPhoto;
   /** The person's name and job title, for Wikipedia and the web search. */
   person: { name: string; jobTitle?: string | null };
   emails: readonly string[];
   company: PhotoCompany;
-  /** For Find newer logo: the domain of the company whose logo the avatar shows. */
-  logoDomain?: string;
+  /** For Find a Different Image: where the contact's current image came from, so the same one is passed over. */
+  skip?: Partial<PhotoOrigin>;
   sources: readonly PhotoSource[];
   onSaved: () => void;
   onClose: () => void;
@@ -233,20 +233,9 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
   // The places to look, in order: built once, since a Find image is for one contact as it was when opened.
   const [steps] = useState<Step[]>(() => {
     if (initial) return [];
-    const domain = logoDomain ?? company.website ?? "";
+    const domain = company.website ?? "";
     const one = (find: Promise<FoundPhoto | null>) => find.then((photo) => photo ? [photo] : []);
     const list: Step[] = [];
-    if (mode === "newer-logo") {
-      if (logoDomain) {
-        list.push({ looking: `Looking on Wikidata for a newer ${companyName || logoDomain} logo…`, name: "Wikidata", kind: "logo", free: true,
-          run: (signal) => one(findNewerLogo(logoDomain, companyName, signal)) });
-      }
-      if (useAi && companyName) {
-        list.push({ looking: `AI agent is searching the web for a newer ${companyName} logo…`, name: "the web, with the AI agent", kind: "logo", free: false,
-          run: (signal) => searchWeb("logo", { company: companyName, domain }, signal) });
-      }
-      return list;
-    }
     if (emails.length > 0 && sources.some((source) => source === "gravatar" || source === "github")) {
       list.push({ looking: "Looking on Gravatar and GitHub…", name: "Gravatar and GitHub", kind: "person", free: true,
         run: (signal) => lookUpPeople(emails, sources, signal) });
@@ -296,7 +285,7 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
   const controller = useRef<AbortController>(undefined);
   const firstLogo = steps.findIndex((step) => step.kind === "logo");
   const pastPeople = firstLogo < 0 ? at >= steps.length : at >= firstLogo;
-  const canDraw = mode === "photo" && companyName !== "" && useAi && !faceFound && pastPeople;
+  const canDraw = companyName !== "" && useAi && !faceFound && pastPeople;
   const shown = choices.find((choice) => choice.id === selected?.id);
   const url = usePhotoUrl(shown);
 
@@ -336,6 +325,18 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
     return found;
   }
 
+  /**
+   * Whether a found image is the one the contact already has: the same Gravatar, GitHub or Wikipedia image, or the
+   * same company's logo. Images from the web may differ, so they are always shown.
+   */
+  function isCurrentImage(photo: FoundPhoto) {
+    if (!skip?.source) return false;
+    const origin = photoOrigin(photo);
+    if (origin.source !== skip.source) return false;
+    if (origin.source === "logo") return Boolean(skip.domain) && origin.domain === skip.domain;
+    return origin.source === "gravatar" || origin.source === "github" || origin.source === "wikipedia";
+  }
+
   /** Looks in each place from `start` on, until one has a hit. */
   async function lookFrom(start: number) {
     const signal = controller.current?.signal;
@@ -343,7 +344,7 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
     setRunning(true);
     for (let index = start; index < steps.length; index++) {
       setAt(index);
-      const photos = await resultsOf(index, signal);
+      const photos = (await resultsOf(index, signal)).filter((photo) => !isCurrentImage(photo));
       if (signal.aborted) return;
       if (photos.length > 0) {
         if (steps[index].kind === "person") setFaceFound(true);
@@ -378,7 +379,7 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
 
   function draw() {
     setDrawing(true);
-    const domain = logoDomain ?? company.website ?? choices.find((choice) => choice.source === "logo")?.foundFor ?? "";
+    const domain = company.website ?? choices.find((choice) => choice.source === "logo")?.foundFor ?? "";
     drawLogos(companyName, domain)
       .then((drawings) => Promise.all(drawings.map(withSuggestedCrop)))
       .then((drawings) => { if (drawings.length === 0) setNotes((current) => [...current, "The AI agent could not draw the logo."]); offer(drawings, true); })
@@ -450,7 +451,7 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
     event.target.value = "";
     if (file) { setEditing(true); void chooseFile(file); }
   }} />;
-  const label = mode === "newer-logo" ? "Find a newer logo" : "Find an image";
+  const label = initial?.current ? "Adjust cropping" : "Find an image";
   const closeButton = <button type="button" className="photo-picker-close" aria-label="Close" title="Close" disabled={saving} onClick={onClose}>
     <X size={16} aria-hidden="true" />
   </button>;
@@ -525,8 +526,7 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
         </div>
       </div>
     </div> : <div className="photo-finder">
-      {progress || <span className="photo-finder-message">{mode === "newer-logo" ? "No newer logo found."
-        : canDraw ? "No image or logo found. Draw the logo with the AI agent, or choose a picture file." : "No image or logo found. Choose a picture file."}</span>}
+      {progress || <span className="photo-finder-message">{canDraw ? "No image or logo found. Draw the logo with the AI agent, or choose a picture file." : "No image or logo found. Choose a picture file."}</span>}
       {keepSearching}
       {error && <span className="photo-finder-error" role="alert">{error}</span>}
     </div>}
