@@ -409,11 +409,10 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
   const looking = drawing ? `The AI model is drawing the ${companyName} logo…` : running ? steps[at]?.looking : undefined;
   const next = !running && at < steps.length ? steps[at] : undefined;
   // What is being looked at now, or the button to look further.
-  const status = <>
-    {looking && <span className="photo-picker-looking" role="status"><span className="contacts-spinner" aria-hidden="true" />{looking}</span>}
-    {next && <button type="button" className="photo-picker-more" disabled={saving} title={`Next: ${next.name}`}
-      onClick={() => void lookFrom(at)}><Search size={13} aria-hidden="true" /> Keep searching</button>}
-  </>;
+  // What is being looked at now, across the whole width of the panel.
+  const progress = looking && <span className="photo-picker-looking" role="status"><span className="contacts-spinner" aria-hidden="true" />{looking}</span>;
+  const keepSearching = next && <button type="button" className="photo-picker-more" disabled={saving} title={`Next: ${next.name}`}
+    onClick={() => void lookFrom(at)}><Search size={13} aria-hidden="true" /> Keep searching</button>;
 
   return <div className="photo-picker" role="group" aria-label={mode === "newer-logo" ? "Find a newer logo" : "Find a photo"}>
     {(groups.length > 0 || !busy) && <div className="photo-picker-strip" role="listbox" aria-label="Photos to choose from">
@@ -448,17 +447,18 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
         {error && <span className="photo-finder-error" role="alert">{error}</span>}
         <div className="photo-finder-actions">
           <button type="button" className="photo-finder-use" disabled={saving} onClick={() => void accept(shown)}>{saving ? "Saving…" : "Use this photo"}</button>
-          {status}
+          {keepSearching}
           <button type="button" disabled={saving} onClick={onClose}>Cancel</button>
         </div>
       </div>
     </div> : <div className="photo-finder">
-      <span className="photo-finder-message">{looking ? null : mode === "newer-logo" ? "No newer logo found."
-        : canDraw ? "No photo or logo found. Draw the logo with the AI model, or choose a picture file." : "No photo or logo found. Choose a picture file."}</span>
-      {status}
+      {progress || <span className="photo-finder-message">{mode === "newer-logo" ? "No newer logo found."
+        : canDraw ? "No photo or logo found. Draw the logo with the AI model, or choose a picture file." : "No photo or logo found. Choose a picture file."}</span>}
+      {keepSearching}
       {error && <span className="photo-finder-error" role="alert">{error}</span>}
       <button type="button" onClick={onClose}>{busy ? "Cancel" : "Close"}</button>
     </div>}
+    {shown && url && progress && <div className="photo-picker-progress">{progress}</div>}
     {notes.length > 0 && !busy && <div className="photo-picker-notes">{notes.map((note, index) => <span key={index}>{note}</span>)}</div>}
   </div>;
 }
