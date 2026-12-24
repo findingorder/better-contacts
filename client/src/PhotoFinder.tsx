@@ -142,6 +142,12 @@ interface Step {
 /** The names Find Image searches for, and where it starts: every place, or only the places for the company's logo. */
 type SearchNames = { person: string; company: string; companyChanged: boolean; from: "person" | "logo" };
 
+/** A crop of the whole image, within the margin the cropper adds around it. */
+function wholeImageCrop() {
+  const margin = stageMargin / (1 + 2 * stageMargin);
+  return { x: margin, y: margin, size: 1 - 2 * margin };
+}
+
 /** Whether an image found is a logo rather than an image of the person. */
 function isLogo(photo: FoundPhoto) {
   return photo.source === "logo" || photo.kind === "logo" || Boolean(photo.drawn);
@@ -384,9 +390,16 @@ export function FindPhoto({ contactId, initial, person, emails, company, skip, s
       .finally(() => setDrawing(false));
   }
 
+  /** Opens a picture file, or a pasted image, to crop, once it is ready: until then the view stays as it was. */
   async function chooseFile(file: File, foundFor = file.name) {
+    setError(undefined);
     try {
-      offer([await withSuggestedCrop({ image: file, source: "file", page: "", foundFor })], true);
+      // Read at once: a pasted image may not be readable once the paste is over.
+      const image = new Blob([await file.arrayBuffer()], { type: file.type });
+      const photo = await withSuggestedCrop({ image, source: "file", page: "", foundFor });
+      setRenaming(undefined);
+      offer([{ ...photo, crop: photo.crop ?? wholeImageCrop() }], true);
+      setEditing(true);
     } catch {
       setError("Could not open that picture. Choose a JPEG, PNG, or WebP image.");
     }
@@ -398,15 +411,15 @@ export function FindPhoto({ contactId, initial, person, emails, company, skip, s
     function paste(event: ClipboardEvent) {
       const target = event.target as HTMLElement | null;
       if (saving || target?.closest("input, textarea, [contenteditable='true']")) return;
-      const file = Array.from(event.clipboardData?.files ?? []).find((item) => item.type.startsWith("image/"));
+      // Some browsers list a pasted image only among the clipboard's items, not its files.
+      const file = Array.from(event.clipboardData?.files ?? []).find((item) => item.type.startsWith("image/"))
+        ?? Array.from(event.clipboardData?.items ?? []).find((item) => item.kind === "file" && item.type.startsWith("image/"))?.getAsFile()
+        ?? undefined;
       if (!file) {
         if (event.clipboardData?.types.includes("text/plain")) setError("The clipboard has no image. In the browser, right-click the image and choose Copy Image, then paste.");
         return;
       }
       event.preventDefault();
-      setError(undefined);
-      setRenaming(undefined);
-      setEditing(true);
       void chooseFile(file, "a pasted image");
     }
     document.addEventListener("paste", paste);
@@ -461,8 +474,7 @@ export function FindPhoto({ contactId, initial, person, emails, company, skip, s
   /** Uses the image shown: opened to crop and choose how it is saved. One without a crop gets one of the whole image. */
   function chooseImage(choice: Choice) {
     if (!choice.crop) {
-      const margin = stageMargin / (1 + 2 * stageMargin);
-      const crop = { x: margin, y: margin, size: 1 - 2 * margin };
+      const crop = wholeImageCrop();
       setChoices((current) => current.map((item) => item.id === choice.id ? { ...item, crop } : item));
     }
     setSelected({ id: choice.id, byUser: true });
@@ -478,7 +490,7 @@ export function FindPhoto({ contactId, initial, person, emails, company, skip, s
   const fileInputElement = <input ref={setFileInput} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(event) => {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (file) { setEditing(true); void chooseFile(file); }
+    if (file) void chooseFile(file);
   }} />;
   const label = initial?.current ? "Adjust cropping" : "Find an image";
   const closeButton = <button type="button" className="photo-picker-close" aria-label="Close" title="Close" disabled={saving} onClick={onClose}>
