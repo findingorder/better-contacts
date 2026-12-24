@@ -8,9 +8,17 @@ import { ContactsContext } from "./contactsContext";
 /** A found image with an address to show it at, released when it is no longer shown. */
 function usePhotoUrl(photo: FoundPhoto | undefined) {
   const image = photo && previewImage(photo);
-  const url = useMemo(() => image && URL.createObjectURL(image), [image]);
-  useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
-  return url;
+  // Made and revoked by the same effect: one made while rendering was revoked by React's trial unmount in development,
+  // so an image the panel opened with (Paste Image, Adjust Cropping) never showed.
+  const [made, setMade] = useState<{ image: Blob; url: string }>();
+  useEffect(() => {
+    if (!image) return;
+    const url = URL.createObjectURL(image);
+    // eslint-disable-next-line react/set-state-in-effect -- the address is outside React, made here so it is revoked here
+    setMade({ image, url });
+    return () => URL.revokeObjectURL(url);
+  }, [image]);
+  return made && made.image === image ? made.url : undefined;
 }
 
 /**
