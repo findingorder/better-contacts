@@ -6,6 +6,7 @@ mod card_scans;
 mod company_logos;
 mod contact_photos;
 mod contacts;
+mod logo_images;
 mod web_photos;
 mod wikipedia_photos;
 mod files;

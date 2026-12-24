@@ -143,6 +143,7 @@ pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::i
         .route("/api/photos/lookup", get(contact_photos::lookup).layer(middleware::from_fn(files::only_this_app)))
         .route("/api/photos/notable", get(crate::wikipedia_photos::notable_photo).layer(middleware::from_fn(files::only_this_app)))
         .route("/api/photos/web", get(crate::web_photos::web_photo).layer(middleware::from_fn(files::only_this_app)))
+        .route("/api/photos/logos", get(crate::logo_images::logo_images).layer(middleware::from_fn(files::only_this_app)))
         .route("/api/photos/logo", get(company_logos::logo).layer(middleware::from_fn(files::only_this_app)))
         .route("/api/photos/drawn-logos", get(company_logos::drawn_logos).layer(middleware::from_fn(files::only_this_app)))
         .route("/api/photos/open-source", post(contact_photos::open_source_page).layer(middleware::from_fn(files::only_this_app)))

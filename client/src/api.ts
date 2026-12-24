@@ -320,6 +320,24 @@ export async function searchWeb(kind: "person" | "logo", about: { name?: string;
   }));
 }
 
+/**
+ * Every image that could be the company's logo: from its own website (each large icon, the picture it gives for
+ * sharing, and the official logo the directory names), or from a search of Wikimedia Commons.
+ */
+export async function lookUpLogos(from: "site" | "commons", company: PhotoCompany, emails: readonly string[], signal?: AbortSignal): Promise<FoundPhoto[]> {
+  const companyName = company.name?.trim();
+  if (!companyName) return [];
+  const addresses = emails.map((email) => email.trim().toLowerCase()).filter((email) => email.includes("@"));
+  const query = new URLSearchParams({ from, domains: [company.website ?? "", ...addresses].filter(Boolean).join(","), company: companyName });
+  const response = await fetch(`/api/photos/logos?${query}`, { signal });
+  if (!response.ok) throw new Error(await serverMessage(response, "The logo search did not work."));
+  const body = await response.json() as { photos?: Array<{ image: string; type: string; page: string; for?: string }> };
+  return (body.photos ?? []).map((photo) => ({
+    image: new Blob([Uint8Array.from(atob(photo.image), (char) => char.charCodeAt(0))], { type: photo.type }),
+    source: "logo", kind: "logo", page: photo.page, foundFor: photo.for || companyName,
+  }));
+}
+
 /** A company's name reduced for comparing: case, punctuation, a leading "The" and legal forms such as "Inc." ignored. */
 export function companyKey(name: string | null | undefined) {
   const words = (name ?? "").toLowerCase().replace(/\./g, "").replace(/[^\p{L}\p{N}&]+/gu, " ").trim().split(" ").filter(Boolean);

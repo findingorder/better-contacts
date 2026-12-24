@@ -1,6 +1,6 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ImageUp, Sparkles, X } from "lucide-react";
-import { colleagueLogo, colleaguesOf, drawLogos, findContactPhoto, lookUpLogo, lookUpPeople, lookUpWikipedia, openPhotoSource, photoOrigin, photoSourceNames, searchWeb, type FoundPhoto, type PhotoCompany, type PhotoOrigin, type PhotoSource } from "./api";
+import { colleagueLogo, colleaguesOf, drawLogos, findContactPhoto, lookUpLogo, lookUpLogos, lookUpPeople, lookUpWikipedia, openPhotoSource, photoOrigin, photoSourceNames, searchWeb, type FoundPhoto, type PhotoCompany, type PhotoOrigin, type PhotoSource } from "./api";
 import { fittedCrop, previewImage, saveContactImage, shownImage, stageMargin, withExtendedBackground, withSuggestedCrop, withTransparentBackground } from "./contactPhoto";
 import { PhotoCropper } from "./PhotoCropper";
 import { ContactsContext } from "./contactsContext";
@@ -212,12 +212,17 @@ export function FindPhoto({ contactId, initial, person, emails, company, skip, s
           run: (signal) => one(colleagueLogo(colleagues, signal)) });
       }
       list.push({ looking: `Looking on ${companyName}’s website for its logo…`, name: "the company’s website", kind: "logo", free: true,
-        run: (signal) => one(lookUpLogo(company, emails, false, signal)) });
+        run: (signal) => lookUpLogos("site", company, emails, signal) });
+      list.push({ looking: `Looking on Wikimedia Commons for the ${companyName} logo…`, name: "Wikimedia Commons", kind: "logo", free: true,
+        run: (signal) => lookUpLogos("commons", company, emails, signal) });
       if (useAi) {
+        // The AI agent finds the website of a company whose domain is not known, and searches the web for its logo.
         list.push({ looking: `AI agent is searching the web for the ${companyName} logo…`, name: "the web, with the AI agent", kind: "logo", free: false,
           run: async (signal) => {
-            const logo = await lookUpLogo(company, emails, true, signal);
-            return logo ? [logo] : searchWeb("logo", { company: companyName, domain }, signal);
+            const [logo, found] = await Promise.all([
+              lookUpLogo(company, emails, true, signal).catch(() => null), searchWeb("logo", { company: companyName, domain }, signal),
+            ]);
+            return logo ? [logo, ...found] : found;
           } });
       }
     }
@@ -238,6 +243,8 @@ export function FindPhoto({ contactId, initial, person, emails, company, skip, s
   const [fileInput, setFileInput] = useState<HTMLInputElement | null>(null);
   const nextId = useRef(initial ? 2 : 1);
   const results = useRef(new Map<number, Promise<FoundPhoto[]>>());
+  /** Digests of the images offered so far, so none is shown twice. */
+  const seen = useRef(new Set<string>());
   const controller = useRef<AbortController>(undefined);
   const firstLogo = steps.findIndex((step) => step.kind === "logo");
   const pastPeople = firstLogo < 0 ? at >= steps.length : at >= firstLogo;
@@ -293,6 +300,19 @@ export function FindPhoto({ contactId, initial, person, emails, company, skip, s
     return origin.source === "gravatar" || origin.source === "github" || origin.source === "wikipedia";
   }
 
+  /** The images not offered already: the same logo is often found in several places. */
+  async function unseen(photos: readonly FoundPhoto[]) {
+    const fresh: FoundPhoto[] = [];
+    for (const photo of photos) {
+      const digest = await crypto.subtle.digest("SHA-256", await photo.image.arrayBuffer());
+      const key = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+      if (seen.current.has(key)) continue;
+      seen.current.add(key);
+      fresh.push(photo);
+    }
+    return fresh;
+  }
+
   /** Looks in each place from `start` on, until one has a hit. */
   async function lookFrom(start: number) {
     const signal = controller.current?.signal;
@@ -300,7 +320,7 @@ export function FindPhoto({ contactId, initial, person, emails, company, skip, s
     setRunning(true);
     for (let index = start; index < steps.length; index++) {
       setAt(index);
-      const photos = (await resultsOf(index, signal)).filter((photo) => !isCurrentImage(photo));
+      const photos = await unseen((await resultsOf(index, signal)).filter((photo) => !isCurrentImage(photo)));
       if (signal.aborted) return;
       if (photos.length > 0) {
         if (steps[index].kind === "person") setFaceFound(true);

@@ -113,7 +113,10 @@ the web and draw two or three SVG versions to choose from; drawings with scripts
 
 An image of the person's face always comes first; the company logo is only the fallback. **Find Image** looks in one
 place at a time, quickest first: Gravatar and GitHub, Wikipedia, then the web with the AI agent; then, only if no face
-was found, a coworker's saved logo, the company's website, and the web for the logo. The free places are asked in the
+was found, a coworker's saved logo, the company's website (every large icon it has, the picture its home page gives
+for sharing, and the official logo the built-in directory names), Wikimedia Commons (a search for "<company> logo",
+free and with no key), and the web for the logo. These come from `GET /api/photos/logos?from=site|commons`
+(`src-tauri/src/logo_images.rs`). The same image found in two places is shown only once. The free places are asked in the
 background from the start, so they are ready when their turn comes; the AI agent is only asked when its turn comes. It
 shows only the place it is looking now. At the first image found it shows nothing but that image, whole, with **Use
 This Image** and **Keep Looking** beside it. Keep Looking shows the next image found, or goes back to searching, with

@@ -82,28 +82,9 @@ pub struct LogoQuery {
 }
 
 pub async fn logo(State(state): State<AppState>, Query(query): Query<LogoQuery>) -> ApiResult {
-    let mut domains: Vec<String> = Vec::new();
-    for domain in query.domains.split(',').filter_map(company_domain) {
-        if !domains.contains(&domain) {
-            domains.push(domain);
-        }
-    }
-    domains.truncate(3);
     let company = query.company.trim();
-    // The company name's website from the directory too: a work email domain is not always the company's website
-    // (Southwest Airlines staff write from wnco.com, which has no website at all). Tried first when none of the
-    // contact's domains is a listed company's site, so a dead one does not hold the lookup up.
-    if let Some(domain) = directory().domain_for(company) {
-        if !domains.contains(&domain) {
-            if domains.iter().any(|known| directory().has_site(known)) {
-                domains.push(domain);
-            } else {
-                domains.insert(0, domain);
-            }
-        }
-    }
     let mut tried = Vec::new();
-    for domain in domains {
+    for domain in logo_domains(&query.domains, company) {
         if let Some(response) = logo_response(&state, &domain).await {
             return Ok(response);
         }
@@ -120,6 +101,31 @@ pub async fn logo(State(state): State<AppState>, Query(query): Query<LogoQuery>)
         }
     }
     Err(ApiError::Failed(StatusCode::NOT_FOUND, "No logo found."))
+}
+
+/// The company domains to look for a logo at, best first: from the contact's addresses (comma-separated), and the
+/// company name's website from the directory.
+pub(crate) fn logo_domains(addresses: &str, company: &str) -> Vec<String> {
+    let mut domains: Vec<String> = Vec::new();
+    for domain in addresses.split(',').filter_map(company_domain) {
+        if !domains.contains(&domain) {
+            domains.push(domain);
+        }
+    }
+    domains.truncate(3);
+    // The company name's website from the directory too: a work email domain is not always the company's website
+    // (Southwest Airlines staff write from wnco.com, which has no website at all). Tried first when none of the
+    // contact's domains is a listed company's site, so a dead one does not hold the lookup up.
+    if let Some(domain) = directory().domain_for(company) {
+        if !domains.contains(&domain) {
+            if domains.iter().any(|known| directory().has_site(known)) {
+                domains.push(domain);
+            } else {
+                domains.insert(0, domain);
+            }
+        }
+    }
+    domains
 }
 
 /// The logo for one company domain, from its website or else the directory or a local update, as an image response.
@@ -257,7 +263,7 @@ pub(crate) fn normalized_company(name: &str) -> String {
 pub(crate) type FoundLogo = (Vec<u8>, &'static str, String);
 
 /// The company's logo as the directory, or an update made in the field, names it.
-async fn known_logo(state: &AppState, domain: &str) -> Result<Option<FoundLogo>, String> {
+pub(crate) async fn known_logo(state: &AppState, domain: &str) -> Result<Option<FoundLogo>, String> {
     match logo_file(state, domain) {
         Some(logo) if logo.starts_with("https://") => image_at(&logo).await,
         Some(file) => commons_logo(&file).await,
@@ -659,6 +665,67 @@ async fn site_logo(domain: &str) -> Result<Option<(FoundLogo, bool)>, String> {
     Ok(small.map(|(_, found)| (found, true)))
 }
 
+/// Every image the company's website offers that could be its logo: each icon it links to (or has at the conventional
+/// address) that is large enough, and the picture it gives for sharing its home page (`og:image`, `twitter:image`).
+/// Fetched at the same time, and in that order.
+pub(crate) async fn site_images(domain: &str) -> Vec<FoundLogo> {
+    let Ok(home) = url::Url::parse(&format!("https://{domain}/")) else { return Vec::new() };
+    let (page, base) = match fetch(&home, Limit::PageHead(MAX_PAGE_BYTES)).await {
+        Ok(Some((bytes, final_url))) => (String::from_utf8_lossy(&bytes).into_owned(), final_url),
+        Ok(None) | Err(_) => (String::new(), home.clone()),
+    };
+    let mut candidates = icon_links(&page, &base);
+    if let Ok(conventional) = base.join("/apple-touch-icon.png") {
+        if !candidates.contains(&conventional) {
+            candidates.push(conventional);
+        }
+    }
+    candidates.truncate(MAX_CANDIDATES + 2);
+    for shared in sharing_images(&page, &base) {
+        if !candidates.contains(&shared) {
+            candidates.push(shared);
+        }
+    }
+    let page_address = base.origin().ascii_serialization();
+    let tasks: Vec<_> = candidates.into_iter().map(|candidate| tokio::spawn(async move {
+        fetch(&candidate, Limit::Refuse(MAX_ICON_BYTES)).await.ok().flatten().map(|(bytes, _)| bytes)
+    })).collect();
+    let mut found = Vec::new();
+    for task in tasks {
+        let Ok(Some(bytes)) = task.await else { continue };
+        let Some((content_type, _)) = image_type(&bytes) else { continue };
+        if !too_small(&bytes) {
+            found.push((bytes, content_type, page_address.clone()));
+        }
+    }
+    found
+}
+
+/// The pictures a page gives for sharing it: `og:image` and `twitter:image`, as https addresses.
+fn sharing_images(page: &str, base: &url::Url) -> Vec<url::Url> {
+    let lower = page.to_ascii_lowercase();
+    let mut found = Vec::new();
+    let mut rest = 0;
+    while let Some(start) = lower[rest..].find("<meta") {
+        let start = rest + start;
+        let Some(end) = lower[start..].find('>') else { break };
+        let tag = &page[start..start + end];
+        rest = start + end;
+        let name = attribute_value(tag, "property").or_else(|| attribute_value(tag, "name")).unwrap_or_default().to_ascii_lowercase();
+        if !matches!(name.as_str(), "og:image" | "og:image:url" | "og:image:secure_url" | "twitter:image") {
+            continue;
+        }
+        let Some(address) = attribute_value(tag, "content") else { continue };
+        if let Ok(url) = base.join(address.trim()) {
+            if url.scheme() == "https" && !found.contains(&url) {
+                found.push(url);
+            }
+        }
+    }
+    found.truncate(2);
+    found
+}
+
 fn contains_head_end(bytes: &[u8]) -> bool {
     bytes.windows(7).any(|window| window.eq_ignore_ascii_case(b"</head>"))
 }
@@ -750,6 +817,15 @@ fn attribute_value(tag: &str, name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_pictures_a_page_gives_for_sharing() {
+        let base = url::Url::parse("https://acme.com/").unwrap();
+        let page = r#"<meta property="og:image" content="/share.png"><meta name="twitter:image" content="https://cdn.acme.com/t.jpg">
+            <meta name="description" content="x"><meta property="og:image" content="http://acme.com/insecure.png">"#;
+        let found: Vec<String> = sharing_images(page, &base).iter().map(|url| url.to_string()).collect();
+        assert_eq!(found, ["https://acme.com/share.png", "https://cdn.acme.com/t.jpg"]);
+    }
 
     #[test]
     fn finds_company_domains_only() {
