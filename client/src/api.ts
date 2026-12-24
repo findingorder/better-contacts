@@ -338,6 +338,23 @@ export async function lookUpLogos(from: "site" | "commons", company: PhotoCompan
   }));
 }
 
+/** Whether the system clipboard holds an image, for Paste Image. Read by the app's own server, on this computer. */
+export async function clipboardHasImage(signal?: AbortSignal): Promise<boolean> {
+  try {
+    const response = await fetch("/api/clipboard/image?check=1", { signal });
+    return response.status === 204;
+  } catch {
+    return false;
+  }
+}
+
+/** The image on the system clipboard, as a PNG. */
+export async function clipboardImage(): Promise<Blob> {
+  const response = await fetch("/api/clipboard/image");
+  if (!response.ok) throw new Error(await serverMessage(response, "The clipboard has no image."));
+  return response.blob();
+}
+
 /** A company's name reduced for comparing: case, punctuation, a leading "The" and legal forms such as "Inc." ignored. */
 export function companyKey(name: string | null | undefined) {
   const words = (name ?? "").toLowerCase().replace(/\./g, "").replace(/[^\p{L}\p{N}&]+/gu, " ").trim().split(" ").filter(Boolean);

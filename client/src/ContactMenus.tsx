@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 
-export type ContextMenuItem = { id: string; label: string; icon: ReactNode; danger?: boolean; onSelect: () => void } | "separator";
+export type ContextMenuItem = { id: string; label: string; icon: ReactNode; danger?: boolean; disabled?: boolean; onSelect: () => void } | "separator";
 
 /** A right-click menu at a screen position. Closes on outside click, Escape, scrolling, resizing, or losing focus. */
 export function ContextMenu({ x, y, label, items, onClose }: {
@@ -23,7 +23,7 @@ export function ContextMenu({ x, y, label, items, onClose }: {
     const top = y + height > window.innerHeight - 4 ? Math.max(4, y - height) : y;
     menu.style.left = `${left}px`;
     menu.style.top = `${top}px`;
-    menu.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
+    menu.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
   }, [x, y]);
 
   useEffect(() => {
@@ -52,7 +52,7 @@ export function ContextMenu({ x, y, label, items, onClose }: {
   }, []);
 
   function moveFocus(step: number) {
-    const buttons = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>("button") ?? []);
+    const buttons = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
     const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
     buttons[(index + step + buttons.length) % buttons.length]?.focus();
   }
@@ -66,7 +66,7 @@ export function ContextMenu({ x, y, label, items, onClose }: {
     }}>
     {items.map((item, index) => item === "separator"
       ? <div className="contacts-context-menu-separator" role="separator" key={`separator-${index}`} />
-      : <button type="button" role="menuitem" key={item.id} className={item.danger ? "danger" : undefined}
+      : <button type="button" role="menuitem" key={item.id} className={item.danger ? "danger" : undefined} disabled={item.disabled}
         onClick={() => { onClose(); item.onSelect(); }}>
         <span aria-hidden="true">{item.icon}</span>{item.label}
       </button>)}

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ClipboardPaste, Copy, Crop, ImageUp, Plus, Star, Trash2, UserRoundSearch, X } from "lucide-react";
-import { addCardScan, canLookUpPhoto, createContact, deleteContactPhoto, fetchContactImage, fetchContactOriginal, fetchPhotoOrigin, type FoundPhoto, type PhotoOrigin, type PhotoSource, fetchContact, readBusinessCard, updateContact, updateContactFavorite, type Contact, type CardScan, type ContactAddress, type ContactChanges, type ContactDetails, type ContactEmailAddress } from "./api";
+import { addCardScan, canLookUpPhoto, clipboardHasImage, clipboardImage, createContact, deleteContactPhoto, fetchContactImage, fetchContactOriginal, fetchPhotoOrigin, type FoundPhoto, type PhotoOrigin, type PhotoSource, fetchContact, readBusinessCard, updateContact, updateContactFavorite, type Contact, type CardScan, type ContactAddress, type ContactChanges, type ContactDetails, type ContactEmailAddress } from "./api";
 import type { AvatarColor } from "./avatarPalette";
 import { CardScans, ScanViewer } from "./CardScans";
 import { ContactAvatar } from "./ContactAvatar";
@@ -111,6 +111,8 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
   const [origin, setOrigin] = useState<{ key: string; origin: Partial<PhotoOrigin> }>();
   const [avatarMenu, setAvatarMenu] = useState<{ x: number; y: number }>();
   const avatarMenuWasOpen = useRef(false);
+  // Whether the clipboard held an image when the avatar menu opened: Paste Image is enabled only then.
+  const [clipboardImageReady, setClipboardImageReady] = useState(false);
   const [photoSearch, setPhotoSearch] = useState<{ id: number; key: string; initial?: FoundPhoto; skip?: Partial<PhotoOrigin> }>();
   const [photoDelete, setPhotoDelete] = useState<{ key: string; busy: boolean; error?: string }>();
   const [photoFileInput, setPhotoFileInput] = useState<HTMLInputElement | null>(null);
@@ -279,27 +281,19 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
     if (!contact) return;
     const id = contact.id;
     setNotice(undefined);
-    if (!navigator.clipboard?.read) {
-      setNotice({ id, message: "This browser does not let the app read the clipboard. Open Find Image and press Ctrl+V instead." });
-      return;
-    }
     try {
-      let image: Blob | undefined;
-      for (const item of await navigator.clipboard.read()) {
-        const type = item.types.find((name) => name.startsWith("image/"));
-        if (type) { image = await item.getType(type); break; }
-      }
-      if (!image) {
-        setNotice({ id, message: "The clipboard has no image. In the browser, right-click an image and choose Copy Image, then choose Paste Image again." });
-        return;
-      }
-      const photo = await withSuggestedCrop({ image, source: "file", page: "", foundFor: "a pasted image" });
+      const photo = await withSuggestedCrop({ image: await clipboardImage(), source: "file", page: "", foundFor: "a pasted image" });
       startPhotoSearch({ ...photo, crop: photo.crop ?? wholeImageCrop() });
     } catch (error) {
-      setNotice({ id, message: error instanceof DOMException && error.name === "NotAllowedError"
-        ? "The app was not allowed to read the clipboard. Allow it when the browser asks, or open Find Image and press Ctrl+V."
-        : "Could not use the image on the clipboard. Copy a JPEG, PNG, or WebP image and try again." });
+      setNotice({ id, message: errorMessage(error, "Could not use the image on the clipboard. Copy the image again and try again.") });
     }
+  }
+
+  /** Opens the avatar menu, and asks whether the clipboard holds an image, so Paste Image is enabled only then. */
+  function openAvatarMenu(x: number, y: number) {
+    setAvatarMenu({ x, y });
+    setClipboardImageReady(false);
+    void clipboardHasImage().then(setClipboardImageReady);
   }
 
   function avatarMenuItems(): ContextMenuItem[] {
@@ -313,7 +307,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
       items.push({ id: "find", label: "Find Image", icon: <UserRoundSearch size={14} />, onSelect: () => startPhotoSearch() });
     }
     items.push({ id: "file", label: "Choose Image File…", icon: <ImageUp size={14} />, onSelect: () => photoFileInput?.click() });
-    items.push({ id: "paste", label: "Paste Image", icon: <ClipboardPaste size={14} />, onSelect: () => void pasteImage() });
+    items.push({ id: "paste", label: "Paste Image", icon: <ClipboardPaste size={14} />, disabled: !clipboardImageReady, onSelect: () => void pasteImage() });
     if (hasPhoto) {
       items.push("separator", { id: "delete", label: "Delete Avatar Image…", icon: <Trash2 size={14} />, danger: true,
         onSelect: () => setPhotoDelete({ key: photoKey, busy: false }) });
@@ -351,14 +345,14 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
             if (avatarMenuWasOpen.current) { avatarMenuWasOpen.current = false; return; }
             // A mouse click opens the menu where it was made; Enter or Space, below the avatar.
             const box = event.currentTarget.getBoundingClientRect();
-            setAvatarMenu(event.detail > 0 ? { x: event.clientX, y: event.clientY } : { x: box.left, y: box.bottom + 4 });
+            if (event.detail > 0) openAvatarMenu(event.clientX, event.clientY); else openAvatarMenu(box.left, box.bottom + 4);
           }}
-          onContextMenu={(event) => { event.preventDefault(); setAvatarMenu({ x: event.clientX, y: event.clientY }); }}
+          onContextMenu={(event) => { event.preventDefault(); openAvatarMenu(event.clientX, event.clientY); }}
           onKeyDown={(event) => {
             if (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey)) return;
             event.preventDefault();
             const box = event.currentTarget.getBoundingClientRect();
-            setAvatarMenu({ x: box.left, y: box.bottom + 4 });
+            openAvatarMenu(box.left, box.bottom + 4);
           }}>
           <ContactAvatar contact={contact} color={avatarColor} onPhotoStatus={(found) => setPhotoStatus({ key: photoKey, hasPhoto: found })} />
         </button>}

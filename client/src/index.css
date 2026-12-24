@@ -367,7 +367,8 @@ button { cursor: pointer; }
 .contacts-context-menu { position: fixed; z-index: 1000; min-width: 190px; padding: 4px; border: 1px solid var(--fo-border); border-radius: 6px; background: var(--fo-editor); box-shadow: 0 8px 22px #00000052; font-size: calc(12px * var(--contacts-font-scale)); }
 .contacts-context-menu button { display: grid; width: 100%; grid-template-columns: 22px 1fr; align-items: center; padding: 6px 8px; border: 0; border-radius: 4px; color: var(--fo-text); background: transparent; font-size: calc(12px * var(--contacts-font-scale)); text-align: left; }
 .contacts-context-menu button > span { display: grid; color: var(--fo-muted); place-items: start; }
-.contacts-context-menu button:is(:hover, :focus-visible) { outline: 0; color: var(--fo-text-strong); background: var(--fo-hover); }
+.contacts-context-menu button:disabled, .contacts-context-menu button:disabled > span { color: var(--fo-muted); opacity: 0.55; }
+.contacts-context-menu button:not(:disabled):is(:hover, :focus-visible) { outline: 0; color: var(--fo-text-strong); background: var(--fo-hover); }
 .contacts-context-menu button.danger, .contacts-context-menu button.danger > span { color: var(--contacts-danger); }
 .contacts-context-menu-separator { height: 1px; margin: 4px 6px; background: var(--fo-border); }
 .contacts-confirm-dialog { width: min(400px, calc(100vw - 40px)); padding: 20px; border: 1px solid var(--fo-border); border-radius: 8px; color: var(--fo-text); background: var(--fo-editor); box-shadow: 0 16px 40px #00000066; font-size: calc(13px * var(--contacts-font-scale)); }

@@ -3,6 +3,7 @@
 pub mod auth;
 mod card_reader;
 mod card_scans;
+mod clipboard;
 mod company_logos;
 mod contact_photos;
 mod contacts;

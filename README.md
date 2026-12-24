@@ -151,9 +151,11 @@ Click or right-click the avatar in the drawer header (or press Enter, Space or S
 - **Find a Different Image**, for a contact with an image, searches again as Keep Looking does, passing over the
   image the contact already has (the same Gravatar, GitHub or Wikipedia image, or the same company's logo).
 - **Choose Image File…** uses a JPEG, PNG, or WebP picture.
-- **Paste Image** opens the image on the clipboard to crop, such as one copied from a web page with Copy Image. It
-  reads the clipboard with `navigator.clipboard.read()`, which the browser may ask permission for; where that is not
-  available, Ctrl+V in the Find Image panel does the same.
+- **Paste Image** opens the image on the clipboard to crop, such as one copied from a web page with Copy Image. It is
+  disabled when the clipboard holds no image. The app's server reads the system clipboard (`GET /api/clipboard/image`,
+  `src-tauri/src/clipboard.rs`, with the `arboard` crate), since it runs on the same computer: browsers ask permission
+  before a page reads the clipboard, and Firefox cannot be asked whether it holds an image at all. When the menu opens,
+  `?check=1` asks only whether there is an image.
 - **Delete Avatar Image…** takes the image off the contact. Microsoft Graph has no way to remove a contact's image,
   only to replace it, so the contact's initial, drawn like its avatar, is saved in its place for Outlook and phones to
   show. The image carries a mark (a PNG text chunk), and this app shows its own avatar for it instead.
