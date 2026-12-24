@@ -768,3 +768,9 @@ export async function saveContactImage(contactId: string, photo: FoundPhoto): Pr
     console.warn("The original image could not be kept in OneDrive:", error);
   }
 }
+
+/** A crop of the whole image, within the margin the cropper adds around it. */
+export function wholeImageCrop() {
+  const margin = stageMargin / (1 + 2 * stageMargin);
+  return { x: margin, y: margin, size: 1 - 2 * margin };
+}

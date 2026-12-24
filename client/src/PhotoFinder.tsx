@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ImageUp, Search, Sparkles, X } from "lucide-react";
 import { colleagueLogo, colleaguesOf, drawLogos, findContactPhoto, lookUpLogo, lookUpLogos, lookUpPeople, lookUpWikipedia, openPhotoSource, photoOrigin, photoSourceNames, searchWeb, type FoundPhoto, type PhotoCompany, type PhotoOrigin, type PhotoSource } from "./api";
-import { fittedCrop, previewImage, saveContactImage, shownImage, stageMargin, withExtendedBackground, withSuggestedCrop, withTransparentBackground } from "./contactPhoto";
+import { fittedCrop, previewImage, saveContactImage, shownImage, wholeImageCrop, withExtendedBackground, withSuggestedCrop, withTransparentBackground } from "./contactPhoto";
 import { PhotoCropper } from "./PhotoCropper";
 import { ContactsContext } from "./contactsContext";
 
@@ -141,12 +141,6 @@ interface Step {
 
 /** The names Find Image searches for, and where it starts: every place, or only the places for the company's logo. */
 type SearchNames = { person: string; company: string; companyChanged: boolean; from: "person" | "logo" };
-
-/** A crop of the whole image, within the margin the cropper adds around it. */
-function wholeImageCrop() {
-  const margin = stageMargin / (1 + 2 * stageMargin);
-  return { x: margin, y: margin, size: 1 - 2 * margin };
-}
 
 /** Whether an image found is a logo rather than an image of the person. */
 function isLogo(photo: FoundPhoto) {

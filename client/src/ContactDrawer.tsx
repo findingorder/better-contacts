@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Copy, Crop, ImageUp, Plus, Star, Trash2, UserRoundSearch, X } from "lucide-react";
+import { ClipboardPaste, Copy, Crop, ImageUp, Plus, Star, Trash2, UserRoundSearch, X } from "lucide-react";
 import { addCardScan, canLookUpPhoto, createContact, deleteContactPhoto, fetchContactImage, fetchContactOriginal, fetchPhotoOrigin, type FoundPhoto, type PhotoOrigin, type PhotoSource, fetchContact, readBusinessCard, updateContact, updateContactFavorite, type Contact, type CardScan, type ContactAddress, type ContactChanges, type ContactDetails, type ContactEmailAddress } from "./api";
 import type { AvatarColor } from "./avatarPalette";
 import { CardScans, ScanViewer } from "./CardScans";
 import { ContactAvatar } from "./ContactAvatar";
 import { avatarInitial } from "./avatarInitial";
-import { initialPhoto, saveContactImage, stageMargin, withExtendedBackground, withSuggestedCrop, withTransparentBackground } from "./contactPhoto";
+import { initialPhoto, saveContactImage, stageMargin, wholeImageCrop, withExtendedBackground, withSuggestedCrop, withTransparentBackground } from "./contactPhoto";
 import { ConfirmDialog, ContextMenu, type ContextMenuItem } from "./ContactMenus";
 import { FindPhoto, NewContactPhoto } from "./PhotoFinder";
 import { emptyDetails, newContactId, type CardImport } from "./newContact";
@@ -274,6 +274,34 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
     }
   }
 
+  /** Paste Image: the image on the clipboard, such as one copied from a web page with Copy Image, opened to crop. */
+  async function pasteImage() {
+    if (!contact) return;
+    const id = contact.id;
+    setNotice(undefined);
+    if (!navigator.clipboard?.read) {
+      setNotice({ id, message: "This browser does not let the app read the clipboard. Open Find Image and press Ctrl+V instead." });
+      return;
+    }
+    try {
+      let image: Blob | undefined;
+      for (const item of await navigator.clipboard.read()) {
+        const type = item.types.find((name) => name.startsWith("image/"));
+        if (type) { image = await item.getType(type); break; }
+      }
+      if (!image) {
+        setNotice({ id, message: "The clipboard has no image. In the browser, right-click an image and choose Copy Image, then choose Paste Image again." });
+        return;
+      }
+      const photo = await withSuggestedCrop({ image, source: "file", page: "", foundFor: "a pasted image" });
+      startPhotoSearch({ ...photo, crop: photo.crop ?? wholeImageCrop() });
+    } catch (error) {
+      setNotice({ id, message: error instanceof DOMException && error.name === "NotAllowedError"
+        ? "The app was not allowed to read the clipboard. Allow it when the browser asks, or open Find Image and press Ctrl+V."
+        : "Could not use the image on the clipboard. Copy a JPEG, PNG, or WebP image and try again." });
+    }
+  }
+
   function avatarMenuItems(): ContextMenuItem[] {
     const items: ContextMenuItem[] = [];
     if (hasPhoto) {
@@ -285,6 +313,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
       items.push({ id: "find", label: "Find Image", icon: <UserRoundSearch size={14} />, onSelect: () => startPhotoSearch() });
     }
     items.push({ id: "file", label: "Choose Image File…", icon: <ImageUp size={14} />, onSelect: () => photoFileInput?.click() });
+    items.push({ id: "paste", label: "Paste Image", icon: <ClipboardPaste size={14} />, onSelect: () => void pasteImage() });
     if (hasPhoto) {
       items.push("separator", { id: "delete", label: "Delete Avatar Image…", icon: <Trash2 size={14} />, danger: true,
         onSelect: () => setPhotoDelete({ key: photoKey, busy: false }) });
