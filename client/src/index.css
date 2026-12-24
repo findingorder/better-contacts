@@ -554,3 +554,7 @@ button { cursor: pointer; }
 .contact-drawer .photo-finder .photo-finder-find { display: inline-flex; align-items: center; gap: 6px; }
 .photo-finder-choice { display: flex; align-items: center; gap: 6px; color: var(--fo-text-strong); }
 .photo-finder-choice input { width: auto; margin: 0; }
+/* Find Image, with nowhere left to look: the message across the panel, the buttons stacked at the right. */
+.photo-finder-searching .photo-finder-message { display: block; flex: 1 1 auto; min-width: 0; }
+.photo-finder-searching .photo-finder-actions { display: grid; flex: 0 0 auto; gap: 6px; }
+.contact-drawer .photo-picker .photo-finder-searching .photo-picker-action { justify-content: flex-start; }
