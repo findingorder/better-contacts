@@ -10,6 +10,10 @@ export interface Contact {
   businessPhones: string[];
   homePhones: string[];
   mobilePhone: string | null;
+  /** Postal addresses, for the street address on the contact's card. */
+  homeAddress?: ContactAddress | null;
+  businessAddress?: ContactAddress | null;
+  otherAddress?: ContactAddress | null;
   favorite?: boolean;
   /** The first of the contact's business card scans (the front), whose thumbnail the card view shows. */
   cardScanId?: string | null;

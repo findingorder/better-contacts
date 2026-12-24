@@ -63,6 +63,17 @@ function errorMessage(error: unknown, fallback: string) {
 
 function displayValue(value: unknown) { return typeof value === "string" ? value.trim() : value == null ? "" : String(value); }
 function contactEmail(contact: Contact) { return displayValue(contact.emailAddresses.find((email) => email.address?.trim())?.address); }
+/**
+ * The contact's street address, for its card: the business address, else home, else other, as its lines: the street
+ * (which may be more than one line), then city, state and postal code, then the country. Empty without a street.
+ */
+function contactAddressLines(contact: Contact): string[] {
+  const address = [contact.businessAddress, contact.homeAddress, contact.otherAddress].find((candidate) => candidate?.street?.trim());
+  if (!address) return [];
+  const cityLine = [[address.city, address.state].map((part) => part?.trim()).filter(Boolean).join(", "), address.postalCode?.trim()]
+    .filter(Boolean).join(" ");
+  return [...(address.street ?? "").split(/\r?\n/), cityLine, address.countryOrRegion ?? ""].map((line) => line.trim()).filter(Boolean);
+}
 function contactPhone(contact: Contact) { return displayValue([contact.mobilePhone, ...contact.businessPhones, ...contact.homePhones].find((phone) => phone?.trim())); }
 function matchesContactSearch(contact: Contact, query: string) {
   const fields = [
@@ -1136,6 +1147,9 @@ function ContactView({ ref, view, contacts, loading, error, indexedCards, avatar
                 <span className="contact-card-title">{contact.jobTitle ?? "No title"}</span>
                 <span className="contact-card-company">{contact.companyName ?? "No company"}</span>
                 <span className="contact-card-details"><span>{contactEmail(contact)}</span><span>{contactPhone(contact)}</span></span>
+                {contactAddressLines(contact).length > 0 && <span className="contact-card-address">
+                  {contactAddressLines(contact).map((line, index) => <span key={index}>{line}</span>)}
+                </span>}
               </span>
               <span className="contact-card-actions">
                 <button type="button" title="Duplicate" aria-label={`Duplicate ${name}`}
