@@ -166,6 +166,7 @@ button { cursor: pointer; }
 .contact-avatar-group { display: inline-flex; align-items: center; gap: 6px; }
 .contact-favorite-slot { display: grid; width: 13px; flex: 0 0 auto; place-items: center; }
 .contact-favorite-icon { display: block; color: var(--fo-accent); fill: currentColor; }
+.contact-card > .contact-avatar { width: calc(56px * var(--contacts-font-scale)); height: calc(56px * var(--contacts-font-scale)); font-size: calc(24px * var(--contacts-font-scale)); }
 .contact-avatar-cell .contact-avatar { width: 18px; height: 18px; font-size: calc(10px * var(--contacts-font-scale)); line-height: 1; }
 .contact-card-main { min-width: 0; }
 .contact-card:has(> .contact-card-scan) .contact-card-main { padding-inline-end: calc(68px * var(--contacts-font-scale)); }
