@@ -511,6 +511,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
       setAccentColor(settings.accentColor); setSidebarWidth(settings.leftSidebarWidth);
       setCardFileDialog(settings.cardFileDialog === "system" ? "system" : "app");
       setFontSize(clampFontSize(settings.fontSize));
+      if (settings.contactView === "list" || settings.contactView === "cards") setActiveView(settings.contactView);
       setPhotoSources(allPhotoSources.filter((source) => settings[photoSourceSettings[source]] !== false));
       setTablePreferences({
         themeFamilyId: settings.tableThemeFamilyId,
@@ -545,11 +546,12 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
         photoLookupWikipedia: photoSources.includes("wikipedia"),
         photoLookupLogo: photoSources.includes("logo"),
         photoLookupAi: photoSources.includes("ai"),
+        contactView: activeView === "settings" ? lastContactView.current : activeView,
       })
         .catch((caughtError) => console.error("Unable to save user settings", caughtError));
     }, 400);
     return () => window.clearTimeout(timeout);
-  }, [accentColor, cardFileDialog, fontSize, photoSources, settingsReady, sidebarWidth, tablePreferences]);
+  }, [accentColor, activeView, cardFileDialog, fontSize, photoSources, settingsReady, sidebarWidth, tablePreferences]);
 
   if (settingsLoading) return <div className={`contacts-startup ${mode}`} role="status">Loading contacts…</div>;
 

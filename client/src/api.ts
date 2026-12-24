@@ -89,6 +89,8 @@ export interface UserSettings {
   photoLookupWikipedia: boolean;
   photoLookupLogo: boolean;
   photoLookupAi: boolean;
+  /** The contact view last open, opened again at the next start. */
+  contactView: "list" | "cards";
 }
 
 /** How New Contact from Card chooses a file: the app's own picker with thumbnails, or the system file dialog. */

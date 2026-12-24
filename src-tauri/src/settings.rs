@@ -66,6 +66,8 @@ fn settings_from(candidate: &Value) -> Value {
         "photoLookupLogo": flag("photoLookupLogo", true),
         // Find Image may ask the AI agent for the website of a company the contact has no web address for.
         "photoLookupAi": flag("photoLookupAi", true),
+        // The contact view last open: the list or the cards.
+        "contactView": choice("contactView", &["list", "cards"], "list"),
     })
 }
 
@@ -99,6 +101,13 @@ pub async fn save(State(state): State<AppState>, body: Bytes) -> ApiResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remembers_the_contact_view() {
+        assert_eq!(defaults()["contactView"], "list");
+        assert_eq!(settings_from(&json!({ "contactView": "cards" }))["contactView"], "cards");
+        assert_eq!(settings_from(&json!({ "contactView": "settings" }))["contactView"], "list");
+    }
 
     #[test]
     fn font_size_starts_from_the_old_table_font_size() {
