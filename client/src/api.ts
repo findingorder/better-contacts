@@ -87,7 +87,7 @@ export interface UserSettings {
   photoLookupAi: boolean;
 }
 
-/** How New contact from card chooses a file: the app's own picker with thumbnails, or the system file dialog. */
+/** How New Contact from Card chooses a file: the app's own picker with thumbnails, or the system file dialog. */
 export type CardFileDialog = "app" | "system";
 
 export async function fetchContacts(): Promise<Contact[]> {
@@ -176,7 +176,7 @@ export function contactPhotoUrl(contact: Pick<Contact, "id" | "photoVersion" | "
 
 /**
  * How an image can be found for a contact without one, in the order tried: a person's own image on Gravatar or
- * GitHub, then their company's logo from its website. `ai` lets Find image ask the AI agent for a company's website
+ * GitHub, then their company's logo from its website. `ai` lets Find Image ask the AI agent for a company's website
  * when the contact has none; it costs the person, so it is never used by the automatic lookup on a new contact.
  */
 export type PhotoSource = "gravatar" | "github" | "wikipedia" | "logo" | "ai";
@@ -239,7 +239,7 @@ export interface PhotoCompany {
 /**
  * The first image found for a new contact, without the AI agent, since this runs on its own as the form is filled in:
  * Gravatar or GitHub, then Wikipedia when the entry names the company, then the company's logo (a coworker's saved
- * one first). Find image instead gathers every choice from every source.
+ * one first). Find Image instead gathers every choice from every source.
  */
 export async function findContactPhoto(emails: readonly string[], sources: readonly PhotoSource[], options: {
   company?: PhotoCompany;

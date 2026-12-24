@@ -127,7 +127,7 @@ function ExtendChoice({ photo, disabled, onChange }: { photo: FoundPhoto; disabl
   </label>;
 }
 
-/** One place Find image looks, in the order they are tried. */
+/** One place Find Image looks, in the order they are tried. */
 interface Step {
   /** What is shown while it runs: "Looking on Wikipedia for Ada Lovelace…". */
   looking: string;
@@ -139,7 +139,7 @@ interface Step {
   run: (signal: AbortSignal) => Promise<FoundPhoto[]>;
 }
 
-/** An image offered in Find image, with an id to keep it apart from the others while it is edited. */
+/** An image offered in Find Image, with an id to keep it apart from the others while it is edited. */
 type Choice = FoundPhoto & { id: number };
 
 type ChoiceGroup = "person" | "logo" | "drawn" | "file";
@@ -204,7 +204,7 @@ function ChoiceThumb({ photo, selected, disabled, onSelect }: { photo: FoundPhot
 }
 
 /**
- * Find image: looks in one place at a time, quickest first, and the person's face before any logo. At the first place
+ * Find Image: looks in one place at a time, quickest first, and the person's face before any logo. At the first place
  * with a hit it stops and offers what it found, with Keep searching to go on to the next place. The free places are
  * asked in the background from the start, so going on to them is instant; the AI agent is only asked when its turn
  * comes. The image selected opens below to crop, fit, and save.
@@ -230,7 +230,7 @@ export function FindPhoto({ contactId, initial, person, emails, company, skip, s
   const companyName = company.name?.trim() ?? "";
   const name = person.name.trim();
   const useAi = sources.includes("ai");
-  // The places to look, in order: built once, since a Find image is for one contact as it was when opened.
+  // The places to look, in order: built once, since a Find Image is for one contact as it was when opened.
   const [steps] = useState<Step[]>(() => {
     if (initial) return [];
     const domain = company.website ?? "";
@@ -367,7 +367,7 @@ export function FindPhoto({ contactId, initial, person, emails, company, skip, s
     steps.forEach((step, index) => { if (step.free) void resultsOf(index, searching.signal); });
     void lookFrom(0);
     return () => searching.abort();
-    // Runs once per Find image; the drawer gives each its own key.
+    // Runs once per Find Image; the drawer gives each its own key.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

@@ -163,7 +163,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
           else setNotice({
             id: created.id,
             message: scanError ? "The contact was created, but its card scan could not be saved. Add it again under Business card."
-              : "The contact was created, but its image could not be saved. Try Find image again.",
+              : "The contact was created, but its image could not be saved. Try Find Image again.",
           });
         }
         return undefined;
@@ -275,11 +275,11 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
         items.push({ id: "find", label: "Find a Different Image", icon: <UserRoundSearch size={14} />, onSelect: () => startPhotoSearch(undefined, shownOrigin) });
       }
     } else if (canFindPhoto) {
-      items.push({ id: "find", label: "Find image", icon: <UserRoundSearch size={14} />, onSelect: () => startPhotoSearch() });
+      items.push({ id: "find", label: "Find Image", icon: <UserRoundSearch size={14} />, onSelect: () => startPhotoSearch() });
     }
-    items.push({ id: "file", label: "Choose image file…", icon: <ImageUp size={14} />, onSelect: () => photoFileInput?.click() });
+    items.push({ id: "file", label: "Choose Image File…", icon: <ImageUp size={14} />, onSelect: () => photoFileInput?.click() });
     if (hasPhoto) {
-      items.push("separator", { id: "delete", label: "Delete avatar image…", icon: <Trash2 size={14} />, danger: true,
+      items.push("separator", { id: "delete", label: "Delete Avatar Image…", icon: <Trash2 size={14} />, danger: true,
         onSelect: () => setPhotoDelete({ key: photoKey, busy: false }) });
     }
     return items;

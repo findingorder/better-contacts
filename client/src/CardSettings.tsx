@@ -21,7 +21,7 @@ export function CardSettings({ fileDialog, onFileDialogChange }: {
             <span><strong>{choice.label}</strong><span>{choice.description}</span></span>
           </label>)}
         </div>
-        <p className="card-settings-note">Used by New contact from card. The Better Contacts picker also has a button that opens the system dialog.</p>
+        <p className="card-settings-note">Used by New Contact from Card. The Better Contacts picker also has a button that opens the system dialog.</p>
       </section>
     </div>
   </section>;

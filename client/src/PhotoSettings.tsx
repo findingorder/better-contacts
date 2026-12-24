@@ -11,7 +11,7 @@ const sources: { value: PhotoSource; label: string; description: string }[] = [
   },
   {
     value: "wikipedia", label: "Wikipedia",
-    description: "The image on Wikipedia and Wikidata of a notable person with the contact’s name. New contacts only get one when the entry names their company; Find image offers any match to check. Wikipedia is sent the name and company.",
+    description: "The image on Wikipedia and Wikidata of a notable person with the contact’s name. New contacts only get one when the entry names their company; Find Image offers any match to check. Wikipedia is sent the name and company.",
   },
   {
     value: "logo", label: "Company logos",
@@ -19,7 +19,7 @@ const sources: { value: PhotoSource; label: string; description: string }[] = [
   },
   {
     value: "ai", label: "Search the web with the AI agent",
-    description: "In Find image, the AI agent set up under Settings → AI agent searches the web for images of the person and their company’s logo, looks at what it finds, and offers the ones it judges right, best first. It can also draw a logo, and find a company’s website. It is sent the contact’s name, job title, and company, never their email address. It is sent the company’s website when known. This needs a Claude model, and each search is billed to your AI account.",
+    description: "In Find Image, the AI agent set up under Settings → AI agent searches the web for images of the person and their company’s logo, looks at what it finds, and offers the ones it judges right, best first. It can also draw a logo, and find a company’s website. It is sent the contact’s name, job title, and company, never their email address. It is sent the company’s website when known. This needs a Claude model, and each search is billed to your AI account.",
   },
 ];
 
@@ -45,7 +45,7 @@ export function PhotoSettings({ enabled, onChange }: {
           })}
         </div>
         <p className="card-settings-note">
-          Images are looked for when you add a contact, and when you choose Find image on a contact without one. Nothing is saved until you accept an image, which is then stored on the Outlook contact.
+          Images are looked for when you add a contact, and when you choose Find Image on a contact without one. Nothing is saved until you accept an image, which is then stored on the Outlook contact.
         </p>
       </section>
     </div>

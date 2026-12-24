@@ -135,7 +135,7 @@ const tablePreviewRows = [
 
 const contactIndexLetters = ["#", ...Array.from({ length: 26 }, (_, index) => String.fromCharCode(65 + index))];
 const contactIndexFields: readonly { id: ContactIndexField; label: string }[] = [
-  { id: "firstName", label: "First name" }, { id: "lastName", label: "Last name" }, { id: "company", label: "Company" },
+  { id: "firstName", label: "First Name" }, { id: "lastName", label: "Last Name" }, { id: "company", label: "Company" },
 ];
 
 function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
@@ -424,8 +424,8 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
 
   function contactMenuItems(contact?: Contact): ContextMenuItem[] {
     if (!contact) return [
-      { id: "new", label: "New contact", icon: <Plus size={14} />, onSelect: openNewContact },
-      { id: "new-from-card", label: "New contact from card…", icon: <IdCard size={14} />, onSelect: chooseCardFile },
+      { id: "new", label: "New Contact", icon: <Plus size={14} />, onSelect: openNewContact },
+      { id: "new-from-card", label: "New Contact from Card…", icon: <IdCard size={14} />, onSelect: chooseCardFile },
     ];
     return [
       { id: "open", label: "Open", icon: <SquarePen size={14} />, onSelect: () => revealContact(contact.id) },
@@ -642,7 +642,7 @@ function ContactsToolbar({ activeView, onViewChange, selectedRowColor, search, o
     {activeView !== "settings" && <>
     <button className="contacts-new-button toolbar-collapse-2" style={{ "--contacts-selected-row": selectedRowColor } as CSSProperties} type="button" title="New contact" aria-label="New contact" onClick={onNewContact}><span className="contacts-new-icon"><ContactIcon size={17} /><span className="contacts-new-badge"><Plus size={8} strokeWidth={2.5} /></span></span><span className="toolbar-label">New contact</span></button>
     <button className="contacts-icon-button contacts-labeled-button toolbar-collapse-1" type="button" title="New contact from a scanned business card (PDF or image)"
-      aria-label="New contact from card" onClick={onNewContactFromCard}><span className="contacts-new-icon" aria-hidden="true"><IdCard size={17} /><span className="contacts-new-badge"><Plus size={8} strokeWidth={2.5} /></span></span><span className="toolbar-label" aria-hidden="true">From card</span></button>
+      aria-label="New Contact from Card" onClick={onNewContactFromCard}><span className="contacts-new-icon" aria-hidden="true"><IdCard size={17} /><span className="contacts-new-badge"><Plus size={8} strokeWidth={2.5} /></span></span><span className="toolbar-label" aria-hidden="true">From card</span></button>
     <ContactsSearch value={search} onChange={onSearchChange} />
     <button className="contacts-icon-button contacts-labeled-button contacts-favorites-button toolbar-collapse-3" type="button" title="Show only favorites"
       aria-label="Favorites" aria-pressed={favoritesOnly} onClick={onToggleFavorites}>

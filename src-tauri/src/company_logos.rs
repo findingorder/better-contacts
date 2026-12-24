@@ -12,7 +12,7 @@
 //!
 //! When none of the contact's addresses gives a company domain, and the directory does not know the company, and the
 //! request asks (`ai=1`, sent only when the
-//! person chooses Find image, since it costs them), the AI agent chosen in Settings is asked for the official website
+//! person chooses Find Image, since it costs them), the AI agent chosen in Settings is asked for the official website
 //! of the company by name. Only the company name is sent. Claude may search the web for it; ChatGPT answers from what
 //! it knows. The domain it names is checked like any other before its site is fetched.
 //!
@@ -76,7 +76,7 @@ pub struct LogoQuery {
     /// The company's name, for asking the AI agent when no domain gives a logo.
     #[serde(default)]
     company: String,
-    /// Whether the AI agent may be asked; only when the person chose Find image.
+    /// Whether the AI agent may be asked; only when the person chose Find Image.
     #[serde(default)]
     ai: Option<u8>,
 }
@@ -109,7 +109,7 @@ pub async fn logo(State(state): State<AppState>, Query(query): Query<LogoQuery>)
         }
         tried.push(domain);
     }
-    // Only when the person chose Find image: the AI agent, asked for the company's website from its name.
+    // Only when the person chose Find Image: the AI agent, asked for the company's website from its name.
     if query.ai == Some(1) && !company.is_empty() && company.chars().count() <= 200 {
         if let Some(domain) = ai_company_domain(&state, company).await? {
             if !tried.contains(&domain) {

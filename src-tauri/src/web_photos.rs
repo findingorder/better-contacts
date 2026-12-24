@@ -1,4 +1,4 @@
-//! Find image's search of the open web, done by the AI agent the way a careful person would do it: search for the
+//! Find Image's search of the open web, done by the AI agent the way a careful person would do it: search for the
 //! person or company, open the likely pages, gather candidate images, and then look at the candidates and pick the
 //! one that really is this person, or this company's current logo, or none. Only with a Claude model, which can
 //! search the web; only when the person asks, since each search is billed to their AI account.

@@ -55,7 +55,7 @@ fn settings_from(candidate: &Value) -> Value {
         "tableUseAccentColor": flag("tableUseAccentColor", false),
         "tableCustomColor": color("tableCustomColor", "#a88952"),
         "tableTemperature": temperature,
-        // How New contact from card chooses a file: the app's own picker with thumbnails, or the system dialog.
+        // How New Contact from Card chooses a file: the app's own picker with thumbnails, or the system dialog.
         "cardFileDialog": choice("cardFileDialog", &["app", "system"], "app"),
         // Where an image is looked up for a contact without one.
         "photoLookupGravatar": flag("photoLookupGravatar", true),
@@ -64,7 +64,7 @@ fn settings_from(candidate: &Value) -> Value {
         "photoLookupWikipedia": flag("photoLookupWikipedia", true),
         // For a contact with a company but no image of their own: the company's logo, from its website.
         "photoLookupLogo": flag("photoLookupLogo", true),
-        // Find image may ask the AI agent for the website of a company the contact has no web address for.
+        // Find Image may ask the AI agent for the website of a company the contact has no web address for.
         "photoLookupAi": flag("photoLookupAi", true),
     })
 }
