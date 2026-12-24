@@ -530,12 +530,12 @@ button { cursor: pointer; }
 .photo-picker-row { display: flex; flex-wrap: wrap; gap: 6px; }
 .photo-picker-notes { display: grid; gap: 2px; padding: 0 16px 8px; color: var(--fo-muted); }
 .photo-picker-looking { display: flex; flex: 1 1 auto; align-items: center; gap: 8px; min-width: 0; color: var(--fo-muted); overflow-wrap: anywhere; }
-.photo-review { display: grid; justify-items: center; gap: 10px; padding: 12px 40px; }
+.photo-review { display: flex; align-items: flex-start; gap: 14px; padding: 12px 40px 12px 16px; }
 .contact-drawer .photo-picker .photo-picker-close { position: absolute; z-index: 1; top: 6px; right: 8px; display: grid; width: 26px; height: 26px; padding: 0; place-items: center; border: 0; border-radius: 4px; color: var(--fo-muted); background: transparent; cursor: pointer; }
 .contact-drawer .photo-picker .photo-picker-close:not(:disabled):hover { color: var(--fo-text-strong); background: var(--fo-hover); }
 .photo-picker-strip, .photo-picker > .photo-finder { padding-right: 40px; }
-.photo-review-image { display: block; max-width: 100%; max-height: calc(260px * var(--contacts-font-scale)); border: 1px solid var(--fo-border); border-radius: 4px; background: #ffffff; object-fit: contain; }
-.photo-review-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.photo-review-image { display: block; min-width: 0; max-width: calc(100% - 150px); max-height: calc(260px * var(--contacts-font-scale)); border: 1px solid var(--fo-border); border-radius: 4px; background: #ffffff; object-fit: contain; }
+.photo-review-actions { display: grid; flex: 0 0 auto; gap: 8px; }
 .contact-drawer .photo-review button { padding: 5px 12px; border: 1px solid var(--fo-border); border-radius: 4px; color: var(--fo-text-strong); background: var(--fo-editor); font: inherit; cursor: pointer; }
 .contact-drawer .photo-review button:not(:disabled):hover { background: var(--fo-hover); }
 .contact-drawer .photo-review .photo-finder-use { border-color: var(--fo-accent); background: var(--fo-selection); }

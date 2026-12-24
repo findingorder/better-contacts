@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ImageUp, Search, Sparkles, X } from "lucide-react";
 import { colleagueLogo, colleaguesOf, drawLogos, findContactPhoto, findNewerLogo, lookUpLogo, lookUpPeople, lookUpWikipedia, openPhotoSource, photoOrigin, photoSourceNames, saveContactPhoto, searchWeb, type FoundPhoto, type PhotoCompany, type PhotoSource } from "./api";
-import { fittedCrop, preparedPhoto, previewImage, shownImage, withExtendedBackground, withSuggestedCrop, withTransparentBackground } from "./contactPhoto";
+import { fittedCrop, preparedPhoto, previewImage, shownImage, stageMargin, withExtendedBackground, withSuggestedCrop, withTransparentBackground } from "./contactPhoto";
 import { PhotoCropper } from "./PhotoCropper";
 import { ContactsContext } from "./contactsContext";
 
@@ -422,11 +422,15 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
     if (rest.length === 0 && at < steps.length) void lookFrom(at);
   }
 
-  /** Uses the image shown: saved as it is when square, else opened to choose the part to use. */
+  /** Uses the image shown: opened to crop and choose how it is saved. One without a crop gets one of the whole image. */
   function chooseImage(choice: Choice) {
+    if (!choice.crop) {
+      const margin = stageMargin / (1 + 2 * stageMargin);
+      const crop = { x: margin, y: margin, size: 1 - 2 * margin };
+      setChoices((current) => current.map((item) => item.id === choice.id ? { ...item, crop } : item));
+    }
     setSelected({ id: choice.id, byUser: true });
-    if (choice.crop) { setEditing(true); return; }
-    void accept(choice);
+    setEditing(true);
   }
 
   const groups = groupOrder.map((group) => ({ group, items: choices.filter((choice) => groupOf(choice) === group).sort((a, b) => rank(a) - rank(b)) }))
@@ -458,10 +462,9 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
       {closeButton}
       {reviewUrl && <img className={reviewing.hasTransparency ? "photo-review-image photo-transparent" : "photo-review-image"} src={reviewUrl}
         alt="Image found for this contact" style={reviewing.background && !reviewing.hasTransparency ? { background: reviewing.background } : undefined} />}
-      {error && <span className="photo-finder-error" role="alert">{error}</span>}
       <div className="photo-review-actions">
-        <button type="button" className="photo-finder-use" disabled={saving} onClick={() => chooseImage(reviewing)}>{saving ? "Saving…" : "Use This Image"}</button>
-        <button type="button" disabled={saving} onClick={keepLooking}>Keep Looking</button>
+        <button type="button" className="photo-finder-use" onClick={() => chooseImage(reviewing)}>Use This Image</button>
+        <button type="button" onClick={keepLooking}>Keep Looking</button>
       </div>
     </div>;
   }

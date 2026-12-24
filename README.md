@@ -116,9 +116,8 @@ place at a time, quickest first: Gravatar and GitHub, Wikipedia, then the web wi
 was found, a coworker's saved logo, the company's website, and the web for the logo. The free places are asked in the
 background from the start, so they are ready when their turn comes; the AI agent is only asked when its turn comes. It
 shows only the place it is looking now. At the first image found it shows nothing but that image, whole, with **Use
-This Image** and **Keep Looking**. Keep Looking shows the next image found, or goes on to the next place. Use This Image
-saves a square image as it is, and opens any other (a wide logo, say) to choose the part to use, with Fit and the
-background choices. When every place has been searched, all the images found are offered in a strip of round
+This Image** and **Keep Looking** beside it. Keep Looking shows the next image found, or goes on to the next place. Use This Image
+opens the image to crop, with Fit and the background choices, before saving it. When every place has been searched, all the images found are offered in a strip of round
 thumbnails, with **Draw** (an AI drawing of the logo, once no face was found) and **File** tiles. The × in the panel's
 corner, or Escape, closes it.
 
