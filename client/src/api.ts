@@ -419,6 +419,18 @@ export interface PhotoOrigin {
   source: "gravatar" | "github" | "wikipedia" | "web" | "logo" | "file" | "placeholder";
   /** For a logo, the company domain it is the logo of. */
   domain?: string;
+  /** Whether the image it was cut from is kept in OneDrive, for Adjust Cropping. */
+  original?: boolean;
+  /** How it was cut from that original. */
+  settings?: ImageSettings;
+}
+
+/** How a saved image was cut from its original. */
+export interface ImageSettings {
+  crop?: PhotoCrop;
+  transparent?: boolean;
+  extend?: boolean;
+  background?: string;
 }
 
 export function photoOrigin(photo: FoundPhoto): PhotoOrigin {
@@ -461,9 +473,31 @@ export async function deleteContactPhoto(contactId: string, placeholder: () => P
 export async function fetchPhotoOrigin(contactId: string, signal?: AbortSignal): Promise<Partial<PhotoOrigin>> {
   const response = await fetch(`/api/contacts/${encodeURIComponent(contactId)}/photo/source`, { signal });
   if (!response.ok) return {};
-  const body = await response.json() as { source?: unknown; domain?: unknown };
+  const body = await response.json() as { source?: unknown; domain?: unknown; original?: unknown; settings?: unknown };
   const source = ["gravatar", "github", "wikipedia", "web", "logo", "file", "placeholder"].find((name) => name === body.source) as PhotoOrigin["source"] | undefined;
-  return { source, domain: typeof body.domain === "string" && body.domain ? body.domain : undefined };
+  const settings = body.settings && typeof body.settings === "object" ? body.settings as ImageSettings : undefined;
+  return { source, domain: typeof body.domain === "string" && body.domain ? body.domain : undefined, original: body.original === true, settings };
+}
+
+/**
+ * Keeps the image a contact's saved image was cut from in the app's OneDrive folder, with how it was cut, so Adjust
+ * Cropping can start from it later.
+ */
+export async function saveContactOriginal(contactId: string, image: Blob, settings: ImageSettings): Promise<void> {
+  const query = new URLSearchParams({ settings: JSON.stringify(settings) });
+  const response = await fetch(`/api/contacts/${encodeURIComponent(contactId)}/photo/original?${query}`, {
+    method: "PUT", headers: { "Content-Type": image.type || "application/octet-stream" }, body: image,
+  });
+  if (response.status === 401) throw new Error("UNAUTHENTICATED");
+  if (!response.ok) throw new Error(await serverMessage(response, "Could not keep the original image."));
+}
+
+/** The image a contact's saved image was cut from, kept in OneDrive. */
+export async function fetchContactOriginal(contactId: string): Promise<Blob> {
+  const response = await fetch(`/api/contacts/${encodeURIComponent(contactId)}/photo/original`);
+  if (response.status === 401) throw new Error("UNAUTHENTICATED");
+  if (!response.ok) throw new Error(await serverMessage(response, "Could not load the original image from OneDrive."));
+  return response.blob();
 }
 
 /** Opens a found image's page: in the default browser from the desktop app, in a new tab in a browser. */

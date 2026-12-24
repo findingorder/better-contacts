@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ImageUp, Search, Sparkles, X } from "lucide-react";
-import { colleagueLogo, colleaguesOf, drawLogos, findContactPhoto, lookUpLogo, lookUpPeople, lookUpWikipedia, openPhotoSource, photoOrigin, photoSourceNames, saveContactPhoto, searchWeb, type FoundPhoto, type PhotoCompany, type PhotoOrigin, type PhotoSource } from "./api";
-import { fittedCrop, preparedPhoto, previewImage, shownImage, stageMargin, withExtendedBackground, withSuggestedCrop, withTransparentBackground } from "./contactPhoto";
+import { colleagueLogo, colleaguesOf, drawLogos, findContactPhoto, lookUpLogo, lookUpPeople, lookUpWikipedia, openPhotoSource, photoOrigin, photoSourceNames, searchWeb, type FoundPhoto, type PhotoCompany, type PhotoOrigin, type PhotoSource } from "./api";
+import { fittedCrop, preparedPhoto, previewImage, saveContactImage, shownImage, stageMargin, withExtendedBackground, withSuggestedCrop, withTransparentBackground } from "./contactPhoto";
 import { PhotoCropper } from "./PhotoCropper";
 import { ContactsContext } from "./contactsContext";
 
@@ -402,7 +402,7 @@ export function FindPhoto({ contactId, initial, person, emails, company, skip, s
     setSaving(true);
     setError(undefined);
     try {
-      await saveContactPhoto(contactId, await preparedPhoto(photo), photoOrigin(photo));
+      await saveContactImage(contactId, photo);
       onSaved();
       onClose();
     } catch (caught) {

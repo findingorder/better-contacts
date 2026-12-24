@@ -15,7 +15,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderName, StatusCode};
 use axum::response::IntoResponse;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use tokio::sync::Semaphore;
@@ -102,21 +102,156 @@ pub struct SaveQuery {
     domain: String,
 }
 
-/// Where the contact's image came from: `{ "source": …, "domain": … }`, or `{}` when not recorded.
+/// Where the contact's image came from: `{ "source": …, "domain": …, "original": …, "settings": … }`, or `{}` when not
+/// recorded. `original` says whether the image it was cut from is kept in OneDrive; `settings`, how it was cut.
 pub async fn source(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
-    match state.graph.get(&extension_path(&id, SOURCE_EXTENSION)?).await {
-        Ok(extension) => Ok(no_store(json!({ "source": extension["source"], "domain": extension["domain"] }))),
-        Err(error) if error.is_graph_status(StatusCode::NOT_FOUND) => Ok(no_store(json!({}))),
+    match image_record(&state, &id).await? {
+        Some(record) => Ok(no_store(json!({
+            "source": record["source"], "domain": record["domain"],
+            "original": record["originalFile"].as_str().is_some_and(|file| !file.is_empty()), "settings": record["settings"],
+        }))),
+        None => Ok(no_store(json!({}))),
+    }
+}
+
+/// What is recorded on the contact about its image, if anything.
+async fn image_record(state: &AppState, id: &str) -> Result<Option<Value>, ApiError> {
+    match state.graph.get(&extension_path(id, SOURCE_EXTENSION)?).await {
+        Ok(extension) => Ok(Some(extension)),
+        Err(error) if error.is_graph_status(StatusCode::NOT_FOUND) => Ok(None),
         Err(error) => Err(error.graph_as("Could not load where the image came from.")),
     }
 }
 
+/// Records where a newly saved image came from. Any original kept for the image it replaces no longer applies; the
+/// page sends the new one's original next.
 async fn record_source(state: &AppState, id: &str, source: &str, domain: &str) {
+    let old_file = image_record(state, id).await.ok().flatten().and_then(|record| record["originalFile"].as_str().map(str::to_string));
     let mut fields = Map::new();
     fields.insert("source".into(), json!(source));
     fields.insert("domain".into(), json!(domain));
+    fields.insert("originalFile".into(), json!(""));
+    fields.insert("settings".into(), Value::Null);
     if let Err(error) = save_extension(&state.graph, id, SOURCE_EXTENSION, fields).await {
-        eprintln!("Could not record where a contact's photo came from: {error:?}");
+        eprintln!("Could not record where a contact's image came from: {error:?}");
+    }
+    if let Some(file) = old_file.filter(|file| !file.is_empty()) {
+        delete_original_file(&state.graph, &file).await;
+    }
+}
+
+/// Original images, kept beside the card scans in the app's own OneDrive folder, since an Outlook contact holds only
+/// the small square cut from one. Adjust Cropping starts from the original.
+const ORIGINALS_FOLDER: &str = "Contact%20images";
+/// Graph takes files this large in one request; the page shrinks larger originals first.
+pub const MAX_ORIGINAL_BYTES: usize = 12_000_000;
+
+/// How the saved image was cut from its original, as the page describes it.
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ImageSettings {
+    crop: Option<Crop>,
+    #[serde(default)]
+    transparent: bool,
+    #[serde(default)]
+    extend: bool,
+    background: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Crop {
+    x: f64,
+    y: f64,
+    size: f64,
+}
+
+impl ImageSettings {
+    fn is_valid(&self) -> bool {
+        let crop_ok = self.crop.as_ref().is_none_or(|crop| {
+            [crop.x, crop.y, crop.size].iter().all(|value| value.is_finite() && (0.0..=1.0).contains(value)) && crop.size > 0.0
+        });
+        let background_ok = self.background.as_deref().is_none_or(|color| {
+            color.len() <= 40 && color.chars().all(|c| c.is_ascii_alphanumeric() || "#(),. %".contains(c))
+        });
+        crop_ok && background_ok
+    }
+}
+
+#[derive(Deserialize)]
+pub struct OriginalQuery {
+    /// `ImageSettings` as JSON.
+    settings: String,
+}
+
+/// The file name of a contact's original: from a hash of its ID, which has characters file names may not.
+fn original_file_name(id: &str, extension: &str) -> String {
+    format!("{}.{extension}", &hex(&Sha256::digest(id.as_bytes()))[..32])
+}
+
+fn original_path(file: &str) -> String {
+    format!("/me/drive/special/approot:/{ORIGINALS_FOLDER}/{}:", urlencoding::encode(file))
+}
+
+async fn delete_original_file(graph: &crate::graph::Graph, file: &str) {
+    match graph.send(axum::http::Method::DELETE, &original_path(file), None).await {
+        Ok(_) => {}
+        Err(error) if error.is_graph_status(StatusCode::NOT_FOUND) => {}
+        Err(error) => eprintln!("Could not delete a contact's original image: {error:?}"),
+    }
+}
+
+/// `PUT /api/contacts/{id}/photo/original?settings=…`: keeps the image the contact's saved image was cut from, and how.
+pub async fn save_original(State(state): State<AppState>, Path(id): Path<String>, Query(query): Query<OriginalQuery>, body: Bytes) -> ApiResult {
+    contact_path(&id)?;
+    if body.len() > MAX_ORIGINAL_BYTES {
+        return Err(ApiError::Failed(StatusCode::PAYLOAD_TOO_LARGE, "The original image is too large."));
+    }
+    let settings: ImageSettings = serde_json::from_str(&query.settings).map_err(|_| ApiError::BadRequest("Invalid image settings."))?;
+    if !settings.is_valid() {
+        return Err(ApiError::BadRequest("Invalid image settings."));
+    }
+    let (content_type, extension) = match image_type(&body) {
+        Some((content_type @ "image/jpeg", _)) => (content_type, "jpg"),
+        Some((content_type @ "image/png", _)) => (content_type, "png"),
+        Some((content_type @ "image/webp", _)) => (content_type, "webp"),
+        _ => return Err(ApiError::BadRequest("Original images must be JPEG, PNG or WebP files.")),
+    };
+    let record = image_record(&state, &id).await?.unwrap_or_else(|| json!({}));
+    let file = original_file_name(&id, extension);
+    state.graph.put_bytes(&format!("{}/content", original_path(&file)), content_type, body.to_vec()).await
+        .map_err(|error| error.graph_as("Could not keep the original image in OneDrive."))?;
+    let mut fields = Map::new();
+    fields.insert("source".into(), record["source"].clone());
+    fields.insert("domain".into(), record["domain"].clone());
+    fields.insert("originalFile".into(), json!(file));
+    fields.insert("settings".into(), serde_json::to_value(&settings).unwrap_or(Value::Null));
+    save_extension(&state.graph, &id, SOURCE_EXTENSION, fields).await
+        .map_err(|error| error.graph_as("Could not record the original image."))?;
+    if let Some(old) = record["originalFile"].as_str().filter(|old| !old.is_empty() && *old != file) {
+        delete_original_file(&state.graph, old).await;
+    }
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// `GET /api/contacts/{id}/photo/original`: the image the contact's saved image was cut from, or 404.
+pub async fn original(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    let file = image_record(&state, &id).await?.and_then(|record| record["originalFile"].as_str().map(str::to_string)).unwrap_or_default();
+    if file.is_empty() {
+        return Err(ApiError::Failed(StatusCode::NOT_FOUND, "No original is kept for this image."));
+    }
+    let bytes = state.graph.get_bytes(&format!("{}/content", original_path(&file))).await
+        .map_err(|error| error.graph_as("Could not load the original image from OneDrive."))?;
+    let content_type = image_type(&bytes).map_or("application/octet-stream", |(content_type, _)| content_type);
+    Ok(([(header::CONTENT_TYPE, content_type), (header::CACHE_CONTROL, "no-store")], bytes).into_response())
+}
+
+/// Deletes the original kept for a contact's image, as the contact itself is deleted.
+pub async fn delete_original(graph: &crate::graph::Graph, id: &str) {
+    let Ok(path) = extension_path(id, SOURCE_EXTENSION) else { return };
+    if let Ok(record) = graph.get(&path).await {
+        if let Some(file) = record["originalFile"].as_str().filter(|file| !file.is_empty()) {
+            delete_original_file(graph, file).await;
+        }
     }
 }
 
@@ -131,6 +266,7 @@ pub async fn remove(State(state): State<AppState>, Path(id): Path<String>) -> Ap
         Err(error) if error.is_graph_status(StatusCode::UNAUTHORIZED) => return Err(ApiError::NotSignedIn),
         Err(_) => return Err(ApiError::Failed(StatusCode::CONFLICT, "Outlook does not let apps remove a contact's image.")),
     }
+    delete_original(&state.graph, &id).await;
     if let Ok(extension) = extension_path(&id, SOURCE_EXTENSION) {
         let _ = state.graph.send(axum::http::Method::DELETE, &extension, None).await;
     }
@@ -362,6 +498,24 @@ fn open_in_browser(url: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checks_image_settings_from_the_page() {
+        let parse = |text: &str| serde_json::from_str::<ImageSettings>(text).map(|settings| settings.is_valid()).unwrap_or(false);
+        assert!(parse(r##"{"crop":{"x":0.1,"y":0.2,"size":0.5},"transparent":false,"extend":true,"background":"#ffffff"}"##));
+        assert!(parse(r#"{}"#));
+        assert!(!parse(r#"{"crop":{"x":-0.1,"y":0,"size":0.5}}"#));
+        assert!(!parse(r#"{"crop":{"x":0,"y":0,"size":0}}"#));
+        assert!(!parse(r#"{"background":"red;} body{display:none"}"#));
+    }
+
+    #[test]
+    fn names_originals_by_a_hash_of_the_contact() {
+        let name = original_file_name("AAMkAD/+=x", "png");
+        assert_eq!(name.len(), 36);
+        assert!(name.ends_with(".png") && name[..32].chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(name, original_file_name("AAMkAD/+=x", "png"));
+    }
 
     #[test]
     fn knows_the_placeholder_by_its_mark() {

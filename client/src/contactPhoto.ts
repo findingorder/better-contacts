@@ -1,4 +1,4 @@
-import type { FoundPhoto, PhotoCrop } from "./api";
+import { saveContactOriginal, saveContactPhoto, photoOrigin, type FoundPhoto, type PhotoCrop } from "./api";
 
 /** A found image ready to save: the part the user chose, or else a person's image cropped and a logo fitted whole. */
 export function preparedPhoto(photo: FoundPhoto) {
@@ -726,4 +726,45 @@ function crc32(bytes: Uint8Array) {
     for (let bit = 0; bit < 8; bit++) crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
   }
   return (crc ^ 0xffffffff) >>> 0;
+}
+
+/** The longest side an original is kept at: plenty to crop from again, and small enough to upload quickly. */
+const maxOriginalPixels = 2048;
+
+/** The original to keep: as it is, or a smaller copy when it is very large, PNG where it has see-through parts. */
+async function keptOriginal(image: Blob): Promise<Blob> {
+  const bitmap = await createImageBitmap(image);
+  try {
+    const longest = Math.max(bitmap.width, bitmap.height);
+    const known = ["image/jpeg", "image/png", "image/webp"].includes(image.type);
+    if (longest <= maxOriginalPixels && image.size <= 8_000_000 && known) return image;
+    const scale = Math.min(1, maxOriginalPixels / longest);
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const context = canvas.getContext("2d");
+    if (!context) return image;
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const type = hasTransparentPixels(bitmap) ? "image/png" : "image/jpeg";
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, 0.92));
+    return blob ?? image;
+  } finally {
+    bitmap.close();
+  }
+}
+
+/**
+ * Saves the image to the contact, cut as chosen, then keeps its original in OneDrive with how it was cut, for Adjust
+ * Cropping. The original is a convenience: when it cannot be kept, the image is still saved.
+ */
+export async function saveContactImage(contactId: string, photo: FoundPhoto): Promise<void> {
+  await saveContactPhoto(contactId, await preparedPhoto(photo), photoOrigin(photo));
+  try {
+    await saveContactOriginal(contactId, await keptOriginal(photo.image), {
+      crop: photo.crop, transparent: photo.transparent === true, extend: photo.extend === true, background: photo.background,
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message === "UNAUTHENTICATED") throw error;
+    console.warn("The original image could not be kept in OneDrive:", error);
+  }
 }

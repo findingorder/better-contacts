@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Copy, Crop, ImageUp, Plus, Star, Trash2, UserRoundSearch, X } from "lucide-react";
-import { addCardScan, canLookUpPhoto, createContact, deleteContactPhoto, fetchContactImage, fetchPhotoOrigin, photoOrigin, saveContactPhoto, type FoundPhoto, type PhotoOrigin, type PhotoSource, fetchContact, readBusinessCard, updateContact, updateContactFavorite, type Contact, type CardScan, type ContactAddress, type ContactChanges, type ContactDetails, type ContactEmailAddress } from "./api";
+import { addCardScan, canLookUpPhoto, createContact, deleteContactPhoto, fetchContactImage, fetchContactOriginal, fetchPhotoOrigin, type FoundPhoto, type PhotoOrigin, type PhotoSource, fetchContact, readBusinessCard, updateContact, updateContactFavorite, type Contact, type CardScan, type ContactAddress, type ContactChanges, type ContactDetails, type ContactEmailAddress } from "./api";
 import type { AvatarColor } from "./avatarPalette";
 import { CardScans, ScanViewer } from "./CardScans";
 import { ContactAvatar } from "./ContactAvatar";
 import { avatarInitial } from "./avatarInitial";
-import { initialPhoto, preparedPhoto, stageMargin, toContactPhoto, withSuggestedCrop } from "./contactPhoto";
+import { initialPhoto, saveContactImage, stageMargin, withExtendedBackground, withSuggestedCrop, withTransparentBackground } from "./contactPhoto";
 import { ConfirmDialog, ContextMenu, type ContextMenuItem } from "./ContactMenus";
 import { FindPhoto, NewContactPhoto } from "./PhotoFinder";
 import { emptyDetails, newContactId, type CardImport } from "./newContact";
@@ -154,7 +154,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
         let photoError: unknown;
         let photoVersion: number | undefined;
         if (photo && !scanError) {
-          try { await saveContactPhoto(created.id, await preparedPhoto(photo), photoOrigin(photo)); photoVersion = Date.now(); } catch (error) { photoError = error; }
+          try { await saveContactImage(created.id, photo); photoVersion = Date.now(); } catch (error) { photoError = error; }
         }
         changeDraft(draftKey, emptyChanges);
         onCreated({ ...created, cardScanId: firstScanId, photoVersion });
@@ -220,18 +220,25 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
     setPhotoSearch((current) => ({ id: (current?.id ?? 0) + 1, key: photoKey, initial, skip }));
   }
 
-  /** Opens the contact's saved image to crop again, starting from all of it. */
+  /**
+   * Opens the contact's image to crop again: the original it was cut from, kept in OneDrive, with the crop and
+   * background chosen before; or, for an image saved without one, the saved image itself.
+   */
   async function adjustCropping() {
     if (!contact) return;
     setNotice(undefined);
     try {
-      const image = await fetchContactImage(contact);
+      const origin = await fetchPhotoOrigin(contact.id);
+      const settings = origin.original ? origin.settings ?? {} : {};
+      const image = origin.original ? await fetchContactOriginal(contact.id) : await fetchContactImage(contact);
+      const source = origin.source && origin.source !== "placeholder" ? origin.source : "file";
+      let photo = await withSuggestedCrop({ image, source, page: "", foundFor: origin.domain ?? "the contact’s current image", current: true });
       const margin = stageMargin / (1 + 2 * stageMargin);
-      const source = shownOrigin.source ?? "file";
-      startPhotoSearch({
-        image, source: source === "placeholder" ? "file" : source, page: "", foundFor: shownOrigin.domain ?? "the contact’s current image",
-        crop: { x: margin, y: margin, size: 1 - 2 * margin }, current: true,
-      });
+      photo = { ...photo, crop: settings.crop ?? photo.crop ?? { x: margin, y: margin, size: 1 - 2 * margin },
+        background: settings.background ?? photo.background };
+      if (settings.transparent) photo = await withTransparentBackground(photo);
+      if (settings.extend) photo = await withExtendedBackground(photo);
+      startPhotoSearch(photo);
     } catch (error) {
       if (isUnauthorized(error)) onUnauthenticated();
       else setNotice({ id: contact.id, message: errorMessage(error, "Could not load the contact’s image. Try again.") });
@@ -245,7 +252,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
       // A picture that is not square is shown whole to choose the part to use.
       const picture = await withSuggestedCrop({ image: file, source: "file", page: "", foundFor: file.name });
       if (picture.crop) { startPhotoSearch(picture); return; }
-      await saveContactPhoto(contact.id, await toContactPhoto(file), { source: "file" });
+      await saveContactImage(contact.id, picture);
       onPhotoSaved(contact.id);
     } catch (error) {
       if (isUnauthorized(error)) onUnauthenticated();

@@ -131,9 +131,13 @@ Automatic lookups for new contacts never use the AI agent, so they cost nothing.
 Click or right-click the avatar in the drawer header (or press Enter, Space or Shift+F10 on it) for its menu:
 
 - **Find Image**, for a contact without an image, looks the contact up now.
-- **Adjust Cropping**, for a contact with an image, opens the saved image to crop again, with Fit and the background
-  choices. Only the saved image is kept, not the larger original, so cropping can move in from it; Extend background
-  fills any room beyond it.
+- **Adjust Cropping**, for a contact with an image, opens the original image again with the crop and background
+  choices made last time. Outlook keeps only the small square cut from it, so each time an image is saved the client
+  also uploads the original (shrunk to at most 2048 pixels when larger) to the user's OneDrive app folder
+  (`Apps/Better Contacts/Contact images`, one file per contact, named by a hash of its id) through
+  `PUT /api/contacts/{id}/photo/original`. The contact's `com.bettercontacts.photo` extension records the file
+  and the choices. Choosing another image, deleting the image or deleting the contact removes the file. An image saved
+  before originals were kept, or one whose original could not be saved, opens as the saved square instead.
 - **Find a Different Image**, for a contact with an image, searches again as Keep Looking does, passing over the
   image the contact already has (the same Gravatar, GitHub or Wikipedia image, or the same company's logo).
 - **Choose Image File…** uses a JPEG, PNG, or WebP picture.
