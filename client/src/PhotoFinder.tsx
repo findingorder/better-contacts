@@ -384,13 +384,34 @@ export function FindPhoto({ contactId, initial, person, emails, company, skip, s
       .finally(() => setDrawing(false));
   }
 
-  async function chooseFile(file: File) {
+  async function chooseFile(file: File, foundFor = file.name) {
     try {
-      offer([await withSuggestedCrop({ image: file, source: "file", page: "", foundFor: file.name })], true);
+      offer([await withSuggestedCrop({ image: file, source: "file", page: "", foundFor })], true);
     } catch {
       setError("Could not open that picture. Choose a JPEG, PNG, or WebP image.");
     }
   }
+
+  // An image pasted anywhere in the app while Find Image is open, such as one copied from a web page with Copy Image,
+  // opens to crop. Pasting into a text box is left alone.
+  useEffect(() => {
+    function paste(event: ClipboardEvent) {
+      const target = event.target as HTMLElement | null;
+      if (saving || target?.closest("input, textarea, [contenteditable='true']")) return;
+      const file = Array.from(event.clipboardData?.files ?? []).find((item) => item.type.startsWith("image/"));
+      if (!file) {
+        if (event.clipboardData?.types.includes("text/plain")) setError("The clipboard has no image. In the browser, right-click the image and choose Copy Image, then paste.");
+        return;
+      }
+      event.preventDefault();
+      setError(undefined);
+      setRenaming(undefined);
+      setEditing(true);
+      void chooseFile(file, "a pasted image");
+    }
+    document.addEventListener("paste", paste);
+    return () => document.removeEventListener("paste", paste);
+  });
 
   async function accept(photo: FoundPhoto) {
     setSaving(true);
@@ -465,6 +486,8 @@ export function FindPhoto({ contactId, initial, person, emails, company, skip, s
   </button>;
   const closeOnEscape = (event: React.KeyboardEvent) => { if (event.key === "Escape" && !saving) { event.stopPropagation(); onClose(); } };
 
+  const pasteKeys = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘V" : "Ctrl+V";
+
   function startRenaming(kind: "person" | "logo") {
     setRenaming({ kind, text: kind === "logo" ? companyName : name });
   }
@@ -496,6 +519,7 @@ export function FindPhoto({ contactId, initial, person, emails, company, skip, s
         <button type="button" className="photo-finder-use" onClick={() => chooseImage(reviewing)}>Use This Image</button>
         <button type="button" onClick={keepLooking}>Keep Looking</button>
         <button type="button" onClick={() => startRenaming(isLogo(reviewing) ? "logo" : "person")}>Update Search Name</button>
+        <span className="photo-review-hint">Or paste an image you copied ({pasteKeys}).</span>
       </div>}
     </div>;
   }
@@ -529,7 +553,7 @@ export function FindPhoto({ contactId, initial, person, emails, company, skip, s
     {fileInputElement}
     <div className="photo-finder photo-finder-searching">
       {progress || <span className="photo-finder-message">
-        {nothingFound} {canDraw ? "Have the AI agent draw the logo, or choose an image file." : "Choose an image file instead."}
+        {`${nothingFound} ${canDraw ? "Have the AI agent draw the logo, choose an image file, or paste an image you copied." : "Choose an image file, or paste an image you copied."}`}
       </span>}
       {!busy && renaming && renameForm}
       {!busy && !renaming && <div className="photo-finder-actions">

@@ -122,7 +122,9 @@ shows only the place it is looking now. At the first image found it shows nothin
 This Image**, **Keep Looking** and **Update Search Name** beside it. Update Search Name opens a box to type a
 different name to search for: the company's name when the image is a logo (looked up by that name alone, not the
 contact's website or email domains, and only in the places for logos), otherwise the person's name (every place
-again). Images already shown are not shown again. The view that says nothing more was found has it too. Keep Looking shows the next image found, or goes back to searching, with
+again). Images already shown are not shown again. The view that says nothing more was found has it too. While Find Image is
+open, an image pasted anywhere outside a text box (Ctrl+V, or ⌘V on a Mac), such as one copied from a web page with
+Copy Image, opens to crop like a picture file. Keep Looking shows the next image found, or goes back to searching, with
 only the progress line, at the next place. Use This Image opens the image to crop, with Fit and the background
 choices, before saving it. Those are the only three views: searching, the image found, and cropping. When every place
 has been searched, the searching view says so and offers **Draw the Logo** (an AI drawing, once no face was found;

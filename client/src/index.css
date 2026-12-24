@@ -564,3 +564,4 @@ button { cursor: pointer; }
 .contact-drawer .photo-search-name input { box-sizing: border-box; width: 100%; min-width: 0; padding: 5px 8px; border: 1px solid var(--fo-border); border-radius: 4px; color: var(--fo-text-strong); background: var(--fo-editor); font: inherit; }
 .contact-drawer .photo-search-name input:focus { border-color: var(--fo-accent); outline: none; }
 .photo-search-name-actions { display: flex; gap: 8px; }
+.photo-review-hint { max-width: 150px; color: var(--fo-muted); font-size: 0.9em; }
