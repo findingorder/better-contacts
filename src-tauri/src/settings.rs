@@ -64,7 +64,7 @@ fn settings_from(candidate: &Value) -> Value {
         "photoLookupWikipedia": flag("photoLookupWikipedia", true),
         // For a contact with a company but no photo of their own: the company's logo, from its website.
         "photoLookupLogo": flag("photoLookupLogo", true),
-        // Find photo may ask the AI model for the website of a company the contact has no web address for.
+        // Find photo may ask the AI agent for the website of a company the contact has no web address for.
         "photoLookupAi": flag("photoLookupAi", true),
     })
 }

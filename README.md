@@ -59,9 +59,9 @@ The app ships with its own Microsoft Entra client ID, set in `src-tauri/src/auth
 
 To use a different app registration, or to restrict sign-in to one tenant, set the `AZURE_CLIENT_ID` and `AZURE_TENANT_ID` environment variables before starting the app.
 
-## AI model
+## AI agent
 
-Features that need a large language model use the user's own Claude (Anthropic) or ChatGPT (OpenAI) account. In **Settings → AI model** the user picks a provider, pastes an API key, and chooses a model. Both providers require an API key for third-party apps: a Claude Pro/Max or ChatGPT Plus/Pro subscription does not include API access. Keys come from console.anthropic.com (Settings → API keys) or platform.openai.com (API keys).
+Features that need a large language model use the user's own Claude (Anthropic) or ChatGPT (OpenAI) account. In **Settings → AI agent** the user picks a provider, pastes an API key, and chooses a model. Both providers require an API key for third-party apps: a Claude Pro/Max or ChatGPT Plus/Pro subscription does not include API access. Keys come from console.anthropic.com (Settings → API keys) or platform.openai.com (API keys).
 
 Keys are saved in `language-model.json` in the app's data folder, readable by the owner only. They are never stored in the Microsoft account and never returned to the client. The Rust server (`src-tauri/src/llm.rs`) calls the providers directly:
 
@@ -80,7 +80,7 @@ Users who signed in before scans were added are asked to sign in again once, to 
 
 ### New contact from a card
 
-The **From card** button next to **New contact** (also **New contact from card…** in the contact list's right-click menu) makes a contact from a scanned business card: a PDF, or a JPEG, PNG, or WebP image. The client renders the first two pages of a PDF (the card's front and back) with pdf.js, which is loaded only when needed. It sends smaller copies of the pages to `POST /api/llm/read-card` (`src-tauri/src/card_reader.rs`), which asks the chosen AI model for the fields printed on the card through a JSON schema: a forced tool call for Claude, a strict structured response for ChatGPT. The new contact form opens with those fields filled in for the user to check, and the pages are saved as the contact's card scans when it is created. Details with no field of their own, such as fax numbers or social media profiles, go in the notes. A ChatGPT model must accept images.
+The **From card** button next to **New contact** (also **New contact from card…** in the contact list's right-click menu) makes a contact from a scanned business card: a PDF, or a JPEG, PNG, or WebP image. The client renders the first two pages of a PDF (the card's front and back) with pdf.js, which is loaded only when needed. It sends smaller copies of the pages to `POST /api/llm/read-card` (`src-tauri/src/card_reader.rs`), which asks the chosen AI agent for the fields printed on the card through a JSON schema: a forced tool call for Claude, a strict structured response for ChatGPT. The new contact form opens with those fields filled in for the user to check, and the pages are saved as the contact's card scans when it is created. Details with no field of their own, such as fax numbers or social media profiles, go in the notes. A ChatGPT model must accept images.
 
 The button opens the app's own file picker rather than the system file dialog, so it shows large thumbnails (images, and PDF first pages drawn with pdf.js) the same way on Linux, macOS and Windows. Its **System dialog…** button falls back to the system dialog. The picker opens in a window of its own that can be moved and resized (`src-tauri/src/picker_window.rs`). The main window starts a session with `POST /api/files/picker`, passing its theme colors. The desktop app then opens the picker window at the same address with `?file-picker=<id>`; in browser mode the page opens it as a popup. The picker window reports the choice to `POST /api/files/picker/<id>/outcome` (or, for a file chosen with the system dialog, uploads it to `/upload`). The main window waits on `GET /api/files/picker/<id>/outcome` and takes it from there. Closing the window counts as Cancel. If no window can be opened, for example when a browser blocks the popup, the picker appears as a dialog in the main window instead. Users who prefer the system dialog can make it the default in **Settings → Business cards** (`cardFileDialog`, saved with the other settings in the Microsoft account). The Rust server (`src-tauri/src/files.rs`) lists the standard folders, mounted drives and folder contents (`GET /api/files/places`, `/list`, `/content`). These routes read the user's disk, so they only answer the app's own pages: requests with another host name, origin or `Sec-Fetch-Site` are refused. They show only folders, PDFs and JPEG, PNG and WebP images in the home folder and on drives, and leave out hidden files.
 
@@ -101,37 +101,37 @@ without a photo, Better Contacts can look one up from its email addresses:
   company name in a built-in list of about 11,000 listed companies (`src-tauri/data/company-sites.tsv`, built from
   Wikidata by `scripts/build-company-sites.py`). When the site has no usable icon, the company's logo on Wikimedia
   Commons is used. Only public sites are fetched, never local or private addresses. When nothing else finds the
-  company, **Find photo** can ask the AI model chosen in Settings for its website, sending only the company name.
+  company, **Find photo** can ask the AI agent chosen in Settings for its website, sending only the company name.
 
 Before looking a company logo up anywhere, the app reuses one already saved here on another contact at the same
 company (only a photo saved as a company logo, never someone's own photo). A wide logo with an icon beside its name is
 offered cropped to the icon, found by a gap or by color (like Southwest's heart); any photo that is not square can be
 cropped by hand, fitted to its content with **Fit**, and saved with a **Transparent background**, taking out a plain
 background when it has none, or with **Extend background**, which fills empty space at the edges of the circle (and
-blank bars along the photo's edges, like letterboxing) with a blurred, mirrored repeat of the photo's own edges. When nothing is found, **Ask the AI to draw the logo** has the AI model look the logo up on
+blank bars along the photo's edges, like letterboxing) with a blurred, mirrored repeat of the photo's own edges. When nothing is found, **Ask the AI to draw the logo** has the AI agent look the logo up on
 the web and draw two or three SVG versions to choose from; drawings with scripts, links or external files are refused.
 
 A photo of the person's face always comes first; the company logo is only the fallback. **Find photo** looks in one
-place at a time, quickest first: Gravatar and GitHub, Wikipedia, then the web with the AI model; then, only if no face
+place at a time, quickest first: Gravatar and GitHub, Wikipedia, then the web with the AI agent; then, only if no face
 was found, a coworker's saved logo, the company's website, and the web for the logo. The free places are asked in the
-background from the start, so they are ready when their turn comes; the AI model is only asked when its turn comes. It
+background from the start, so they are ready when their turn comes; the AI agent is only asked when its turn comes. It
 shows only the place it is looking now, stops at the first place with a hit, and offers what it found with **Keep
 searching** to go on to the next place. Results join a strip of round thumbnails, each shown as it would be saved, with
 **Draw** (an AI drawing of the logo, once no face was found) and **File** tiles. The selected one opens below to crop,
 fit, make transparent, and save.
 
-With a Claude model chosen in Settings and **Search the web with the AI model** on, Find photo also has the model search
+With a Claude model chosen in Settings and **Search the web with the AI agent** on, Find photo also has the model search
 the web as a person would (`src-tauri/src/web_photos.rs`): for photos of the person, from their name, job title and
 company, and for the company's logo only when no face and no logo were found otherwise. The app downloads the images it names (never from
 LinkedIn, Facebook, Instagram, X, TikTok or Pinterest), shows them to the model, and offers every one it judges
 right, best first, with its reason; its first choice is marked **AI**. The contact's email address is never sent.
-Automatic lookups for new contacts never use the AI model, so they cost nothing.
+Automatic lookups for new contacts never use the AI agent, so they cost nothing.
 
 Click or right-click the avatar in the drawer header (or press Enter, Space or Shift+F10 on it) for its menu:
 
 - **Find photo** looks the contact up now.
 - **Find newer logo**, for a company logo saved here, looks up the company's current logo on Wikidata, then asks the
-  AI model. An accepted logo replaces the built-in one for every contact at that company, and is kept in
+  AI agent. An accepted logo replaces the built-in one for every contact at that company, and is kept in
   `logo-updates.json` in the app's data folder.
 - **Choose image file…** uses a JPEG, PNG, or WebP picture.
 - **Delete avatar image…** takes the photo off the contact. Microsoft Graph has no way to remove a contact's photo,

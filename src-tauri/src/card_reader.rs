@@ -119,7 +119,7 @@ pub async fn read_card(State(state): State<AppState>, Json(request): Json<ReadCa
     let model = connection
         .model
         .clone()
-        .ok_or(ApiError::Failed(StatusCode::CONFLICT, "Choose a model in Settings → AI model first."))?;
+        .ok_or(ApiError::Failed(StatusCode::CONFLICT, "Choose a model in Settings → AI agent first."))?;
     let http = state.llm.http();
     let answer = match connection.provider {
         Provider::Anthropic => ask_claude(http, &connection.api_key, &model, &images).await?,

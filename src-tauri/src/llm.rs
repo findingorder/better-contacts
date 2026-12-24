@@ -121,12 +121,12 @@ impl Llm {
         let stored = self.stored.lock().await;
         let provider = provider
             .or(stored.provider)
-            .ok_or(ApiError::Failed(StatusCode::CONFLICT, "Choose Claude or ChatGPT in Settings → AI model first."))?;
+            .ok_or(ApiError::Failed(StatusCode::CONFLICT, "Choose Claude or ChatGPT in Settings → AI agent first."))?;
         let account = stored.account(provider);
         let api_key = account
             .api_key
             .clone()
-            .ok_or(ApiError::Failed(StatusCode::CONFLICT, "Add an API key in Settings → AI model first."))?;
+            .ok_or(ApiError::Failed(StatusCode::CONFLICT, "Add an API key in Settings → AI agent first."))?;
         let model = account.model.clone().or_else(|| provider.default_model().map(str::to_string));
         Ok(Connection { provider, api_key, model })
     }
@@ -210,7 +210,7 @@ pub async fn save(State(state): State<AppState>, Json(request): Json<SaveRequest
     }
     let bytes = serde_json::to_vec(&next).map_err(|error| ApiError::Internal(error.to_string()))?;
     crate::storage::write_private(&state.llm.path, &bytes)
-        .map_err(|error| ApiError::Internal(format!("Could not save the AI model settings: {error}")))?;
+        .map_err(|error| ApiError::Internal(format!("Could not save the AI agent settings: {error}")))?;
     *stored = next;
     Ok(no_store(view(&stored)))
 }
@@ -229,7 +229,7 @@ pub(crate) async fn send(request: reqwest::RequestBuilder, provider: Provider) -
     }
     let detail = body["error"]["message"].as_str().unwrap_or("no details");
     let (status, message) = match status.as_u16() {
-        401 | 403 => (StatusCode::BAD_GATEWAY, format!("{name} rejected the API key. Check it in Settings → AI model.")),
+        401 | 403 => (StatusCode::BAD_GATEWAY, format!("{name} rejected the API key. Check it in Settings → AI agent.")),
         404 => (StatusCode::BAD_GATEWAY, format!("{name} does not offer that model to this account: {detail}")),
         429 => (StatusCode::TOO_MANY_REQUESTS, format!("{name} is rate limiting this account. Try again shortly: {detail}")),
         _ => (StatusCode::BAD_GATEWAY, format!("{name} returned an error ({status}): {detail}")),
@@ -329,7 +329,7 @@ pub async fn chat(State(state): State<AppState>, Json(request): Json<ChatRequest
     let model = connection
         .model
         .clone()
-        .ok_or(ApiError::Failed(StatusCode::CONFLICT, "Choose a model in Settings → AI model first."))?;
+        .ok_or(ApiError::Failed(StatusCode::CONFLICT, "Choose a model in Settings → AI agent first."))?;
     let http = &state.llm.http;
     let reply = match connection.provider {
         Provider::Anthropic => ask_claude(http, &connection.api_key, &model, system, &request.messages).await?,

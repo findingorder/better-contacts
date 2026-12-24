@@ -176,13 +176,13 @@ export function contactPhotoUrl(contact: Pick<Contact, "id" | "photoVersion" | "
 
 /**
  * How a photo can be found for a contact without one, in the order tried: a person's own photo on Gravatar or
- * GitHub, then their company's logo from its website. `ai` lets Find photo ask the AI model for a company's website
+ * GitHub, then their company's logo from its website. `ai` lets Find photo ask the AI agent for a company's website
  * when the contact has none; it costs the person, so it is never used by the automatic lookup on a new contact.
  */
 export type PhotoSource = "gravatar" | "github" | "wikipedia" | "logo" | "ai";
 const personSources = ["gravatar", "github"] as const;
 
-export const photoSourceNames: Record<PhotoSource, string> = { gravatar: "Gravatar", github: "GitHub", wikipedia: "Wikipedia", logo: "the company’s website", ai: "the AI model" };
+export const photoSourceNames: Record<PhotoSource, string> = { gravatar: "Gravatar", github: "GitHub", wikipedia: "Wikipedia", logo: "the company’s website", ai: "the AI agent" };
 
 /**
  * A square to save from a photo, as fractions of its stage: the photo centered in a square a little wider than its
@@ -196,13 +196,13 @@ export interface PhotoCrop {
 
 export interface FoundPhoto {
   image: Blob;
-  /** Where it was found: "web" by the AI model's web search, "file" a picture the user chose. */
+  /** Where it was found: "web" by the AI agent's web search, "file" a picture the user chose. */
   source: "gravatar" | "github" | "wikipedia" | "web" | "logo" | "file";
   /** For a photo found on the web: whether it is of the person or their company's logo. */
   kind?: "person" | "logo";
-  /** For a photo the AI model looked at: why it chose it. */
+  /** For a photo the AI agent looked at: why it chose it. */
   note?: string;
-  /** The AI model's first choice among those it found. */
+  /** The AI agent's first choice among those it found. */
   aiPick?: boolean;
   /** The public page the photo belongs to, to check whose it is. */
   page: string;
@@ -212,7 +212,7 @@ export interface FoundPhoto {
   crop?: PhotoCrop;
   /** For a company logo taken from another contact at the same company: that contact's name. */
   fromContact?: string;
-  /** For a logo the AI model drew: what the drawing is, such as "Icon". */
+  /** For a logo the AI agent drew: what the drawing is, such as "Icon". */
   drawn?: string;
   /** What shows through a transparent photo: white, or dark for a light logo. */
   background?: string;
@@ -235,7 +235,7 @@ export interface PhotoCompany {
 }
 
 /**
- * The first photo found for a new contact, without the AI model, since this runs on its own as the form is filled in:
+ * The first photo found for a new contact, without the AI agent, since this runs on its own as the form is filled in:
  * Gravatar or GitHub, then Wikipedia when the entry names the company, then the company's logo (a coworker's saved
  * one first). Find photo instead gathers every choice from every source.
  */
@@ -286,7 +286,7 @@ export async function lookUpWikipedia(name: string, company: string, strict: boo
   return { image: await response.blob(), source: "wikipedia", page: response.headers.get("X-Photo-Page") ?? "", foundFor: name };
 }
 
-/** The company's logo from its website, the built-in company list, or a local update, or with `allowAi` the AI model. */
+/** The company's logo from its website, the built-in company list, or a local update, or with `allowAi` the AI agent. */
 export async function lookUpLogo(company: PhotoCompany, emails: readonly string[], allowAi: boolean, signal?: AbortSignal): Promise<FoundPhoto | null> {
   const companyName = company.name?.trim();
   if (!companyName) return null;
@@ -302,7 +302,7 @@ export async function lookUpLogo(company: PhotoCompany, emails: readonly string[
 }
 
 /**
- * The AI model's search of the web for a photo of the person or their company's logo: every image it found and then
+ * The AI agent's search of the web for a photo of the person or their company's logo: every image it found and then
  * judged to be right, best first. Needs a Claude model.
  */
 export async function searchWeb(kind: "person" | "logo", about: { name?: string; company?: string; title?: string; domain?: string },
@@ -353,10 +353,10 @@ export async function colleagueLogo(colleagues: readonly Contact[], signal?: Abo
   return null;
 }
 
-/** Logos the AI model drew from what it found on the web, as PNG photos to choose from, and the company's domain. */
+/** Logos the AI agent drew from what it found on the web, as PNG photos to choose from, and the company's domain. */
 export async function drawLogos(company: string, domain: string, signal?: AbortSignal): Promise<FoundPhoto[]> {
   const response = await fetch(`/api/photos/drawn-logos?${new URLSearchParams({ company, domain })}`, { signal });
-  if (!response.ok) throw new Error(await serverMessage(response, "The AI model could not draw the logo. Try again."));
+  if (!response.ok) throw new Error(await serverMessage(response, "The AI agent could not draw the logo. Try again."));
   const body = await response.json() as { logos?: Array<{ label?: string; svg?: string }>; domain?: string };
   const photos: FoundPhoto[] = [];
   for (const logo of body.logos ?? []) {
@@ -456,7 +456,7 @@ export async function fetchPhotoOrigin(contactId: string, signal?: AbortSignal):
   return { source, domain: typeof body.domain === "string" && body.domain ? body.domain : undefined };
 }
 
-/** The company's current logo, looked up now (Wikidata, then the AI model), rather than the built-in one. */
+/** The company's current logo, looked up now (Wikidata, then the AI agent), rather than the built-in one. */
 export async function findNewerLogo(domain: string, company: string, signal?: AbortSignal): Promise<FoundPhoto | null> {
   const response = await fetch(`/api/photos/newer-logo?${new URLSearchParams({ domain, company })}`, { signal });
   if (response.status === 404) return null;
@@ -566,7 +566,7 @@ async function languageModelResponse<T>(response: Response, failureMessage: stri
 }
 
 export async function fetchLanguageModelSettings(): Promise<LanguageModelSettings> {
-  return languageModelResponse(await fetch("/api/llm"), "Could not load the AI model settings.");
+  return languageModelResponse(await fetch("/api/llm"), "Could not load the AI agent settings.");
 }
 
 export async function saveLanguageModelSettings(changes: LanguageModelChanges): Promise<LanguageModelSettings> {
@@ -575,7 +575,7 @@ export async function saveLanguageModelSettings(changes: LanguageModelChanges): 
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(changes),
   });
-  return languageModelResponse(response, "Could not save the AI model settings.");
+  return languageModelResponse(response, "Could not save the AI agent settings.");
 }
 
 export async function fetchLanguageModels(provider: LanguageModelProvider): Promise<LanguageModelOption[]> {
@@ -592,7 +592,7 @@ export async function chatWithLanguageModel(messages: ChatTurn[], system?: strin
     body: JSON.stringify({ system, messages }),
     signal,
   });
-  return languageModelResponse(response, "The AI model did not answer.");
+  return languageModelResponse(response, "The AI agent did not answer.");
 }
 
 export interface BusinessCardReading {
@@ -612,7 +612,7 @@ async function base64(blob: Blob): Promise<string> {
   return url.slice(url.indexOf(",") + 1);
 }
 
-/** Asks the chosen AI model to read a business card from one or two images: its front and back. */
+/** Asks the chosen AI agent to read a business card from one or two images: its front and back. */
 export async function readBusinessCard(images: Blob[], signal?: AbortSignal): Promise<BusinessCardReading> {
   const response = await fetch("/api/llm/read-card", {
     method: "POST",
@@ -621,7 +621,7 @@ export async function readBusinessCard(images: Blob[], signal?: AbortSignal): Pr
     signal,
   });
   if (response.status === 401) throw new Error("UNAUTHENTICATED");
-  return languageModelResponse(response, "The AI model could not read the card.");
+  return languageModelResponse(response, "The AI agent could not read the card.");
 }
 
 /** A folder the file picker starts from, such as Downloads or a mounted drive. */

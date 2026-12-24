@@ -1,4 +1,4 @@
-/** Turns image files and scanned-card PDFs into JPEG card scans, and into smaller copies for the AI model to read. */
+/** Turns image files and scanned-card PDFs into JPEG card scans, and into smaller copies for the AI agent to read. */
 
 /** Scans are shrunk to this many pixels on the long edge, plenty to read the small print on a card. */
 const SCAN_EDGE = 2400;
@@ -119,7 +119,7 @@ async function pdfPictures(file: File): Promise<Picture[]> {
 export interface CardPage {
   /** The card scan to keep with the contact. */
   scan: Blob;
-  /** A smaller copy for the AI model to read. */
+  /** A smaller copy for the AI agent to read. */
   reading: Blob;
 }
 

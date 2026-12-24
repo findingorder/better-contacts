@@ -748,7 +748,7 @@ function SettingsNavigation({ page, onPageChange, onClose }: { page: SettingsPag
     <button className="settings-navigation-link" type="button" aria-current={page === "appearance" ? "page" : undefined} onClick={() => onPageChange("appearance")}>Appearance</button>
     <button className="settings-navigation-link" type="button" aria-current={page === "cards" ? "page" : undefined} onClick={() => onPageChange("cards")}>Business cards</button>
     <button className="settings-navigation-link" type="button" aria-current={page === "photos" ? "page" : undefined} onClick={() => onPageChange("photos")}>Contact photos</button>
-    <button className="settings-navigation-link" type="button" aria-current={page === "ai" ? "page" : undefined} onClick={() => onPageChange("ai")}>AI model</button>
+    <button className="settings-navigation-link" type="button" aria-current={page === "ai" ? "page" : undefined} onClick={() => onPageChange("ai")}>AI agent</button>
     <button className="settings-navigation-link" type="button" aria-current={page === "account" ? "page" : undefined} onClick={() => onPageChange("account")}>Account</button>
   </nav></Sidebar>;
 }

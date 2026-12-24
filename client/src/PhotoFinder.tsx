@@ -22,12 +22,12 @@ function PhotoOrigin({ photo }: { photo: FoundPhoto }) {
     ? <button type="button" className="photo-finder-link" title={photo.page} onClick={() => void openPhotoSource(photo.page)}>{label}</button>
     : label;
   if (photo.source === "file") return <span className="photo-finder-origin">From {photo.foundFor}</span>;
-  if (photo.drawn) return <span className="photo-finder-origin">Drawn by the AI model ({photo.drawn.toLowerCase()}): check it against the real logo</span>;
+  if (photo.drawn) return <span className="photo-finder-origin">Drawn by the AI agent ({photo.drawn.toLowerCase()}): check it against the real logo</span>;
   if (photo.fromContact) return <span className="photo-finder-origin">Company logo from {photo.fromContact}’s contact</span>;
   if (photo.source === "web") {
     let site = photo.page;
     try { site = new URL(photo.page).hostname.replace(/^www\./, ""); } catch { /* shown as it is */ }
-    return <span className="photo-finder-origin">Found by the AI model on {link(site)}</span>;
+    return <span className="photo-finder-origin">Found by the AI agent on {link(site)}</span>;
   }
   return <span className="photo-finder-origin">
     {photo.source === "logo" ? <>Company logo from {link(photo.foundFor)}</> : <>Found on {link(photoSourceNames[photo.source as PhotoSource] ?? photo.source)} for {photo.foundFor}</>}
@@ -155,7 +155,7 @@ const groupOrder: readonly ChoiceGroup[] = ["file", "person", "logo", "drawn"];
 
 /**
  * How good a choice is to start on, lowest first: a picture the user chose, then a photo matched by email, then the
- * AI model's pick from the web (it checked the company), then Wikipedia (which may only match the name); then logos, a coworker's before the website's before the web's;
+ * AI agent's pick from the web (it checked the company), then Wikipedia (which may only match the name); then logos, a coworker's before the website's before the web's;
  * drawings last.
  */
 function rank(photo: FoundPhoto) {
@@ -205,7 +205,7 @@ function ChoiceThumb({ photo, selected, disabled, onSelect }: { photo: FoundPhot
 /**
  * Find photo: looks in one place at a time, quickest first, and the person's face before any logo. At the first place
  * with a hit it stops and offers what it found, with Keep searching to go on to the next place. The free places are
- * asked in the background from the start, so going on to them is instant; the AI model is only asked when its turn
+ * asked in the background from the start, so going on to them is instant; the AI agent is only asked when its turn
  * comes. The photo selected opens below to crop, fit, and save.
  */
 export function FindPhoto({ contactId, mode, initial, person, emails, company, logoDomain, sources, onSaved, onClose, onUnauthenticated }: {
@@ -242,7 +242,7 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
           run: (signal) => one(findNewerLogo(logoDomain, companyName, signal)) });
       }
       if (useAi && companyName) {
-        list.push({ looking: `AI model is searching the web for a newer ${companyName} logo…`, name: "the web, with the AI model", kind: "logo", free: false,
+        list.push({ looking: `AI agent is searching the web for a newer ${companyName} logo…`, name: "the web, with the AI agent", kind: "logo", free: false,
           run: (signal) => searchWeb("logo", { company: companyName, domain }, signal) });
       }
       return list;
@@ -257,7 +257,7 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
         run: (signal) => one(lookUpWikipedia(name, companyName, false, signal)) });
     }
     if (useAi && name.split(/\s+/).length >= 2) {
-      list.push({ looking: `AI model is searching the web for ${name}…`, name: "the web, with the AI model", kind: "person", free: false,
+      list.push({ looking: `AI agent is searching the web for ${name}…`, name: "the web, with the AI agent", kind: "person", free: false,
         run: (signal) => searchWeb("person", { name, company: companyName, title: person.jobTitle ?? "", domain }, signal) });
     }
     if (sources.includes("logo") && companyName) {
@@ -269,7 +269,7 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
       list.push({ looking: `Looking on ${companyName}’s website for its logo…`, name: "the company’s website", kind: "logo", free: true,
         run: (signal) => one(lookUpLogo(company, emails, false, signal)) });
       if (useAi) {
-        list.push({ looking: `AI model is searching the web for the ${companyName} logo…`, name: "the web, with the AI model", kind: "logo", free: false,
+        list.push({ looking: `AI agent is searching the web for the ${companyName} logo…`, name: "the web, with the AI agent", kind: "logo", free: false,
           run: async (signal) => {
             const logo = await lookUpLogo(company, emails, true, signal);
             return logo ? [logo] : searchWeb("logo", { company: companyName, domain }, signal);
@@ -373,10 +373,10 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
     const domain = logoDomain ?? company.website ?? choices.find((choice) => choice.source === "logo")?.foundFor ?? "";
     drawLogos(companyName, domain)
       .then((drawings) => Promise.all(drawings.map(withSuggestedCrop)))
-      .then((drawings) => { if (drawings.length === 0) setNotes((current) => [...current, "The AI model could not draw the logo."]); offer(drawings, true); })
+      .then((drawings) => { if (drawings.length === 0) setNotes((current) => [...current, "The AI agent could not draw the logo."]); offer(drawings, true); })
       .catch((caught: unknown) => {
         if (caught instanceof Error && caught.message === "UNAUTHENTICATED") { onUnauthenticated(); return; }
-        setNotes((current) => [...current, caught instanceof Error ? caught.message : "The AI model could not draw the logo."]);
+        setNotes((current) => [...current, caught instanceof Error ? caught.message : "The AI agent could not draw the logo."]);
       })
       .finally(() => setDrawing(false));
   }
@@ -406,7 +406,7 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
   const groups = groupOrder.map((group) => ({ group, items: choices.filter((choice) => groupOf(choice) === group).sort((a, b) => rank(a) - rank(b)) }))
     .filter(({ items }) => items.length > 0);
   const busy = running || drawing;
-  const looking = drawing ? `AI model is drawing the ${companyName} logo…` : running ? steps[at]?.looking : undefined;
+  const looking = drawing ? `AI agent is drawing the ${companyName} logo…` : running ? steps[at]?.looking : undefined;
   const next = !running && at < steps.length ? steps[at] : undefined;
   // What is being looked at now, or the button to look further.
   // What is being looked at now, across the whole width of the panel.
@@ -427,7 +427,7 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
         <span className="photo-picker-group-name">More</span>
         <div className="photo-picker-row">
           {canDraw && !drawing && <button type="button" className="photo-choice photo-choice-action" disabled={saving}
-            title="Have the AI model look the logo up and draw it" onClick={draw}><Sparkles size={16} aria-hidden="true" /><span>Draw</span></button>}
+            title="Have the AI agent look the logo up and draw it" onClick={draw}><Sparkles size={16} aria-hidden="true" /><span>Draw</span></button>}
           <button type="button" className="photo-choice photo-choice-action" disabled={saving} title="Choose a picture file"
             onClick={() => fileInput?.click()}><ImageUp size={16} aria-hidden="true" /><span>File</span></button>
         </div>
@@ -453,7 +453,7 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
       </div>
     </div> : <div className="photo-finder">
       {progress || <span className="photo-finder-message">{mode === "newer-logo" ? "No newer logo found."
-        : canDraw ? "No photo or logo found. Draw the logo with the AI model, or choose a picture file." : "No photo or logo found. Choose a picture file."}</span>}
+        : canDraw ? "No photo or logo found. Draw the logo with the AI agent, or choose a picture file." : "No photo or logo found. Choose a picture file."}</span>}
       {keepSearching}
       {error && <span className="photo-finder-error" role="alert">{error}</span>}
       <button type="button" onClick={onClose}>{busy ? "Cancel" : "Close"}</button>
@@ -489,7 +489,7 @@ export function NewContactPhoto({ emails, person, company, sources, onChange }: 
     const controller = new AbortController();
     // Waits for typing to pause, so each keystroke in an address is not looked up.
     const timer = window.setTimeout(() => {
-      // Never the AI model here: this runs on its own as the form is filled in.
+      // Never the AI agent here: this runs on its own as the form is filled in.
       findContactPhoto(emails, sources, { company, person: person.trim(), colleagues: colleaguesOf(contacts, company.name), signal: controller.signal })
         .then((photo) => photo && withSuggestedCrop(photo))
         .then((photo) => { if (!controller.signal.aborted) setFound({ key: lookFor, photo }); })

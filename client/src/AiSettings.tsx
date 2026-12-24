@@ -28,7 +28,7 @@ export function AiSettings() {
   return <section className="contacts-settings-page" aria-labelledby="ai-settings-heading">
     <div className="contacts-settings">
       <section className="settings-group account-settings ai-settings">
-        <h2 id="ai-settings-heading">AI model</h2>
+        <h2 id="ai-settings-heading">AI agent</h2>
         <p>Some features use a large language model. Connect your own Claude or ChatGPT account with an API key.</p>
         {loadError && <p role="alert">{loadError}</p>}
         {settings && <AiSettingsForm settings={settings} onSettingsChange={setSettings} />}

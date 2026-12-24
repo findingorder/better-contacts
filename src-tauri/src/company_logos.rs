@@ -8,11 +8,11 @@
 //! Sites that block automated requests (many large companies do) give no icon, so the company's official logo on
 //! Wikimedia Commons, as Wikidata records it, is used instead. A built-in directory (`data/company-sites.tsv`, built
 //! from Wikidata by `scripts/build-company-sites.py`) holds the website and logo file of about ten thousand listed
-//! companies, so a contact with only a company name still gets its logo, without asking the AI model.
+//! companies, so a contact with only a company name still gets its logo, without asking the AI agent.
 //!
 //! When none of the contact's addresses gives a company domain, and the directory does not know the company, and the
 //! request asks (`ai=1`, sent only when the
-//! person chooses Find photo, since it costs them), the AI model chosen in Settings is asked for the official website
+//! person chooses Find photo, since it costs them), the AI agent chosen in Settings is asked for the official website
 //! of the company by name. Only the company name is sent. Claude may search the web for it; ChatGPT answers from what
 //! it knows. The domain it names is checked like any other before its site is fetched.
 //!
@@ -73,10 +73,10 @@ static HTTP: LazyLock<reqwest::Client> = LazyLock::new(|| {
 pub struct LogoQuery {
     #[serde(default)]
     domains: String,
-    /// The company's name, for asking the AI model when no domain gives a logo.
+    /// The company's name, for asking the AI agent when no domain gives a logo.
     #[serde(default)]
     company: String,
-    /// Whether the AI model may be asked; only when the person chose Find photo.
+    /// Whether the AI agent may be asked; only when the person chose Find photo.
     #[serde(default)]
     ai: Option<u8>,
 }
@@ -109,7 +109,7 @@ pub async fn logo(State(state): State<AppState>, Query(query): Query<LogoQuery>)
         }
         tried.push(domain);
     }
-    // Only when the person chose Find photo: the AI model, asked for the company's website from its name.
+    // Only when the person chose Find photo: the AI agent, asked for the company's website from its name.
     if query.ai == Some(1) && !company.is_empty() && company.chars().count() <= 200 {
         if let Some(domain) = ai_company_domain(&state, company).await? {
             if !tried.contains(&domain) {
@@ -321,7 +321,7 @@ pub struct DrawQuery {
     domain: String,
 }
 
-/// The last resort, when no logo can be found: the AI model looks up what the company's logo looks like on the web and
+/// The last resort, when no logo can be found: the AI agent looks up what the company's logo looks like on the web and
 /// draws it as SVG, in two or three versions to choose from. Only when the person asks, since it costs a request.
 pub async fn drawn_logos(State(state): State<AppState>, Query(query): Query<DrawQuery>) -> ApiResult {
     let company = query.company.trim();
@@ -393,7 +393,7 @@ pub struct NewerLogoQuery {
 }
 
 /// Find newer logo: the company's current logo, looked up now rather than taken from the built-in directory. Wikidata
-/// is asked first; when it has no logo for the company, the AI model is asked for the logo image on the company's own
+/// is asked first; when it has no logo for the company, the AI agent is asked for the logo image on the company's own
 /// website. What is found replaces the directory's logo for this company from then on.
 pub async fn newer_logo(State(state): State<AppState>, Query(query): Query<NewerLogoQuery>) -> ApiResult {
     let domain = company_domain(&query.domain).ok_or(ApiError::BadRequest("Invalid company domain."))?;
@@ -504,7 +504,7 @@ pub(crate) fn current_claim(claims: &serde_json::Value) -> Option<String> {
     chosen["mainsnak"]["datavalue"]["value"].as_str().map(str::to_string)
 }
 
-/// The company websites the AI model named, by company name, so asking again costs nothing.
+/// The company websites the AI agent named, by company name, so asking again costs nothing.
 type DomainCache = HashMap<String, (Instant, Option<String>)>;
 static AI_DOMAINS: LazyLock<Mutex<DomainCache>> = LazyLock::new(Default::default);
 const AI_DOMAIN_FOR: Duration = Duration::from_secs(24 * 60 * 60);
@@ -513,7 +513,7 @@ const WEBSITE_INSTRUCTIONS: &str = "You find the official website of a company. 
 as acme.com, and nothing else. If you cannot tell which company is meant, or it has no website, reply NONE. Never \
 guess a domain from the name alone: only give one you know or have found to belong to that company.";
 
-/// The domain the AI model gives for a company's official website, checked to be a public company domain.
+/// The domain the AI agent gives for a company's official website, checked to be a public company domain.
 async fn ai_company_domain(state: &AppState, company: &str) -> Result<Option<String>, ApiError> {
     let key = company.to_lowercase();
     if let Some((_, domain)) = AI_DOMAINS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get(&key).filter(|(since, _)| since.elapsed() < AI_DOMAIN_FOR) {
@@ -529,19 +529,19 @@ async fn ai_company_domain(state: &AppState, company: &str) -> Result<Option<Str
     Ok(domain)
 }
 
-/// The AI model's answer to a question, in at most `max_tokens`. Claude may search the web up to `searches` times;
+/// The AI agent's answer to a question, in at most `max_tokens`. Claude may search the web up to `searches` times;
 /// ChatGPT answers from what it knows.
 async fn ask_model(state: &AppState, instructions: &str, question: &str, searches: u32, max_tokens: u32) -> Result<String, ApiError> {
     ask(state, &Ask { instructions, question, pictures: &[], searches, fetches: 0, max_tokens }).await
 }
 
-/// An image shown to the AI model with a question.
+/// An image shown to the AI agent with a question.
 pub(crate) struct Picture {
     pub bytes: Vec<u8>,
     pub media_type: &'static str,
 }
 
-/// A question for the AI model.
+/// A question for the AI agent.
 pub(crate) struct Ask<'a> {
     pub instructions: &'a str,
     pub question: &'a str,
@@ -559,11 +559,11 @@ pub(crate) async fn model_searches_web(state: &AppState) -> bool {
     matches!(state.llm.connection(None).await, Ok(connection) if matches!(connection.provider, Provider::Anthropic))
 }
 
-/// The AI model's answer: the last text it wrote.
+/// The AI agent's answer: the last text it wrote.
 pub(crate) async fn ask(state: &AppState, ask: &Ask<'_>) -> Result<String, ApiError> {
     use base64::Engine as _;
     let connection = state.llm.connection(None).await?;
-    let model = connection.model.clone().ok_or(ApiError::Failed(StatusCode::CONFLICT, "Choose a model in Settings → AI model first."))?;
+    let model = connection.model.clone().ok_or(ApiError::Failed(StatusCode::CONFLICT, "Choose a model in Settings → AI agent first."))?;
     let http = state.llm.http();
     let encoded = |picture: &Picture| base64::engine::general_purpose::STANDARD.encode(&picture.bytes);
     // A long answer, such as drawings, or a long search takes longer.

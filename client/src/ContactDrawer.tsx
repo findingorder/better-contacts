@@ -547,7 +547,7 @@ interface CardImportState {
   message?: string;
 }
 
-/** Opens a scanned card, has the AI model read it, and fills in the new contact's form with what it found. */
+/** Opens a scanned card, has the AI agent read it, and fills in the new contact's form with what it found. */
 function useCardImport(cardImport: CardImport | undefined, onChange: (draft: ContactChanges) => void, onUnauthenticated: () => void) {
   const [state, setState] = useState<CardImportState | undefined>(() => cardImport && { status: "opening", fileName: cardImport.file.name, pages: [] });
   const callbacks = useRef({ onChange, onUnauthenticated });
@@ -588,7 +588,7 @@ function useCardImport(cardImport: CardImport | undefined, onChange: (draft: Con
       } catch (error) {
         if (controller.signal.aborted) return;
         if (isUnauthorized(error)) { callbacks.current.onUnauthenticated(); return; }
-        setState({ status: "failed", fileName, pages: kept, message: `${errorMessage(error, "The AI model could not read the card.")} ${fillInYourself}` });
+        setState({ status: "failed", fileName, pages: kept, message: `${errorMessage(error, "The AI agent could not read the card.")} ${fillInYourself}` });
       }
     })();
     return () => {

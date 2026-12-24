@@ -1,4 +1,4 @@
-//! Find photo's search of the open web, done by the AI model the way a careful person would do it: search for the
+//! Find photo's search of the open web, done by the AI agent the way a careful person would do it: search for the
 //! person or company, open the likely pages, gather candidate images, and then look at the candidates and pick the
 //! one that really is this person, or this company's current logo, or none. Only with a Claude model, which can
 //! search the web; only when the person asks, since each search is billed to their AI account.
@@ -85,7 +85,7 @@ pub async fn web_photo(State(state): State<AppState>, Query(query): Query<WebQue
         return Err(ApiError::BadRequest(if person { "Give the person's full name." } else { "Give the company's name." }));
     }
     if !model_searches_web(&state).await {
-        return Err(ApiError::Failed(StatusCode::CONFLICT, "Searching the web needs a Claude model in Settings → AI model."));
+        return Err(ApiError::Failed(StatusCode::CONFLICT, "Searching the web needs a Claude model in Settings → AI agent."));
     }
     let mut known = Vec::new();
     if person {

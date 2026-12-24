@@ -18,8 +18,8 @@ const sources: { value: PhotoSource; label: string; description: string }[] = [
     description: "When no photo of the person is found, the icon their company publishes on its own website. The site comes from the contact’s business home page or work email address.",
   },
   {
-    value: "ai", label: "Search the web with the AI model",
-    description: "In Find photo, the AI model chosen under AI model searches the web for photos of the person and their company’s logo, looks at what it finds, and offers the ones it judges right, best first. It can also draw a logo, and find a company’s website. It is sent the contact’s name, job title, and company, never their email address. It is sent the company’s website when known. This needs a Claude model, and each search is billed to your AI account.",
+    value: "ai", label: "Search the web with the AI agent",
+    description: "In Find photo, the AI agent set up under Settings → AI agent searches the web for photos of the person and their company’s logo, looks at what it finds, and offers the ones it judges right, best first. It can also draw a logo, and find a company’s website. It is sent the contact’s name, job title, and company, never their email address. It is sent the company’s website when known. This needs a Claude model, and each search is billed to your AI account.",
   },
 ];
 
