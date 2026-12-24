@@ -3,7 +3,7 @@ import type { PhotoSource } from "./api";
 const sources: { value: PhotoSource; label: string; description: string }[] = [
   {
     value: "gravatar", label: "Gravatar",
-    description: "Photos people publish for their email address. Gravatar is sent a scrambled form of the address, not the address itself.",
+    description: "Images people publish for their email address. Gravatar is sent a scrambled form of the address, not the address itself.",
   },
   {
     value: "github", label: "GitHub",
@@ -11,19 +11,19 @@ const sources: { value: PhotoSource; label: string; description: string }[] = [
   },
   {
     value: "wikipedia", label: "Wikipedia",
-    description: "The photo on Wikipedia and Wikidata of a notable person with the contact’s name. New contacts only get one when the entry names their company; Find photo offers any match to check. Wikipedia is sent the name and company.",
+    description: "The image on Wikipedia and Wikidata of a notable person with the contact’s name. New contacts only get one when the entry names their company; Find image offers any match to check. Wikipedia is sent the name and company.",
   },
   {
     value: "logo", label: "Company logos",
-    description: "When no photo of the person is found, the icon their company publishes on its own website. The site comes from the contact’s business home page or work email address.",
+    description: "When no image of the person is found, the icon their company publishes on its own website. The site comes from the contact’s business home page or work email address.",
   },
   {
     value: "ai", label: "Search the web with the AI agent",
-    description: "In Find photo, the AI agent set up under Settings → AI agent searches the web for photos of the person and their company’s logo, looks at what it finds, and offers the ones it judges right, best first. It can also draw a logo, and find a company’s website. It is sent the contact’s name, job title, and company, never their email address. It is sent the company’s website when known. This needs a Claude model, and each search is billed to your AI account.",
+    description: "In Find image, the AI agent set up under Settings → AI agent searches the web for images of the person and their company’s logo, looks at what it finds, and offers the ones it judges right, best first. It can also draw a logo, and find a company’s website. It is sent the contact’s name, job title, and company, never their email address. It is sent the company’s website when known. This needs a Claude model, and each search is billed to your AI account.",
   },
 ];
 
-/** Where photos are looked up for contacts without one. */
+/** Where images are looked up for contacts without one. */
 export function PhotoSettings({ enabled, onChange }: {
   enabled: readonly PhotoSource[];
   onChange: (source: PhotoSource, on: boolean) => void;
@@ -31,8 +31,8 @@ export function PhotoSettings({ enabled, onChange }: {
   return <section className="contacts-settings-page" aria-labelledby="photo-settings-heading">
     <div className="contacts-settings">
       <section className="settings-group">
-        <h2 id="photo-settings-heading">Contact photos</h2>
-        <div className="contacts-setting-label" id="photo-sources-label">Look for photos on</div>
+        <h2 id="photo-settings-heading">Contact images</h2>
+        <div className="contacts-setting-label" id="photo-sources-label">Look for images on</div>
         <div className="card-settings-choices" role="group" aria-labelledby="photo-sources-label">
           {sources.map((source) => {
             // Asking for a website only helps find a logo.
@@ -45,7 +45,7 @@ export function PhotoSettings({ enabled, onChange }: {
           })}
         </div>
         <p className="card-settings-note">
-          Photos are looked for when you add a contact, and when you choose Find photo on a contact without one. Nothing is saved until you accept a photo, which is then stored on the Outlook contact.
+          Images are looked for when you add a contact, and when you choose Find image on a contact without one. Nothing is saved until you accept an image, which is then stored on the Outlook contact.
         </p>
       </section>
     </div>

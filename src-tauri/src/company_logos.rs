@@ -1,4 +1,4 @@
-//! `GET /api/photos/logo?domains=…`: a company's logo, for a contact with a company name but no photo of their own.
+//! `GET /api/photos/logo?domains=…`: a company's logo, for a contact with a company name but no image of their own.
 //!
 //! The logo is the icon the company publishes on its own website: the high-resolution `apple-touch-icon` where there
 //! is one, otherwise the largest PNG, JPEG, or WebP icon its home page links to. Only the company's site is asked, no
@@ -12,7 +12,7 @@
 //!
 //! When none of the contact's addresses gives a company domain, and the directory does not know the company, and the
 //! request asks (`ai=1`, sent only when the
-//! person chooses Find photo, since it costs them), the AI agent chosen in Settings is asked for the official website
+//! person chooses Find image, since it costs them), the AI agent chosen in Settings is asked for the official website
 //! of the company by name. Only the company name is sent. Claude may search the web for it; ChatGPT answers from what
 //! it knows. The domain it names is checked like any other before its site is fetched.
 //!
@@ -76,7 +76,7 @@ pub struct LogoQuery {
     /// The company's name, for asking the AI agent when no domain gives a logo.
     #[serde(default)]
     company: String,
-    /// Whether the AI agent may be asked; only when the person chose Find photo.
+    /// Whether the AI agent may be asked; only when the person chose Find image.
     #[serde(default)]
     ai: Option<u8>,
 }
@@ -109,7 +109,7 @@ pub async fn logo(State(state): State<AppState>, Query(query): Query<LogoQuery>)
         }
         tried.push(domain);
     }
-    // Only when the person chose Find photo: the AI agent, asked for the company's website from its name.
+    // Only when the person chose Find image: the AI agent, asked for the company's website from its name.
     if query.ai == Some(1) && !company.is_empty() && company.chars().count() <= 200 {
         if let Some(domain) = ai_company_domain(&state, company).await? {
             if !tried.contains(&domain) {
@@ -122,7 +122,7 @@ pub async fn logo(State(state): State<AppState>, Query(query): Query<LogoQuery>)
     Err(ApiError::Failed(StatusCode::NOT_FOUND, "No logo found."))
 }
 
-/// The logo for one company domain, from its website or else the directory or a local update, as a photo response.
+/// The logo for one company domain, from its website or else the directory or a local update, as an image response.
 async fn logo_response(state: &AppState, domain: &str) -> Option<Response> {
     let (site, small) = match site_logo(domain).await {
         Ok(Some((found, true))) => (None, Some(found)),
@@ -799,7 +799,7 @@ fn too_small(bytes: &[u8]) -> bool {
 }
 
 /// The icons a page links to, best first: apple-touch-icons, then other icons by their stated size. SVG and ICO are
-/// left out, since they cannot be saved as a contact photo.
+/// left out, since they cannot be saved as a contact image.
 fn icon_links(page: &str, base: &url::Url) -> Vec<url::Url> {
     let lower = page.to_ascii_lowercase();
     let mut found: Vec<(u32, url::Url)> = Vec::new();

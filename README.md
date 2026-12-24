@@ -84,34 +84,34 @@ The **From card** button next to **New contact** (also **New contact from card�
 
 The button opens the app's own file picker rather than the system file dialog, so it shows large thumbnails (images, and PDF first pages drawn with pdf.js) the same way on Linux, macOS and Windows. Its **System dialog…** button falls back to the system dialog. The picker opens in a window of its own that can be moved and resized (`src-tauri/src/picker_window.rs`). The main window starts a session with `POST /api/files/picker`, passing its theme colors. The desktop app then opens the picker window at the same address with `?file-picker=<id>`; in browser mode the page opens it as a popup. The picker window reports the choice to `POST /api/files/picker/<id>/outcome` (or, for a file chosen with the system dialog, uploads it to `/upload`). The main window waits on `GET /api/files/picker/<id>/outcome` and takes it from there. Closing the window counts as Cancel. If no window can be opened, for example when a browser blocks the popup, the picker appears as a dialog in the main window instead. Users who prefer the system dialog can make it the default in **Settings → Business cards** (`cardFileDialog`, saved with the other settings in the Microsoft account). The Rust server (`src-tauri/src/files.rs`) lists the standard folders, mounted drives and folder contents (`GET /api/files/places`, `/list`, `/content`). These routes read the user's disk, so they only answer the app's own pages: requests with another host name, origin or `Sec-Fetch-Site` are refused. They show only folders, PDFs and JPEG, PNG and WebP images in the home folder and on drives, and leave out hidden files.
 
-Thumbnails come from the operating system (`GET /api/files/thumbnail`, `src-tauri/src/thumbnails.rs`), so the picker doesn't download whole PDFs or full-size photos. On Linux they come from the shared freedesktop thumbnail cache (`~/.cache/thumbnails`) that the file manager fills. A missing one is made with the system's thumbnailer for the file type (from `/usr/share/thumbnailers`) and saved back to that cache, so the file manager can use it too. On macOS, Quick Look (`qlmanage`) makes them, and they're kept in the app's cache folder. On Windows they come from the Shell, the same cache File Explorer uses. When the system has no thumbnail, the picker draws a PDF's first page with pdf.js, or shows the image file itself. Folders and places show the operating system's own folder icons (`GET /api/files/icon`, `src-tauri/src/folder_icons.rs`). On Linux they come from the desktop's icon theme, found as the freedesktop Icon Theme Specification describes, with special icons for Home, Downloads and the other standard folders and for drives. On macOS they come from Finder's icons (`NSWorkspace`), and on Windows from the Shell's.
+Thumbnails come from the operating system (`GET /api/files/thumbnail`, `src-tauri/src/thumbnails.rs`), so the picker doesn't download whole PDFs or full-size images. On Linux they come from the shared freedesktop thumbnail cache (`~/.cache/thumbnails`) that the file manager fills. A missing one is made with the system's thumbnailer for the file type (from `/usr/share/thumbnailers`) and saved back to that cache, so the file manager can use it too. On macOS, Quick Look (`qlmanage`) makes them, and they're kept in the app's cache folder. On Windows they come from the Shell, the same cache File Explorer uses. When the system has no thumbnail, the picker draws a PDF's first page with pdf.js, or shows the image file itself. Folders and places show the operating system's own folder icons (`GET /api/files/icon`, `src-tauri/src/folder_icons.rs`). On Linux they come from the desktop's icon theme, found as the freedesktop Icon Theme Specification describes, with special icons for Home, Downloads and the other standard folders and for drives. On macOS they come from Finder's icons (`NSWorkspace`), and on Windows from the Shell's.
 
-## Contact photos
+## Contact images
 
-Avatars show the photo stored on each Outlook contact, or the contact's initial when it has none. For a contact
-without a photo, Better Contacts can look one up from its email addresses:
+Avatars show the image stored on each Outlook contact, or the contact's initial when it has none. For a contact
+without an image, Better Contacts can look one up from its email addresses:
 
 - **Gravatar**, asked with a SHA-256 hash of the address.
 - **GitHub**, asked with the address itself; only an account whose public email is exactly that address counts.
-- **Wikipedia**, by the contact's name: the photo on Wikidata or the English Wikipedia article of a notable person with
+- **Wikipedia**, by the contact's name: the image on Wikidata or the English Wikipedia article of a notable person with
   that exact name (`src-tauri/src/wikipedia_photos.rs`). Automatic lookups only take a person whose entry names the
-  contact's company; Find photo offers the only person with the name, linked to the article to check.
-- **The company's logo**, when no photo of the person is found: the icon the company publishes on its own website,
+  contact's company; Find image offers the only person with the name, linked to the article to check.
+- **The company's logo**, when no image of the person is found: the icon the company publishes on its own website,
   found from the contact's business home page or work email domain (free email providers are skipped), or from the
   company name in a built-in list of about 11,000 listed companies (`src-tauri/data/company-sites.tsv`, built from
   Wikidata by `scripts/build-company-sites.py`). When the site has no usable icon, the company's logo on Wikimedia
   Commons is used. Only public sites are fetched, never local or private addresses. When nothing else finds the
-  company, **Find photo** can ask the AI agent chosen in Settings for its website, sending only the company name.
+  company, **Find image** can ask the AI agent chosen in Settings for its website, sending only the company name.
 
 Before looking a company logo up anywhere, the app reuses one already saved here on another contact at the same
-company (only a photo saved as a company logo, never someone's own photo). A wide logo with an icon beside its name is
-offered cropped to the icon, found by a gap or by color (like Southwest's heart); any photo that is not square can be
+company (only an image saved as a company logo, never someone's own image). A wide logo with an icon beside its name is
+offered cropped to the icon, found by a gap or by color (like Southwest's heart); any image that is not square can be
 cropped by hand, fitted to its content with **Fit**, and saved with a **Transparent background**, taking out a plain
 background when it has none, or with **Extend background**, which fills empty space at the edges of the circle (and
-blank bars along the photo's edges, like letterboxing) with a blurred, mirrored repeat of the photo's own edges. When nothing is found, **Ask the AI to draw the logo** has the AI agent look the logo up on
+blank bars along the image's edges, like letterboxing) with a blurred, mirrored repeat of the image's own edges. When nothing is found, **Ask the AI to draw the logo** has the AI agent look the logo up on
 the web and draw two or three SVG versions to choose from; drawings with scripts, links or external files are refused.
 
-A photo of the person's face always comes first; the company logo is only the fallback. **Find photo** looks in one
+An image of the person's face always comes first; the company logo is only the fallback. **Find image** looks in one
 place at a time, quickest first: Gravatar and GitHub, Wikipedia, then the web with the AI agent; then, only if no face
 was found, a coworker's saved logo, the company's website, and the web for the logo. The free places are asked in the
 background from the start, so they are ready when their turn comes; the AI agent is only asked when its turn comes. It
@@ -121,8 +121,8 @@ opens the image to crop, with Fit and the background choices, before saving it. 
 thumbnails, with **Draw** (an AI drawing of the logo, once no face was found) and **File** tiles. The × in the panel's
 corner, or Escape, closes it.
 
-With a Claude model chosen in Settings and **Search the web with the AI agent** on, Find photo also has the model search
-the web as a person would (`src-tauri/src/web_photos.rs`): for photos of the person, from their name, job title and
+With a Claude model chosen in Settings and **Search the web with the AI agent** on, Find image also has the model search
+the web as a person would (`src-tauri/src/web_photos.rs`): for images of the person, from their name, job title and
 company, and for the company's logo only when no face and no logo were found otherwise. The app downloads the images it names (never from
 LinkedIn, Facebook, Instagram, X, TikTok or Pinterest), shows them to the model, and offers every one it judges
 right, best first, with its reason; its first choice is marked **AI**. The contact's email address is never sent.
@@ -130,18 +130,18 @@ Automatic lookups for new contacts never use the AI agent, so they cost nothing.
 
 Click or right-click the avatar in the drawer header (or press Enter, Space or Shift+F10 on it) for its menu:
 
-- **Find photo** looks the contact up now.
+- **Find image** looks the contact up now.
 - **Find newer logo**, for a company logo saved here, looks up the company's current logo on Wikidata, then asks the
   AI agent. An accepted logo replaces the built-in one for every contact at that company, and is kept in
   `logo-updates.json` in the app's data folder.
 - **Choose image file…** uses a JPEG, PNG, or WebP picture.
-- **Delete avatar image…** takes the photo off the contact. Microsoft Graph has no way to remove a contact's photo,
+- **Delete avatar image…** takes the image off the contact. Microsoft Graph has no way to remove a contact's image,
   only to replace it, so the contact's initial, drawn like its avatar, is saved in its place for Outlook and phones to
   show. The image carries a mark (a PNG text chunk), and this app shows its own avatar for it instead.
 
-A new contact is looked up as its email addresses are filled in. The photo is shown with the page it came from, and saved to the Outlook contact only when accepted, so
+A new contact is looked up as its email addresses are filled in. The image is shown with the page it came from, and saved to the Outlook contact only when accepted, so
 Outlook and phones show it too. Placeholder addresses (`example.com`, `.test`, no-reply addresses) are never looked
-up. Each source can be turned off under Settings → Contact photos.
+up. Each source can be turned off under Settings → Contact images.
 
 ## App icon
 

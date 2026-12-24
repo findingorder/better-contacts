@@ -1,9 +1,9 @@
-//! Contact photos: the photo stored on each Outlook contact, and a lookup that finds one for a contact without, from
-//! services where people publish a photo of themselves under their email address.
+//! Contact images: the image stored on each Outlook contact, and a lookup that finds one for a contact without, from
+//! services where people publish an image of themselves under their email address.
 //!
-//! - `GET /api/contacts/{id}/photo`: the contact's Outlook photo, or 404.
-//! - `PUT /api/contacts/{id}/photo`: saves a photo (JPEG or PNG) to the Outlook contact, so Outlook and phones show it.
-//! - `GET /api/photos/lookup?email=…&sources=gravatar,github`: the first photo found for that address, with where it
+//! - `GET /api/contacts/{id}/photo`: the contact's Outlook image, or 404.
+//! - `PUT /api/contacts/{id}/photo`: saves an image (JPEG or PNG) to the Outlook contact, so Outlook and phones show it.
+//! - `GET /api/photos/lookup?email=…&sources=gravatar,github`: the first image found for that address, with where it
 //!   came from, or 404. Gravatar is asked with a SHA-256 hash of the address; GitHub with the address itself, and only
 //!   a profile whose public email is exactly that address counts.
 
@@ -24,13 +24,13 @@ use crate::card_scans::image_type;
 use crate::contacts::{contact_path, extension_path, save_extension};
 use crate::server::{no_store, ApiError, ApiResult, AppState};
 
-/// Graph accepts photos up to 4 MB; the page sends a small JPEG.
+/// Graph accepts images up to 4 MB; the page sends a small JPEG.
 pub const MAX_PHOTO_BYTES: usize = 4_000_000;
-/// A photo from another service larger than this is not a profile picture.
+/// An image from another service larger than this is not a profile picture.
 const MAX_FOUND_BYTES: usize = 2_000_000;
 /// Avatars load as cards and rows scroll into view; Graph is asked for a few at a time.
 static LOADING: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(6));
-/// Contacts known to have no photo, so scrolling past them again asks Graph nothing. Cleared when one is saved.
+/// Contacts known to have no image, so scrolling past them again asks Graph nothing. Cleared when one is saved.
 static NO_PHOTO: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 const NO_PHOTO_FOR: Duration = Duration::from_secs(30 * 60);
 /// Lookups already made, found or not, so the same address is not sent again. GitHub allows few requests.
@@ -51,19 +51,19 @@ fn no_photo_known(id: &str) -> bool {
     known.contains_key(id)
 }
 
-/// The page asks with a `v` that changes when a photo is saved (the contact's last-modified time, which saving a photo
-/// changes); the window may keep each photo for an hour.
+/// The page asks with a `v` that changes when an image is saved (the contact's last-modified time, which saving an image
+/// changes); the window may keep each image for an hour.
 const CACHE: &str = "private, max-age=3600";
 
 pub async fn photo(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     let path = photo_path(&id)?;
-    // Not kept by the window: a photo saved since must show on the next load. Asking again is cheap, since this server
+    // Not kept by the window: an image saved since must show on the next load. Asking again is cheap, since this server
     // remembers which contacts have none.
     let not_found = || ([(header::CACHE_CONTROL, "no-cache")], StatusCode::NOT_FOUND).into_response();
     if no_photo_known(&id) {
         return Ok(not_found());
     }
-    let _permit = LOADING.acquire().await.map_err(|_| ApiError::Internal("Photo loading stopped.".into()))?;
+    let _permit = LOADING.acquire().await.map_err(|_| ApiError::Internal("Image loading stopped.".into()))?;
     match state.graph.get_bytes(&path).await {
         Ok(bytes) if is_placeholder_photo(&bytes) => {
             NO_PHOTO.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(id, Instant::now());
@@ -77,11 +77,11 @@ pub async fn photo(State(state): State<AppState>, Path(id): Path<String>) -> Api
             NO_PHOTO.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(id, Instant::now());
             Ok(not_found())
         }
-        Err(error) => Err(error.graph_as("Could not load the contact's photo.")),
+        Err(error) => Err(error.graph_as("Could not load the contact's image.")),
     }
 }
 
-/// Marks the image the page saves in place of a removed photo: Outlook does not let apps remove a contact's photo, so
+/// Marks the image the page saves in place of a removed image: Outlook does not let apps remove a contact's image, so
 /// the page saves the contact's initial instead, for Outlook and phones to show. This app shows its own initial then.
 const PLACEHOLDER_MARK: &[u8] = b"BetterContacts placeholder";
 
@@ -89,7 +89,7 @@ fn is_placeholder_photo(bytes: &[u8]) -> bool {
     bytes.starts_with(b"\x89PNG") && bytes[..bytes.len().min(256)].windows(PLACEHOLDER_MARK.len()).any(|window| window == PLACEHOLDER_MARK)
 }
 
-/// Where a saved photo came from, kept on the contact so the drawer can offer Find newer logo for a logo.
+/// Where a saved image came from, kept on the contact so the drawer can offer Find newer logo for a logo.
 const SOURCE_EXTENSION: &str = "com.bettercontacts.photo";
 
 #[derive(Deserialize)]
@@ -102,12 +102,12 @@ pub struct SaveQuery {
     domain: String,
 }
 
-/// Where the contact's photo came from: `{ "source": …, "domain": … }`, or `{}` when not recorded.
+/// Where the contact's image came from: `{ "source": …, "domain": … }`, or `{}` when not recorded.
 pub async fn source(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     match state.graph.get(&extension_path(&id, SOURCE_EXTENSION)?).await {
         Ok(extension) => Ok(no_store(json!({ "source": extension["source"], "domain": extension["domain"] }))),
         Err(error) if error.is_graph_status(StatusCode::NOT_FOUND) => Ok(no_store(json!({}))),
-        Err(error) => Err(error.graph_as("Could not load where the photo came from.")),
+        Err(error) => Err(error.graph_as("Could not load where the image came from.")),
     }
 }
 
@@ -120,16 +120,16 @@ async fn record_source(state: &AppState, id: &str, source: &str, domain: &str) {
     }
 }
 
-/// Removes the contact's photo, so its avatar shows the initial again.
+/// Removes the contact's image, so its avatar shows the initial again.
 pub async fn remove(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     let path = photo_path(&id)?;
-    // Graph documents no way to remove a contact's photo, only to replace it; this is tried in case it ever does. When
+    // Graph documents no way to remove a contact's image, only to replace it; this is tried in case it ever does. When
     // it refuses, the page saves the contact's initial in its place.
     match state.graph.send(axum::http::Method::DELETE, &path, None).await {
         Ok(_) => {}
         Err(error) if error.is_graph_status(StatusCode::NOT_FOUND) => {}
         Err(error) if error.is_graph_status(StatusCode::UNAUTHORIZED) => return Err(ApiError::NotSignedIn),
-        Err(_) => return Err(ApiError::Failed(StatusCode::CONFLICT, "Outlook does not let apps remove a contact's photo.")),
+        Err(_) => return Err(ApiError::Failed(StatusCode::CONFLICT, "Outlook does not let apps remove a contact's image.")),
     }
     if let Ok(extension) = extension_path(&id, SOURCE_EXTENSION) {
         let _ = state.graph.send(axum::http::Method::DELETE, &extension, None).await;
@@ -141,17 +141,17 @@ pub async fn remove(State(state): State<AppState>, Path(id): Path<String>) -> Ap
 pub async fn save(State(state): State<AppState>, Path(id): Path<String>, Query(query): Query<SaveQuery>, body: Bytes) -> ApiResult {
     let path = photo_path(&id)?;
     if body.len() > MAX_PHOTO_BYTES {
-        return Err(ApiError::Failed(StatusCode::PAYLOAD_TOO_LARGE, "The photo is too large."));
+        return Err(ApiError::Failed(StatusCode::PAYLOAD_TOO_LARGE, "The image is too large."));
     }
     let content_type = match image_type(&body) {
         Some((content_type @ ("image/jpeg" | "image/png"), _)) => content_type,
-        _ => return Err(ApiError::BadRequest("Contact photos must be JPEG or PNG images.")),
+        _ => return Err(ApiError::BadRequest("Contact images must be JPEG or PNG files.")),
     };
     state
         .graph
         .put_bytes(&path, content_type, body.to_vec())
         .await
-        .map_err(|error| error.graph_as("Could not save the contact's photo."))?;
+        .map_err(|error| error.graph_as("Could not save the contact's image."))?;
     let source = ["gravatar", "github", "wikipedia", "web", "logo", "file", "placeholder"].into_iter().find(|name| *name == query.source).unwrap_or("file");
     {
         let mut known = NO_PHOTO.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -189,7 +189,7 @@ impl Source {
 struct Found {
     bytes: Vec<u8>,
     content_type: &'static str,
-    /// The public page the photo belongs to, so the person can see whose it is before using it.
+    /// The public page the image belongs to, so the person can see whose it is before using it.
     page: String,
 }
 
@@ -209,7 +209,7 @@ fn normalized_email(email: &str) -> Option<String> {
 }
 
 /// Reserved example domains (RFC 2606) and no-reply addresses belong to no one: some GitHub accounts list
-/// `nobody@example.com` as their public email, so a contact with such an address would get a stranger's photo.
+/// `nobody@example.com` as their public email, so a contact with such an address would get a stranger's image.
 fn is_placeholder(local: &str, domain: &str) -> bool {
     let reserved = ["example.com", "example.net", "example.org"].contains(&domain)
         || [".example", ".test", ".invalid", ".localhost"].iter().any(|suffix| domain.ends_with(suffix));
@@ -281,7 +281,7 @@ async fn fetch_image(request: reqwest::RequestBuilder) -> Result<Option<(Vec<u8>
     Ok(image_type(&bytes).map(|(content_type, _)| (bytes.to_vec(), content_type)))
 }
 
-/// `d=404` makes Gravatar say when the address has no photo, instead of drawing a placeholder.
+/// `d=404` makes Gravatar say when the address has no image, instead of drawing a placeholder.
 async fn gravatar(http: &reqwest::Client, email: &str) -> Result<Option<Found>, String> {
     let hash = hex(&Sha256::digest(email.as_bytes()));
     let image = fetch_image(http.get(format!("https://gravatar.com/avatar/{hash}?s=256&d=404"))).await?;
@@ -322,10 +322,10 @@ pub struct OpenRequest {
     url: String,
 }
 
-/// Opens the page a found photo came from in the default browser, so the person can check whose photo it is. Only
+/// Opens the page a found image came from in the default browser, so the person can check whose image it is. Only
 /// the services the lookup uses, over HTTPS. In the browser build the page opens it itself (409 says so).
 pub async fn open_source_page(State(state): State<AppState>, axum::Json(request): axum::Json<OpenRequest>) -> ApiResult {
-    let url = source_page(&request.url).ok_or(ApiError::BadRequest("Only the page a photo was found on can be opened."))?;
+    let url = source_page(&request.url).ok_or(ApiError::BadRequest("Only the page an image was found on can be opened."))?;
     if state.app.is_none() {
         return Ok(StatusCode::CONFLICT.into_response());
     }

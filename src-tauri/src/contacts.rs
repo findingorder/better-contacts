@@ -98,7 +98,7 @@ pub async fn remove(State(state): State<AppState>, Path(id): Path<String>) -> Ap
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-/// Creates a copy of a contact from every field the editor can write. Favorites, photos, and card scans are not copied.
+/// Creates a copy of a contact from every field the editor can write. Favorites, images, and card scans are not copied.
 pub async fn duplicate(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     let original = state
         .graph

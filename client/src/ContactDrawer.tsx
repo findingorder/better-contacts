@@ -84,7 +84,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
   /** With a new contact: the scanned card to fill it in from. */
   cardImport?: CardImport;
   avatarColor?: AvatarColor;
-  /** Where photos are looked up for contacts without one; empty when looking is turned off. */
+  /** Where images are looked up for contacts without one; empty when looking is turned off. */
   photoSources: readonly PhotoSource[];
   onClose: () => void;
   onSaved: (contact: ContactDetails) => void;
@@ -92,7 +92,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
   onFavoriteSaved: (id: string, favorite: boolean) => void;
   /** The contact's first card scan, which the card view shows, after it was loaded or changed here. */
   onCardScanChange: (id: string, scanId: string | null) => void;
-  /** A photo was saved to the contact, so its avatars should load it. */
+  /** An image was saved to the contact, so its avatars should load it. */
   onPhotoSaved: (id: string) => void;
   onDuplicate: (contact: Contact) => void;
   /** Asks to delete the contact; the caller confirms first. */
@@ -105,9 +105,9 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
   const savingFavorite = useRef(false);
   const [pendingFavorite, setPendingFavorite] = useState<{ id: string; favorite: boolean }>();
   const [notice, setNotice] = useState<{ id: string; message: string }>();
-  // Whether the open contact's avatar found a photo, for the version of it shown.
+  // Whether the open contact's avatar found an image, for the version of it shown.
   const [photoStatus, setPhotoStatus] = useState<{ key: string; hasPhoto: boolean }>();
-  // Where the shown photo came from, for Find newer logo.
+  // Where the shown image came from, for Find newer logo.
   const [origin, setOrigin] = useState<{ key: string; origin: Partial<PhotoOrigin> }>();
   const [avatarMenu, setAvatarMenu] = useState<{ x: number; y: number }>();
   const avatarMenuWasOpen = useRef(false);
@@ -163,7 +163,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
           else setNotice({
             id: created.id,
             message: scanError ? "The contact was created, but its card scan could not be saved. Add it again under Business card."
-              : "The contact was created, but its photo could not be saved. Try Find photo again.",
+              : "The contact was created, but its image could not be saved. Try Find image again.",
           });
         }
         return undefined;
@@ -182,7 +182,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
     }
   }
 
-  // Where the shown photo came from, asked once it is known the contact has one (for Find newer logo).
+  // Where the shown image came from, asked once it is known the contact has one (for Find newer logo).
   const shownPhotoKey = contact && contact.id !== newContactId ? `${contact.id}:${contact.photoVersion ?? 0}` : undefined;
   const photoShown = shownPhotoKey != null && photoStatus?.key === shownPhotoKey && photoStatus.hasPhoto;
   useEffect(() => {
@@ -202,7 +202,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
   const photoKey = `${contact.id}:${contact.photoVersion ?? 0}`;
   const emailAddresses = contact.emailAddresses?.map((email) => email.address).filter((address): address is string => Boolean(address)) ?? [];
   const photoCompany = { name: contact.companyName, website: contact.businessHomePage };
-  // The initial saved in place of a removed photo counts as no photo, should Outlook have changed it past knowing.
+  // The initial saved in place of a removed image counts as no image, should Outlook have changed it past knowing.
   const isPlaceholder = origin?.key === photoKey && origin.origin.source === "placeholder";
   const hasPhoto = photoStatus?.key === photoKey && photoStatus.hasPhoto && !isPlaceholder;
   const shownOrigin = hasPhoto && origin?.key === photoKey ? origin.origin : {};
@@ -245,13 +245,13 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
       onPhotoSaved(contact.id);
     } catch (error) {
       if (isUnauthorized(error)) { setPhotoDelete(undefined); onUnauthenticated(); return; }
-      setPhotoDelete({ key: photoKey, busy: false, error: errorMessage(error, "Could not delete the photo. Try again.") });
+      setPhotoDelete({ key: photoKey, busy: false, error: errorMessage(error, "Could not delete the image. Try again.") });
     }
   }
 
   function avatarMenuItems(): ContextMenuItem[] {
     const items: ContextMenuItem[] = [];
-    if (canFindPhoto) items.push({ id: "find", label: "Find photo", icon: <UserRoundSearch size={14} />, onSelect: () => startPhotoSearch("photo") });
+    if (canFindPhoto) items.push({ id: "find", label: "Find image", icon: <UserRoundSearch size={14} />, onSelect: () => startPhotoSearch("photo") });
     if (shownOrigin.source === "logo" && shownOrigin.domain) {
       items.push({ id: "newer-logo", label: "Find newer logo", icon: <RefreshCw size={14} />, onSelect: () => startPhotoSearch("newer-logo") });
     }
@@ -285,8 +285,8 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
   }}>
     <div className="contact-drawer-header">
       <div className="contact-drawer-heading">
-        {avatarColor && !isNew && <button type="button" className="contact-drawer-avatar" title="Photo options"
-          aria-label="Contact photo options" aria-haspopup="menu" aria-expanded={Boolean(avatarMenu)}
+        {avatarColor && !isNew && <button type="button" className="contact-drawer-avatar" title="Image options"
+          aria-label="Contact image options" aria-haspopup="menu" aria-expanded={Boolean(avatarMenu)}
           // A click on the avatar while its menu is open closes it, rather than opening it again.
           onPointerDown={() => { avatarMenuWasOpen.current = Boolean(avatarMenu); }}
           onClick={(event) => {
@@ -312,9 +312,9 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
     {photoSearch?.key === photoKey && <FindPhoto key={photoSearch.id} contactId={contact.id} mode={photoSearch.mode} initial={photoSearch.initial} emails={emailAddresses}
       person={{ name: searchName, jobTitle: contact.jobTitle }} company={photoCompany} logoDomain={shownOrigin.domain} sources={photoSources} onSaved={() => onPhotoSaved(contact.id)}
       onClose={() => setPhotoSearch(undefined)} onUnauthenticated={onUnauthenticated} />}
-    {avatarMenu && <ContextMenu x={avatarMenu.x} y={avatarMenu.y} label="Contact photo" items={avatarMenuItems()} onClose={() => setAvatarMenu(undefined)} />}
-    {photoDelete?.key === photoKey && <ConfirmDialog title="Delete this contact’s photo?"
-      message="The contact’s initial is shown instead of the photo, here and in Outlook." confirmLabel="Delete" busyLabel="Deleting…"
+    {avatarMenu && <ContextMenu x={avatarMenu.x} y={avatarMenu.y} label="Contact image" items={avatarMenuItems()} onClose={() => setAvatarMenu(undefined)} />}
+    {photoDelete?.key === photoKey && <ConfirmDialog title="Delete this contact’s image?"
+      message="The contact’s initial is shown instead of the image, here and in Outlook." confirmLabel="Delete" busyLabel="Deleting…"
       busy={photoDelete.busy} error={photoDelete.error} onConfirm={() => void confirmPhotoDelete()} onCancel={() => setPhotoDelete(undefined)} />}
     <input ref={setPhotoFileInput} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(event) => {
       const file = event.target.files?.[0];

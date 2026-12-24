@@ -1,4 +1,4 @@
-//! Find photo's search of the open web, done by the AI agent the way a careful person would do it: search for the
+//! Find image's search of the open web, done by the AI agent the way a careful person would do it: search for the
 //! person or company, open the likely pages, gather candidate images, and then look at the candidates and pick the
 //! one that really is this person, or this company's current logo, or none. Only with a Claude model, which can
 //! search the web; only when the person asks, since each search is billed to their AI account.
@@ -55,7 +55,7 @@ logo. Rank the ones you keep, best first, putting the icon or symbol alone ahead
 
 #[derive(Deserialize)]
 pub struct WebQuery {
-    /// "person" for a photo of the contact, "logo" for their company's logo.
+    /// "person" for an image of the contact, "logo" for their company's logo.
     kind: String,
     #[serde(default)]
     name: String,
@@ -77,7 +77,7 @@ pub async fn web_photo(State(state): State<AppState>, Query(query): Query<WebQue
     let person = match query.kind.as_str() {
         "person" => true,
         "logo" => false,
-        _ => return Err(ApiError::BadRequest("Unknown kind of photo.")),
+        _ => return Err(ApiError::BadRequest("Unknown kind of image.")),
     };
     let field = |value: &str| value.trim().chars().take(200).collect::<String>();
     let (name, company, title, domain) = (field(&query.name), field(&query.company), field(&query.title), field(&query.domain));
@@ -124,7 +124,7 @@ pub async fn web_photo(State(state): State<AppState>, Query(query): Query<WebQue
         pages.push(page);
     }
     let downloaded = started.elapsed();
-    let not_found = ApiError::Failed(StatusCode::NOT_FOUND, if person { "No photo of this person was found on the web." } else { "No logo was found on the web." });
+    let not_found = ApiError::Failed(StatusCode::NOT_FOUND, if person { "No image of this person was found on the web." } else { "No logo was found on the web." });
     if pictures.is_empty() {
         eprintln!("Web {} search: {:.1} s searching, no images to download", if person { "photo" } else { "logo" }, searched.as_secs_f32());
         return Err(not_found);

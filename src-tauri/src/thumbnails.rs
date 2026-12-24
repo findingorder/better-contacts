@@ -1,6 +1,6 @@
 //! `GET /api/files/thumbnail`: the operating system's own thumbnail of a PDF or image, for the file picker.
 //!
-//! Drawing thumbnails in the page meant downloading whole PDFs and full-size photos, which is slow. The thumbnails the
+//! Drawing thumbnails in the page meant downloading whole PDFs and full-size images, which is slow. The thumbnails the
 //! system's file manager shows are usually already made, so they are used instead:
 //!
 //! - Linux and other freedesktop systems: the shared thumbnail cache (`~/.cache/thumbnails`) that Nemo, Nautilus and

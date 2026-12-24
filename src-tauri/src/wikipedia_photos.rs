@@ -1,4 +1,4 @@
-//! Photos of notable people from Wikipedia: the portrait on a person's Wikidata entry, or else the lead image of their
+//! Images of notable people from Wikipedia: the portrait on a person's Wikidata entry, or else the lead image of their
 //! English Wikipedia article. Looked up by name, and matched to the contact by company so a namesake is not taken.
 
 use axum::extract::Query;
@@ -33,7 +33,7 @@ struct Person {
     text: String,
 }
 
-/// The photo of the notable person with the contact's name, from Wikipedia. 404 when there is none, or when more than
+/// The image of the notable person with the contact's name, from Wikipedia. 404 when there is none, or when more than
 /// one person could be meant.
 pub async fn notable_photo(Query(query): Query<NotableQuery>) -> ApiResult {
     let name = query.name.trim();
@@ -51,7 +51,7 @@ pub async fn notable_photo(Query(query): Query<NotableQuery>) -> ApiResult {
         ([], [only]) if query.strict != Some(1) => Some(only),
         _ => None,
     };
-    let not_found = ApiError::Failed(StatusCode::NOT_FOUND, "No photo found on Wikipedia.");
+    let not_found = ApiError::Failed(StatusCode::NOT_FOUND, "No image found on Wikipedia.");
     let Some(person) = chosen else { return Err(not_found) };
     let Some((bytes, content_type)) = portrait(person).await else { return Err(not_found) };
     let page = person.article.clone().unwrap_or_else(|| format!("https://www.wikidata.org/wiki/{}", person.id));

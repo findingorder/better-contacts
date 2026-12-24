@@ -110,7 +110,7 @@ function contactColumns(indexField: ContactIndexField): ColDef<Contact>[] { retu
     colId: "avatar", headerName: "", initialWidth: avatarColumnWidth, minWidth: avatarColumnWidth, maxWidth: favoriteAvatarColumnWidth, lockPosition: "left",
     resizable: false, sortable: false, suppressMovable: true, suppressHeaderMenuButton: true,
     headerClass: "contact-avatar-cell", cellClass: "contact-avatar-cell", cellRenderer: ContactAvatarCell,
-    // Includes the photo version so the grid redraws the cell when a photo is saved, not only when the favorite changes.
+    // Includes the image version so the grid redraws the cell when an image is saved, not only when the favorite changes.
     valueGetter: ({ data }) => `${data?.favorite === true}:${data?.photoVersion ?? 0}`,
   },
   { field: "displayName", headerName: "Name", width: 220, valueFormatter: ({ value }) => displayValue(value), comparator: (_left, _right, leftNode, rightNode) => contactIndexValue(leftNode.data!, indexField).localeCompare(contactIndexValue(rightNode.data!, indexField), undefined, { sensitivity: "base" }) },
@@ -747,7 +747,7 @@ function SettingsNavigation({ page, onPageChange, onClose }: { page: SettingsPag
     aria-label="Close settings" onClick={onClose}><X size={16} aria-hidden="true" /></button>}><nav className="settings-navigation" aria-label="Settings groups">
     <button className="settings-navigation-link" type="button" aria-current={page === "appearance" ? "page" : undefined} onClick={() => onPageChange("appearance")}>Appearance</button>
     <button className="settings-navigation-link" type="button" aria-current={page === "cards" ? "page" : undefined} onClick={() => onPageChange("cards")}>Business cards</button>
-    <button className="settings-navigation-link" type="button" aria-current={page === "photos" ? "page" : undefined} onClick={() => onPageChange("photos")}>Contact photos</button>
+    <button className="settings-navigation-link" type="button" aria-current={page === "photos" ? "page" : undefined} onClick={() => onPageChange("photos")}>Contact images</button>
     <button className="settings-navigation-link" type="button" aria-current={page === "ai" ? "page" : undefined} onClick={() => onPageChange("ai")}>AI agent</button>
     <button className="settings-navigation-link" type="button" aria-current={page === "account" ? "page" : undefined} onClick={() => onPageChange("account")}>Account</button>
   </nav></Sidebar>;
@@ -1309,7 +1309,7 @@ function SettingsView({ mode, onModeChange, fontSize, onFontSizeChange, accentCo
 }
 
 const allPhotoSources: readonly PhotoSource[] = ["gravatar", "github", "wikipedia", "logo", "ai"];
-/** The setting each photo source is saved as. */
+/** The setting each image source is saved as. */
 const photoSourceSettings = {
   gravatar: "photoLookupGravatar", github: "photoLookupGitHub", wikipedia: "photoLookupWikipedia", logo: "photoLookupLogo", ai: "photoLookupAi",
 } as const satisfies Record<PhotoSource, keyof UserSettings>;

@@ -4,7 +4,7 @@ import type { AvatarColor } from "./avatarPalette";
 import { avatarInitial } from "./avatarInitial";
 
 /**
- * The contact's Outlook photo, or its initial on its color while the photo loads or when it has none. `onPhotoStatus`
+ * The contact's Outlook image, or its initial on its color while the image loads or when it has none. `onPhotoStatus`
  * says which, once known.
  */
 export function ContactAvatar({ contact, color, onPhotoStatus }: {

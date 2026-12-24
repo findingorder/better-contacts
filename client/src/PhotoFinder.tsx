@@ -5,7 +5,7 @@ import { fittedCrop, preparedPhoto, previewImage, shownImage, stageMargin, withE
 import { PhotoCropper } from "./PhotoCropper";
 import { ContactsContext } from "./contactsContext";
 
-/** A found photo with an address to show it at, released when it is no longer shown. */
+/** A found image with an address to show it at, released when it is no longer shown. */
 function usePhotoUrl(photo: FoundPhoto | undefined) {
   const image = photo && previewImage(photo);
   const url = useMemo(() => image && URL.createObjectURL(image), [image]);
@@ -34,7 +34,7 @@ function PhotoOrigin({ photo }: { photo: FoundPhoto }) {
   </span>;
 }
 
-/** The photo as it will be saved: the whole of it to crop from when it is not square, else the round avatar. */
+/** The image as it will be saved: the whole of it to crop from when it is not square, else the round avatar. */
 function PhotoPreview({ photo, url, onCrop }: { photo: FoundPhoto; url: string; onCrop: (photo: FoundPhoto) => void }) {
   if (photo.crop) {
     return <PhotoCropper url={url} crop={photo.crop} background={photo.background} transparent={photo.transparent}
@@ -42,7 +42,7 @@ function PhotoPreview({ photo, url, onCrop }: { photo: FoundPhoto; url: string; 
       onChange={(crop) => onCrop({ ...photo, crop })} />;
   }
   return <img className={photo.transparent ? "photo-finder-preview photo-transparent" : "photo-finder-preview"} src={url}
-    alt="Photo found for this contact" style={photo.background && !photo.transparent ? { background: photo.background } : undefined} />;
+    alt="Image found for this contact" style={photo.background && !photo.transparent ? { background: photo.background } : undefined} />;
 }
 
 /** Fits the round avatar to what is drawn within the crop, leaving out the background. */
@@ -63,7 +63,7 @@ function FitButton({ photo, disabled, onChange }: { photo: FoundPhoto; disabled?
     title="Fit the avatar circle to the image, leaving out the background">Fit</button>;
 }
 
-/** The choices for how the photo is saved: its background, and fitting the circle to it. */
+/** The choices for how the image is saved: its background, and fitting the circle to it. */
 function PhotoTools({ photo, disabled, onChange }: { photo: FoundPhoto; disabled?: boolean; onChange: (photo: FoundPhoto) => void }) {
   return <div className="photo-finder-tools">
     <TransparentChoice photo={photo} disabled={disabled} onChange={onChange} />
@@ -73,7 +73,7 @@ function PhotoTools({ photo, disabled, onChange }: { photo: FoundPhoto; disabled
 }
 
 /**
- * Save the photo with a transparent background: its own see-through parts kept rather than filled with white (or dark,
+ * Save the image with a transparent background: its own see-through parts kept rather than filled with white (or dark,
  * for a light logo), or, for an image without any, its plain background taken out.
  */
 function TransparentChoice({ photo, disabled, onChange }: { photo: FoundPhoto; disabled?: boolean; onChange: (photo: FoundPhoto) => void }) {
@@ -100,7 +100,7 @@ function TransparentChoice({ photo, disabled, onChange }: { photo: FoundPhoto; d
 }
 
 /**
- * Save the photo with its background carried out to the edges of the circle, filling the room around it and any
+ * Save the image with its background carried out to the edges of the circle, filling the room around it and any
  * blank bars along its edges, rather than a plain white or black fill.
  */
 function ExtendChoice({ photo, disabled, onChange }: { photo: FoundPhoto; disabled?: boolean; onChange: (photo: FoundPhoto) => void }) {
@@ -126,7 +126,7 @@ function ExtendChoice({ photo, disabled, onChange }: { photo: FoundPhoto; disabl
   </label>;
 }
 
-/** One place Find photo looks, in the order they are tried. */
+/** One place Find image looks, in the order they are tried. */
 interface Step {
   /** What is shown while it runs: "Looking on Wikipedia for Ada Lovelace…". */
   looking: string;
@@ -138,7 +138,7 @@ interface Step {
   run: (signal: AbortSignal) => Promise<FoundPhoto[]>;
 }
 
-/** A photo offered in Find photo, with an id to keep it apart from the others while it is edited. */
+/** An image offered in Find image, with an id to keep it apart from the others while it is edited. */
 type Choice = FoundPhoto & { id: number };
 
 type ChoiceGroup = "person" | "logo" | "drawn" | "file";
@@ -154,7 +154,7 @@ const groupNames: Record<ChoiceGroup, string> = { person: "Person", logo: "Compa
 const groupOrder: readonly ChoiceGroup[] = ["file", "person", "logo", "drawn"];
 
 /**
- * How good a choice is to start on, lowest first: a picture the user chose, then a photo matched by email, then the
+ * How good a choice is to start on, lowest first: a picture the user chose, then an image matched by email, then the
  * AI agent's pick from the web (it checked the company), then Wikipedia (which may only match the name); then logos, a coworker's before the website's before the web's;
  * drawings last.
  */
@@ -170,7 +170,7 @@ function rank(photo: FoundPhoto) {
   return 9;
 }
 
-/** The photo as it would be saved, cropped and with its background, to show as a choice. */
+/** The image as it would be saved, cropped and with its background, to show as a choice. */
 function usePreparedUrl(photo: FoundPhoto) {
   const [prepared, setPrepared] = useState<{ photo: FoundPhoto; url: string }>();
   useEffect(() => {
@@ -203,15 +203,15 @@ function ChoiceThumb({ photo, selected, disabled, onSelect }: { photo: FoundPhot
 }
 
 /**
- * Find photo: looks in one place at a time, quickest first, and the person's face before any logo. At the first place
+ * Find image: looks in one place at a time, quickest first, and the person's face before any logo. At the first place
  * with a hit it stops and offers what it found, with Keep searching to go on to the next place. The free places are
  * asked in the background from the start, so going on to them is instant; the AI agent is only asked when its turn
- * comes. The photo selected opens below to crop, fit, and save.
+ * comes. The image selected opens below to crop, fit, and save.
  */
 export function FindPhoto({ contactId, mode, initial, person, emails, company, logoDomain, sources, onSaved, onClose, onUnauthenticated }: {
   contactId: string;
   mode: "photo" | "newer-logo";
-  /** A photo to offer first, such as a picture file to crop; nothing is searched for. */
+  /** An image to offer first, such as a picture file to crop; nothing is searched for. */
   initial?: FoundPhoto;
   /** The person's name and job title, for Wikipedia and the web search. */
   person: { name: string; jobTitle?: string | null };
@@ -230,7 +230,7 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
   const companyName = company.name?.trim() ?? "";
   const name = person.name.trim();
   const useAi = sources.includes("ai");
-  // The places to look, in order: built once, since a Find photo is for one contact as it was when opened.
+  // The places to look, in order: built once, since a Find image is for one contact as it was when opened.
   const [steps] = useState<Step[]>(() => {
     if (initial) return [];
     const domain = logoDomain ?? company.website ?? "";
@@ -301,7 +301,7 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
   const url = usePhotoUrl(shown);
 
   /**
-   * Adds photos as choices, and moves to the best one unless the user has picked one. Found by the search, they are
+   * Adds images as choices, and moves to the best one unless the user has picked one. Found by the search, they are
    * also queued to be shown one at a time, best first.
    */
   function offer(photos: readonly FoundPhoto[], select = false, review = false) {
@@ -320,7 +320,7 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
     });
   }
 
-  /** The photos found at one place, asked for once; a place that fails finds nothing, and says why. */
+  /** The images found at one place, asked for once; a place that fails finds nothing, and says why. */
   function resultsOf(index: number, signal: AbortSignal) {
     let found = results.current.get(index);
     if (!found) {
@@ -366,7 +366,7 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
     steps.forEach((step, index) => { if (step.free) void resultsOf(index, searching.signal); });
     void lookFrom(0);
     return () => searching.abort();
-    // Runs once per Find photo; the drawer gives each its own key.
+    // Runs once per Find image; the drawer gives each its own key.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -406,7 +406,7 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
       onClose();
     } catch (caught) {
       if (caught instanceof Error && caught.message === "UNAUTHENTICATED") { onUnauthenticated(); return; }
-      setError(caught instanceof Error ? caught.message : "Could not save the photo. Try again.");
+      setError(caught instanceof Error ? caught.message : "Could not save the image. Try again.");
       setSaving(false);
     }
   }
@@ -450,7 +450,7 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
     event.target.value = "";
     if (file) { setEditing(true); void chooseFile(file); }
   }} />;
-  const label = mode === "newer-logo" ? "Find a newer logo" : "Find a photo";
+  const label = mode === "newer-logo" ? "Find a newer logo" : "Find an image";
   const closeButton = <button type="button" className="photo-picker-close" aria-label="Close" title="Close" disabled={saving} onClick={onClose}>
     <X size={16} aria-hidden="true" />
   </button>;
@@ -481,7 +481,7 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
           <PhotoTools photo={shown} disabled={saving} onChange={update} />
           {error && <span className="photo-finder-error" role="alert">{error}</span>}
           <div className="photo-finder-actions">
-            <button type="button" className="photo-finder-use" disabled={saving} onClick={() => void accept(shown)}>{saving ? "Saving…" : "Use this photo"}</button>
+            <button type="button" className="photo-finder-use" disabled={saving} onClick={() => void accept(shown)}>{saving ? "Saving…" : "Use this image"}</button>
             {!initial && canLookFurther && <button type="button" disabled={saving} onClick={keepLooking}>Keep Looking</button>}
           </div>
         </div>
@@ -493,7 +493,7 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
   // Still looking, or done: every image found to choose from, with drawing and picture files.
   return <div className="photo-picker" role="group" aria-label={label} onKeyDown={closeOnEscape}>
     {closeButton}
-    {(groups.length > 0 || !busy) && <div className="photo-picker-strip" role="listbox" aria-label="Photos to choose from">
+    {(groups.length > 0 || !busy) && <div className="photo-picker-strip" role="listbox" aria-label="Images to choose from">
       {groups.map(({ group, items }) => <div className="photo-picker-group" key={group}>
         <span className="photo-picker-group-name">{groupNames[group]}</span>
         <div className="photo-picker-row">
@@ -520,13 +520,13 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
         <PhotoTools photo={shown} disabled={saving} onChange={update} />
         {error && <span className="photo-finder-error" role="alert">{error}</span>}
         <div className="photo-finder-actions">
-          <button type="button" className="photo-finder-use" disabled={saving} onClick={() => void accept(shown)}>{saving ? "Saving…" : "Use this photo"}</button>
+          <button type="button" className="photo-finder-use" disabled={saving} onClick={() => void accept(shown)}>{saving ? "Saving…" : "Use this image"}</button>
           {keepSearching}
         </div>
       </div>
     </div> : <div className="photo-finder">
       {progress || <span className="photo-finder-message">{mode === "newer-logo" ? "No newer logo found."
-        : canDraw ? "No photo or logo found. Draw the logo with the AI agent, or choose a picture file." : "No photo or logo found. Choose a picture file."}</span>}
+        : canDraw ? "No image or logo found. Draw the logo with the AI agent, or choose a picture file." : "No image or logo found. Choose a picture file."}</span>}
       {keepSearching}
       {error && <span className="photo-finder-error" role="alert">{error}</span>}
     </div>}
@@ -536,8 +536,8 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
 }
 
 /**
- * On a new contact: looks for a photo as email addresses are filled in, and offers it to save with the contact.
- * `onChange` gets the photo to save, or `undefined` when there is none or it was declined.
+ * On a new contact: looks for an image as email addresses are filled in, and offers it to save with the contact.
+ * `onChange` gets the image to save, or `undefined` when there is none or it was declined.
  */
 export function NewContactPhoto({ emails, person, company, sources, onChange }: {
   emails: readonly string[];
@@ -550,7 +550,7 @@ export function NewContactPhoto({ emails, person, company, sources, onChange }: 
   const contacts = useContext(ContactsContext);
   const [found, setFound] = useState<{ key: string; photo: FoundPhoto | null }>();
   const [declined, setDeclined] = useState<FoundPhoto>();
-  // The crop and background chosen for the photo found.
+  // The crop and background chosen for the image found.
   const [edited, setEdited] = useState<{ photo: FoundPhoto; changes: Pick<FoundPhoto, "crop" | "transparent" | "cutout" | "extend" | "extended"> }>();
   const addresses = emails.map((email) => email.trim().toLowerCase()).filter((email) => email.includes("@")).join(",");
   const companyKey = [company.name?.trim() ?? "", company.website?.trim() ?? ""].join(",");
@@ -587,7 +587,7 @@ export function NewContactPhoto({ emails, person, company, sources, onChange }: 
       <PhotoOrigin photo={photo} />
       <PhotoTools photo={chosen} onChange={edit} />
       <label className="photo-finder-choice">
-        <input type="checkbox" checked={use} onChange={(event) => setDeclined(event.target.checked ? undefined : photo)} /> Save this photo with the contact
+        <input type="checkbox" checked={use} onChange={(event) => setDeclined(event.target.checked ? undefined : photo)} /> Save this image with the contact
       </label>
     </div>
   </div>;

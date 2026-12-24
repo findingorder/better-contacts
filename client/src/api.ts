@@ -13,9 +13,9 @@ export interface Contact {
   favorite?: boolean;
   /** The first of the contact's business card scans (the front), whose thumbnail the card view shows. */
   cardScanId?: string | null;
-  /** Changed when a photo is saved here, so avatars load the new one instead of the one the window kept. */
+  /** Changed when an image is saved here, so avatars load the new one instead of the one the window kept. */
   photoVersion?: number;
-  /** When Outlook last changed the contact, saving a photo included: tells a new photo from the one the window kept. */
+  /** When Outlook last changed the contact, saving an image included: tells a new image from the one the window kept. */
   lastModifiedDateTime?: string | null;
 }
 
@@ -166,8 +166,8 @@ export function cardScanUrl(contactId: string, scanId: string) {
 }
 
 /**
- * Where the contact's photo loads from. The address changes when the photo does, so the window shows the new one rather
- * than one it kept: on a photo saved here, and on any change Outlook records, which survives reloading the page.
+ * Where the contact's image loads from. The address changes when the image does, so the window shows the new one rather
+ * than one it kept: on an image saved here, and on any change Outlook records, which survives reloading the page.
  */
 export function contactPhotoUrl(contact: Pick<Contact, "id" | "photoVersion" | "lastModifiedDateTime">) {
   const version = contact.photoVersion ?? contact.lastModifiedDateTime ?? "0";
@@ -175,8 +175,8 @@ export function contactPhotoUrl(contact: Pick<Contact, "id" | "photoVersion" | "
 }
 
 /**
- * How a photo can be found for a contact without one, in the order tried: a person's own photo on Gravatar or
- * GitHub, then their company's logo from its website. `ai` lets Find photo ask the AI agent for a company's website
+ * How an image can be found for a contact without one, in the order tried: a person's own image on Gravatar or
+ * GitHub, then their company's logo from its website. `ai` lets Find image ask the AI agent for a company's website
  * when the contact has none; it costs the person, so it is never used by the automatic lookup on a new contact.
  */
 export type PhotoSource = "gravatar" | "github" | "wikipedia" | "logo" | "ai";
@@ -185,7 +185,7 @@ const personSources = ["gravatar", "github"] as const;
 export const photoSourceNames: Record<PhotoSource, string> = { gravatar: "Gravatar", github: "GitHub", wikipedia: "Wikipedia", logo: "the company’s website", ai: "the AI agent" };
 
 /**
- * A square to save from a photo, as fractions of its stage: the photo centered in a square a little wider than its
+ * A square to save from an image, as fractions of its stage: the image centered in a square a little wider than its
  * longer side, so a square can take in all of a wide logo, or any part of it.
  */
 export interface PhotoCrop {
@@ -198,23 +198,23 @@ export interface FoundPhoto {
   image: Blob;
   /** Where it was found: "web" by the AI agent's web search, "file" a picture the user chose. */
   source: "gravatar" | "github" | "wikipedia" | "web" | "logo" | "file";
-  /** For a photo found on the web: whether it is of the person or their company's logo. */
+  /** For an image found on the web: whether it is of the person or their company's logo. */
   kind?: "person" | "logo";
-  /** For a photo the AI agent looked at: why it chose it. */
+  /** For an image the AI agent looked at: why it chose it. */
   note?: string;
   /** The AI agent's first choice among those it found. */
   aiPick?: boolean;
-  /** The public page the photo belongs to, to check whose it is. */
+  /** The public page the image belongs to, to check whose it is. */
   page: string;
   /** The email address or company domain it was found for, or the file's name. */
   foundFor: string;
-  /** For a photo that is not square: the part to save, which the user can change. */
+  /** For an image that is not square: the part to save, which the user can change. */
   crop?: PhotoCrop;
   /** For a company logo taken from another contact at the same company: that contact's name. */
   fromContact?: string;
   /** For a logo the AI agent drew: what the drawing is, such as "Icon". */
   drawn?: string;
-  /** What shows through a transparent photo: white, or dark for a light logo. */
+  /** What shows through a transparent image: white, or dark for a light logo. */
   background?: string;
   /** Whether the image has see-through parts, so it can be saved with them. */
   hasTransparency?: boolean;
@@ -224,7 +224,7 @@ export interface FoundPhoto {
   cutout?: Blob;
   /** Saved with its background carried out to the edges of the circle, instead of a plain fill. */
   extend?: boolean;
-  /** For `extend`: the photo's whole stage, with the room around it, and any blank bars along its edges, filled. */
+  /** For `extend`: the image's whole stage, with the room around it, and any blank bars along its edges, filled. */
   extended?: Blob;
 }
 
@@ -235,9 +235,9 @@ export interface PhotoCompany {
 }
 
 /**
- * The first photo found for a new contact, without the AI agent, since this runs on its own as the form is filled in:
+ * The first image found for a new contact, without the AI agent, since this runs on its own as the form is filled in:
  * Gravatar or GitHub, then Wikipedia when the entry names the company, then the company's logo (a coworker's saved
- * one first). Find photo instead gathers every choice from every source.
+ * one first). Find image instead gathers every choice from every source.
  */
 export async function findContactPhoto(emails: readonly string[], sources: readonly PhotoSource[], options: {
   company?: PhotoCompany;
@@ -258,7 +258,7 @@ export async function findContactPhoto(emails: readonly string[], sources: reado
   return await colleagueLogo(colleagues, signal) ?? await lookUpLogo(company, emails, false, signal);
 }
 
-/** The photos found for the contact's email addresses on Gravatar and GitHub: one per address at most. */
+/** The images found for the contact's email addresses on Gravatar and GitHub: one per address at most. */
 export async function lookUpPeople(emails: readonly string[], sources: readonly PhotoSource[], signal?: AbortSignal): Promise<FoundPhoto[]> {
   const people = personSources.filter((source) => sources.includes(source));
   const addresses = [...new Set(emails.map((email) => email.trim().toLowerCase()).filter((email) => email.includes("@")))];
@@ -274,7 +274,7 @@ export async function lookUpPeople(emails: readonly string[], sources: readonly 
 }
 
 /**
- * The photo of a notable person with this name on Wikipedia. `strict` takes only a person whose entry names the
+ * The image of a notable person with this name on Wikipedia. `strict` takes only a person whose entry names the
  * company; otherwise the only person with the name will do, for the user to check against the article.
  */
 export async function lookUpWikipedia(name: string, company: string, strict: boolean, signal?: AbortSignal): Promise<FoundPhoto | null> {
@@ -302,7 +302,7 @@ export async function lookUpLogo(company: PhotoCompany, emails: readonly string[
 }
 
 /**
- * The AI agent's search of the web for a photo of the person or their company's logo: every image it found and then
+ * The AI agent's search of the web for an image of the person or their company's logo: every image it found and then
  * judged to be right, best first. Needs a Claude model.
  */
 export async function searchWeb(kind: "person" | "logo", about: { name?: string; company?: string; title?: string; domain?: string },
@@ -327,7 +327,7 @@ export function companyKey(name: string | null | undefined) {
   return words.join(" ");
 }
 
-/** Other contacts at the same company as this one, most recently given a photo first. */
+/** Other contacts at the same company as this one, most recently given an image first. */
 export function colleaguesOf(contacts: readonly Contact[], companyName: string | null | undefined, exceptId?: string) {
   const key = companyKey(companyName);
   if (!key) return [];
@@ -336,8 +336,8 @@ export function colleaguesOf(contacts: readonly Contact[], companyName: string |
 }
 
 /**
- * The company logo saved on another contact at the same company. Only a photo saved here as a company logo is taken:
- * any other photo may be that person's own face.
+ * The company logo saved on another contact at the same company. Only an image saved here as a company logo is taken:
+ * any other image may be that person's own face.
  */
 export async function colleagueLogo(colleagues: readonly Contact[], signal?: AbortSignal): Promise<FoundPhoto | null> {
   const candidates = colleagues.slice(0, 12);
@@ -353,7 +353,7 @@ export async function colleagueLogo(colleagues: readonly Contact[], signal?: Abo
   return null;
 }
 
-/** Logos the AI agent drew from what it found on the web, as PNG photos to choose from, and the company's domain. */
+/** Logos the AI agent drew from what it found on the web, as PNG images to choose from, and the company's domain. */
 export async function drawLogos(company: string, domain: string, signal?: AbortSignal): Promise<FoundPhoto[]> {
   const response = await fetch(`/api/photos/drawn-logos?${new URLSearchParams({ company, domain })}`, { signal });
   if (!response.ok) throw new Error(await serverMessage(response, "The AI agent could not draw the logo. Try again."));
@@ -403,7 +403,7 @@ async function svgToPng(svg: string): Promise<Blob> {
   }
 }
 
-/** Whether there is anything to look a photo up from. */
+/** Whether there is anything to look an image up from. */
 export function canLookUpPhoto(emails: readonly string[], sources: readonly PhotoSource[], company?: PhotoCompany, person?: string) {
   const hasPersonSource = personSources.some((source) => sources.includes(source));
   const hasName = (person?.trim().split(/\s+/).length ?? 0) >= 2;
@@ -411,9 +411,9 @@ export function canLookUpPhoto(emails: readonly string[], sources: readonly Phot
     || (hasName && (sources.includes("wikipedia") || sources.includes("ai")));
 }
 
-/** Where a saved photo came from: recorded with it, so a company logo can later be updated with Find newer logo. */
+/** Where a saved image came from: recorded with it, so a company logo can later be updated with Find newer logo. */
 export interface PhotoOrigin {
-  /** "placeholder": the contact's initial, saved in place of a removed photo. */
+  /** "placeholder": the contact's initial, saved in place of a removed image. */
   source: "gravatar" | "github" | "wikipedia" | "web" | "logo" | "file" | "placeholder";
   /** For a logo, the company domain it is the logo of. */
   domain?: string;
@@ -433,21 +433,21 @@ export async function saveContactPhoto(contactId: string, image: Blob, origin: P
     method: "PUT", headers: { "Content-Type": image.type }, body: image,
   });
   if (response.status === 401) throw new Error("UNAUTHENTICATED");
-  if (!response.ok) throw new Error(await serverMessage(response, "Could not save the photo. Try again."));
+  if (!response.ok) throw new Error(await serverMessage(response, "Could not save the image. Try again."));
 }
 
 /**
- * Removes the contact's photo. Outlook does not let apps remove one, only replace it, so when it refuses, the
+ * Removes the contact's image. Outlook does not let apps remove one, only replace it, so when it refuses, the
  * contact's initial from `placeholder` is saved in its place: Outlook and phones show that, and this app its own initial.
  */
 export async function deleteContactPhoto(contactId: string, placeholder: () => Promise<Blob>): Promise<void> {
   const response = await fetch(`/api/contacts/${encodeURIComponent(contactId)}/photo`, { method: "DELETE" });
   if (response.status === 401) throw new Error("UNAUTHENTICATED");
   if (response.status === 409) { await saveContactPhoto(contactId, await placeholder(), { source: "placeholder" }); return; }
-  if (!response.ok) throw new Error(await serverMessage(response, "Could not delete the photo. Try again."));
+  if (!response.ok) throw new Error(await serverMessage(response, "Could not delete the image. Try again."));
 }
 
-/** Where the contact's photo came from, when it was saved here. */
+/** Where the contact's image came from, when it was saved here. */
 export async function fetchPhotoOrigin(contactId: string, signal?: AbortSignal): Promise<Partial<PhotoOrigin>> {
   const response = await fetch(`/api/contacts/${encodeURIComponent(contactId)}/photo/source`, { signal });
   if (!response.ok) return {};
@@ -467,7 +467,7 @@ export async function findNewerLogo(domain: string, company: string, signal?: Ab
   };
 }
 
-/** Opens a found photo's page: in the default browser from the desktop app, in a new tab in a browser. */
+/** Opens a found image's page: in the default browser from the desktop app, in a new tab in a browser. */
 export async function openPhotoSource(url: string): Promise<void> {
   const response = await fetch("/api/photos/open-source", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }),

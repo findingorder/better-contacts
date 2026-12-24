@@ -1,6 +1,6 @@
 import type { FoundPhoto, PhotoCrop } from "./api";
 
-/** A found photo ready to save: the part the user chose, or else a person's photo cropped and a logo fitted whole. */
+/** A found image ready to save: the part the user chose, or else a person's image cropped and a logo fitted whole. */
 export function preparedPhoto(photo: FoundPhoto) {
   if (photo.extend && photo.extended) return toContactPhoto(photo.extended, "cover", photo.crop, undefined, false, true);
   return toContactPhoto(shownImage(photo), photo.source === "logo" ? "contain" : "cover", photo.crop, photo.background, photo.transparent);
@@ -16,15 +16,15 @@ export function shownImage(photo: FoundPhoto) {
   return photo.transparent && photo.cutout ? photo.cutout : photo.image;
 }
 
-/** The photo set to save with a transparent background, taking out a plain background first if it has no see-through parts. */
+/** The image set to save with a transparent background, taking out a plain background first if it has no see-through parts. */
 export async function withTransparentBackground(photo: FoundPhoto): Promise<FoundPhoto> {
   if (photo.hasTransparency || photo.cutout) return { ...photo, transparent: true, extend: false };
   return { ...photo, transparent: true, extend: false, cutout: await withoutBackground(photo.image) };
 }
 
 /**
- * The photo set to save with its background extended to the edges of the circle. A photo with no crop gets one: the
- * photo itself when square, else its whole stage, so there is room to fill.
+ * The image set to save with its background extended to the edges of the circle. An image with no crop gets one: the
+ * image itself when square, else its whole stage, so there is room to fill.
  */
 export async function withExtendedBackground(photo: FoundPhoto): Promise<FoundPhoto> {
   const extended = photo.extended ?? await extendedStage(photo.image, photo.background);
@@ -58,7 +58,7 @@ async function extendedStage(image: Blob, background?: string): Promise<Blob> {
     source.width = width;
     source.height = height;
     const sourceContext = source.getContext("2d", { willReadFrequently: true });
-    if (!sourceContext) throw new Error("Could not prepare the photo.");
+    if (!sourceContext) throw new Error("Could not prepare the image.");
     sourceContext.fillStyle = background ?? "#ffffff";
     sourceContext.fillRect(0, 0, width, height);
     sourceContext.drawImage(bitmap, 0, 0, width, height);
@@ -70,7 +70,7 @@ async function extendedStage(image: Blob, background?: string): Promise<Blob> {
     canvas.width = stage;
     canvas.height = stage;
     const context = canvas.getContext("2d");
-    if (!context) throw new Error("Could not prepare the photo.");
+    if (!context) throw new Error("Could not prepare the image.");
     const left = Math.round((stage - width) / 2) + content.x;
     const top = Math.round((stage - height) / 2) + content.y;
     // A band along each edge, repeated outward and mirrored so the repeats meet seamlessly, and each corner's block
@@ -103,18 +103,18 @@ async function extendedStage(image: Blob, background?: string): Promise<Blob> {
     for (const across of out(right, stage)) for (const down of out(bottom, stage)) {
       copy(x + w - band, y + h - band, band, band, right + across * band, bottom + down * band, across % 2 === 0, down % 2 === 0);
     }
-    // Blurred, the repeats become a soft continuation of the background; the photo is then drawn sharp over it.
+    // Blurred, the repeats become a soft continuation of the background; the image is then drawn sharp over it.
     const blurred = document.createElement("canvas");
     blurred.width = stage;
     blurred.height = stage;
     const blurContext = blurred.getContext("2d");
-    if (!blurContext) throw new Error("Could not prepare the photo.");
+    if (!blurContext) throw new Error("Could not prepare the image.");
     blurContext.filter = `blur(${Math.max(3, Math.round(stage * 0.03))}px)`;
     blurContext.drawImage(canvas, 0, 0);
     context.drawImage(blurred, 0, 0);
     context.drawImage(source, x, y, w, h, left, top, w, h);
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
-    if (!blob) throw new Error("Could not prepare the photo.");
+    if (!blob) throw new Error("Could not prepare the image.");
     return blob;
   } finally {
     bitmap.close();
@@ -283,19 +283,19 @@ function isLight(bitmap: ImageBitmap) {
 
 const darkBackground = "#1f2328";
 
-/** Room around a photo on its stage, as a share of its longer side: lets a crop center an icon at the very edge. */
+/** Room around an image on its stage, as a share of its longer side: lets a crop center an icon at the very edge. */
 export const stageMargin = 0.08;
 
-/** The side of a photo's stage: its longer side, with the margin all around. */
+/** The side of an image's stage: its longer side, with the margin all around. */
 function stageSide(width: number, height: number) {
   return Math.max(width, height) * (1 + 2 * stageMargin);
 }
 
-/** The size photos are saved at: Outlook shows contact photos small, and phones crop them to a circle. */
+/** The size images are saved at: Outlook shows contact images small, and phones crop them to a circle. */
 const photoSize = 360;
 
 /**
- * A square JPEG, the shape and format Outlook keeps contact photos in: the given crop, or else the middle of a photo, or
+ * A square JPEG, the shape and format Outlook keeps contact images in: the given crop, or else the middle of an image, or
  * a whole logo fitted inside with a margin so a wide one is not cut off. A PNG instead when it is to stay transparent.
  */
 export async function toContactPhoto(image: Blob, fit: "cover" | "contain" = "cover", crop?: PhotoCrop, background?: string,
@@ -310,7 +310,7 @@ export async function toContactPhoto(image: Blob, fit: "cover" | "contain" = "co
     canvas.width = size;
     canvas.height = size;
     const context = canvas.getContext("2d");
-    if (!context) throw new Error("Could not prepare the photo.");
+    if (!context) throw new Error("Could not prepare the image.");
     // JPEG has no transparency; a white background keeps transparent avatars from turning black. A logo drawn in white
     // (some are, for dark pages) would vanish on it, so a light logo gets a dark background instead.
     if (!transparent) {
@@ -318,7 +318,7 @@ export async function toContactPhoto(image: Blob, fit: "cover" | "contain" = "co
       context.fillRect(0, 0, size, size);
     }
     if (crop) {
-      // The photo sits in the middle of its stage; the crop is a square of that stage.
+      // The image sits in the middle of its stage; the crop is a square of that stage.
       const scale = size / (crop.size * stage);
       const left = ((stage - bitmap.width) / 2 - crop.x * stage) * scale;
       const top = ((stage - bitmap.height) / 2 - crop.y * stage) * scale;
@@ -333,7 +333,7 @@ export async function toContactPhoto(image: Blob, fit: "cover" | "contain" = "co
       context.drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, size, size);
     }
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, transparent ? "image/png" : "image/jpeg", 0.9));
-    if (!blob) throw new Error("Could not prepare the photo.");
+    if (!blob) throw new Error("Could not prepare the image.");
     return blob;
   } finally {
     bitmap.close();
@@ -569,8 +569,8 @@ function iconBox(pixels: { drawn: Uint8Array; width: number; height: number }, a
 }
 
 /**
- * Where to start cropping a photo that is not square, or nothing for a square one: a logo's icon without its name
- * when it has one, a whole logo otherwise, and the middle of any other photo. Also the background that shows through.
+ * Where to start cropping an image that is not square, or nothing for a square one: a logo's icon without its name
+ * when it has one, a whole logo otherwise, and the middle of any other image. Also the background that shows through.
  */
 export async function suggestedCrop(image: Blob, logo: boolean): Promise<{ crop?: PhotoCrop; background?: string; hasTransparency?: boolean }> {
   const bitmap = await createImageBitmap(image);
@@ -608,7 +608,7 @@ function cropFor(bitmap: ImageBitmap, logo: boolean): { crop?: PhotoCrop; backgr
   return { crop: { x: clamp(centerX / stage - size / 2), y: clamp(centerY / stage - size / 2), size }, background };
 }
 
-/** The photo with where to start cropping it, if it is not square. */
+/** The image with where to start cropping it, if it is not square. */
 export async function withSuggestedCrop(photo: FoundPhoto): Promise<FoundPhoto> {
   try {
     return { ...photo, ...await suggestedCrop(photo.image, photo.source === "logo") };
@@ -618,7 +618,7 @@ export async function withSuggestedCrop(photo: FoundPhoto): Promise<FoundPhoto> 
 }
 
 /**
- * The smallest square whose round avatar holds everything drawn within the current crop (or the whole photo), ignoring
+ * The smallest square whose round avatar holds everything drawn within the current crop (or the whole image), ignoring
  * the background and shapes the crop cuts through: centered on what is drawn, and as wide as its farthest pixel is from
  * that center, plus a hairline.
  */
@@ -678,11 +678,11 @@ export async function fittedCrop(image: Blob, crop?: PhotoCrop): Promise<PhotoCr
   }
 }
 
-/** The mark this app looks for to know the photo is its placeholder; the server checks for the same text. */
+/** The mark this app looks for to know the image is its placeholder; the server checks for the same text. */
 const placeholderMark = "BetterContacts placeholder";
 
 /**
- * The contact's initial as a photo, drawn like its avatar, saved in place of a removed photo since Outlook does not
+ * The contact's initial as an image, drawn like its avatar, saved in place of a removed image since Outlook does not
  * let apps remove one. A PNG text chunk marks it, so this app shows its own avatar rather than this picture.
  */
 export async function initialPhoto(initial: string, background: string, foreground: string): Promise<Blob> {
@@ -693,7 +693,7 @@ export async function initialPhoto(initial: string, background: string, foregrou
   canvas.width = photoSize;
   canvas.height = photoSize;
   const context = canvas.getContext("2d");
-  if (!context) throw new Error("Could not prepare the photo.");
+  if (!context) throw new Error("Could not prepare the image.");
   context.fillStyle = background;
   context.fillRect(0, 0, photoSize, photoSize);
   context.fillStyle = foreground;
@@ -702,7 +702,7 @@ export async function initialPhoto(initial: string, background: string, foregrou
   context.textBaseline = "middle";
   context.fillText(initial, photoSize / 2, photoSize / 2);
   const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-  if (!png) throw new Error("Could not prepare the photo.");
+  if (!png) throw new Error("Could not prepare the image.");
   return withTextChunk(new Uint8Array(await png.arrayBuffer()), "Comment", placeholderMark);
 }
 
