@@ -115,10 +115,12 @@ A photo of the person's face always comes first; the company logo is only the fa
 place at a time, quickest first: Gravatar and GitHub, Wikipedia, then the web with the AI agent; then, only if no face
 was found, a coworker's saved logo, the company's website, and the web for the logo. The free places are asked in the
 background from the start, so they are ready when their turn comes; the AI agent is only asked when its turn comes. It
-shows only the place it is looking now, stops at the first place with a hit, and offers what it found with **Keep
-searching** to go on to the next place. Results join a strip of round thumbnails, each shown as it would be saved, with
-**Draw** (an AI drawing of the logo, once no face was found) and **File** tiles. The selected one opens below to crop,
-fit, make transparent, and save.
+shows only the place it is looking now. At the first image found it shows nothing but that image, whole, with **Use
+This Image** and **Keep Looking**. Keep Looking shows the next image found, or goes on to the next place. Use This Image
+saves a square image as it is, and opens any other (a wide logo, say) to choose the part to use, with Fit and the
+background choices. When every place has been searched, all the images found are offered in a strip of round
+thumbnails, with **Draw** (an AI drawing of the logo, once no face was found) and **File** tiles. The × in the panel's
+corner, or Escape, closes it.
 
 With a Claude model chosen in Settings and **Search the web with the AI agent** on, Find photo also has the model search
 the web as a person would (`src-tauri/src/web_photos.rs`): for photos of the person, from their name, job title and

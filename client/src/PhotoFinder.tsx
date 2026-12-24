@@ -1,5 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { ImageUp, Search, Sparkles } from "lucide-react";
+import { ImageUp, Search, Sparkles, X } from "lucide-react";
 import { colleagueLogo, colleaguesOf, drawLogos, findContactPhoto, findNewerLogo, lookUpLogo, lookUpPeople, lookUpWikipedia, openPhotoSource, photoOrigin, photoSourceNames, saveContactPhoto, searchWeb, type FoundPhoto, type PhotoCompany, type PhotoSource } from "./api";
 import { fittedCrop, preparedPhoto, previewImage, shownImage, withExtendedBackground, withSuggestedCrop, withTransparentBackground } from "./contactPhoto";
 import { PhotoCropper } from "./PhotoCropper";
@@ -283,6 +283,10 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
   const [running, setRunning] = useState(!initial);
   const [faceFound, setFaceFound] = useState(false);
   const [drawing, setDrawing] = useState(false);
+  // Images found and not yet shown, best first: each is shown alone, to use or to pass over with Keep Looking.
+  const [toReview, setToReview] = useState<number[]>([]);
+  // Editing the chosen image (cropping it and the like) before saving.
+  const [editing, setEditing] = useState(Boolean(initial));
   const [notes, setNotes] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
@@ -296,10 +300,14 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
   const shown = choices.find((choice) => choice.id === selected?.id);
   const url = usePhotoUrl(shown);
 
-  /** Adds photos as choices, and moves to the best one unless the user has picked one. */
-  function offer(photos: readonly FoundPhoto[], select = false) {
+  /**
+   * Adds photos as choices, and moves to the best one unless the user has picked one. Found by the search, they are
+   * also queued to be shown one at a time, best first.
+   */
+  function offer(photos: readonly FoundPhoto[], select = false, review = false) {
     if (photos.length === 0) return;
-    const added = photos.map((photo) => ({ ...photo, id: nextId.current++ }));
+    const added = [...photos].sort((a, b) => rank(a) - rank(b)).map((photo) => ({ ...photo, id: nextId.current++ }));
+    if (review) setToReview((current) => [...current, ...added.map((choice) => choice.id)]);
     setChoices((current) => {
       const all = [...current, ...added];
       setSelected((now) => {
@@ -339,7 +347,7 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
       if (signal.aborted) return;
       if (photos.length > 0) {
         if (steps[index].kind === "person") setFaceFound(true);
-        offer(photos);
+        offer(photos, false, true);
         setAt(index + 1);
         setRunning(false);
         return;
@@ -403,6 +411,24 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
     }
   }
 
+  const reviewing = editing ? undefined : choices.find((choice) => choice.id === toReview[0]);
+  const reviewUrl = usePhotoUrl(reviewing);
+
+  /** Passes over the image shown: on to the next one found, or the next place to look, or else all those found. */
+  function keepLooking() {
+    setEditing(false);
+    const rest = toReview.slice(1);
+    setToReview(rest);
+    if (rest.length === 0 && at < steps.length) void lookFrom(at);
+  }
+
+  /** Uses the image shown: saved as it is when square, else opened to choose the part to use. */
+  function chooseImage(choice: Choice) {
+    setSelected({ id: choice.id, byUser: true });
+    if (choice.crop) { setEditing(true); return; }
+    void accept(choice);
+  }
+
   const groups = groupOrder.map((group) => ({ group, items: choices.filter((choice) => groupOf(choice) === group).sort((a, b) => rank(a) - rank(b)) }))
     .filter(({ items }) => items.length > 0);
   const busy = running || drawing;
@@ -414,7 +440,56 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
   const keepSearching = next && <button type="button" className="photo-picker-more" disabled={saving} title={`Next: ${next.name}`}
     onClick={() => void lookFrom(at)}><Search size={13} aria-hidden="true" /> Keep searching</button>;
 
-  return <div className="photo-picker" role="group" aria-label={mode === "newer-logo" ? "Find a newer logo" : "Find a photo"}>
+  const canLookFurther = toReview.length > 1 || at < steps.length;
+  const fileInputElement = <input ref={setFileInput} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (file) { setEditing(true); void chooseFile(file); }
+  }} />;
+  const label = mode === "newer-logo" ? "Find a newer logo" : "Find a photo";
+  const closeButton = <button type="button" className="photo-picker-close" aria-label="Close" title="Close" disabled={saving} onClick={onClose}>
+    <X size={16} aria-hidden="true" />
+  </button>;
+  const closeOnEscape = (event: React.KeyboardEvent) => { if (event.key === "Escape" && !saving) { event.stopPropagation(); onClose(); } };
+
+  // An image found: shown whole, with nothing but the choice to use it or keep looking.
+  if (reviewing) {
+    return <div className="photo-picker photo-review" role="group" aria-label={label} onKeyDown={closeOnEscape}>
+      {closeButton}
+      {reviewUrl && <img className={reviewing.hasTransparency ? "photo-review-image photo-transparent" : "photo-review-image"} src={reviewUrl}
+        alt="Image found for this contact" style={reviewing.background && !reviewing.hasTransparency ? { background: reviewing.background } : undefined} />}
+      {error && <span className="photo-finder-error" role="alert">{error}</span>}
+      <div className="photo-review-actions">
+        <button type="button" className="photo-finder-use" disabled={saving} onClick={() => chooseImage(reviewing)}>{saving ? "Saving…" : "Use This Image"}</button>
+        <button type="button" disabled={saving} onClick={keepLooking}>Keep Looking</button>
+      </div>
+    </div>;
+  }
+
+  // The chosen image, to crop and adjust before saving.
+  if (editing && shown && url) {
+    return <div className="photo-picker" role="group" aria-label={label} onKeyDown={closeOnEscape}>
+      {closeButton}
+      <div className="photo-finder">
+        <PhotoPreview photo={shown} url={url} onCrop={update} />
+        <div className="photo-finder-body">
+          <PhotoOrigin photo={shown} />
+          {shown.note && <span className="photo-finder-origin">AI: {shown.note}</span>}
+          <PhotoTools photo={shown} disabled={saving} onChange={update} />
+          {error && <span className="photo-finder-error" role="alert">{error}</span>}
+          <div className="photo-finder-actions">
+            <button type="button" className="photo-finder-use" disabled={saving} onClick={() => void accept(shown)}>{saving ? "Saving…" : "Use this photo"}</button>
+            {!initial && canLookFurther && <button type="button" disabled={saving} onClick={keepLooking}>Keep Looking</button>}
+          </div>
+        </div>
+      </div>
+      {fileInputElement}
+    </div>;
+  }
+
+  // Still looking, or done: every image found to choose from, with drawing and picture files.
+  return <div className="photo-picker" role="group" aria-label={label} onKeyDown={closeOnEscape}>
+    {closeButton}
     {(groups.length > 0 || !busy) && <div className="photo-picker-strip" role="listbox" aria-label="Photos to choose from">
       {groups.map(({ group, items }) => <div className="photo-picker-group" key={group}>
         <span className="photo-picker-group-name">{groupNames[group]}</span>
@@ -433,12 +508,8 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
         </div>
       </div>
     </div>}
-    <input ref={setFileInput} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(event) => {
-      const file = event.target.files?.[0];
-      event.target.value = "";
-      if (file) void chooseFile(file);
-    }} />
-    {shown && url ? <div className="photo-finder">
+    {fileInputElement}
+    {shown && url && !busy ? <div className="photo-finder">
       <PhotoPreview photo={shown} url={url} onCrop={update} />
       <div className="photo-finder-body">
         <PhotoOrigin photo={shown} />
@@ -448,7 +519,6 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
         <div className="photo-finder-actions">
           <button type="button" className="photo-finder-use" disabled={saving} onClick={() => void accept(shown)}>{saving ? "Saving…" : "Use this photo"}</button>
           {keepSearching}
-          <button type="button" disabled={saving} onClick={onClose}>Cancel</button>
         </div>
       </div>
     </div> : <div className="photo-finder">
@@ -456,9 +526,8 @@ export function FindPhoto({ contactId, mode, initial, person, emails, company, l
         : canDraw ? "No photo or logo found. Draw the logo with the AI agent, or choose a picture file." : "No photo or logo found. Choose a picture file."}</span>}
       {keepSearching}
       {error && <span className="photo-finder-error" role="alert">{error}</span>}
-      <button type="button" onClick={onClose}>{busy ? "Cancel" : "Close"}</button>
     </div>}
-    {shown && url && progress && <div className="photo-picker-progress">{progress}</div>}
+
     {notes.length > 0 && !busy && <div className="photo-picker-notes">{notes.map((note, index) => <span key={index}>{note}</span>)}</div>}
   </div>;
 }
