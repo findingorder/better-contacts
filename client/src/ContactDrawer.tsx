@@ -113,6 +113,8 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
   const avatarMenuWasOpen = useRef(false);
   // Whether the clipboard held an image when the avatar menu opened: Paste Image is enabled only then.
   const [clipboardImageReady, setClipboardImageReady] = useState(false);
+  // An image being opened to crop (Paste Image, Adjust Cropping), shown with a spinner until it is ready.
+  const [photoOpening, setPhotoOpening] = useState<{ key: string; message: string }>();
   const [photoSearch, setPhotoSearch] = useState<{ id: number; key: string; initial?: FoundPhoto; skip?: Partial<PhotoOrigin> }>();
   const [photoDelete, setPhotoDelete] = useState<{ key: string; busy: boolean; error?: string }>();
   const [photoFileInput, setPhotoFileInput] = useState<HTMLInputElement | null>(null);
@@ -229,6 +231,8 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
   async function adjustCropping() {
     if (!contact) return;
     setNotice(undefined);
+    setPhotoSearch(undefined);
+    setPhotoOpening({ key: photoKey, message: "Opening the image…" });
     try {
       const origin = await fetchPhotoOrigin(contact.id);
       const settings = origin.original ? origin.settings ?? {} : {};
@@ -244,6 +248,8 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
     } catch (error) {
       if (isUnauthorized(error)) onUnauthenticated();
       else setNotice({ id: contact.id, message: errorMessage(error, "Could not load the contact’s image. Try again.") });
+    } finally {
+      setPhotoOpening(undefined);
     }
   }
 
@@ -281,11 +287,15 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
     if (!contact) return;
     const id = contact.id;
     setNotice(undefined);
+    setPhotoSearch(undefined);
+    setPhotoOpening({ key: photoKey, message: "Pasting the image…" });
     try {
       const photo = await withSuggestedCrop({ image: await clipboardImage(), source: "file", page: "", foundFor: "a pasted image" });
       startPhotoSearch({ ...photo, crop: photo.crop ?? wholeImageCrop() });
     } catch (error) {
       setNotice({ id, message: errorMessage(error, "Could not use the image on the clipboard. Copy the image again and try again.") });
+    } finally {
+      setPhotoOpening(undefined);
     }
   }
 
@@ -361,6 +371,9 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
       <button type="button" className="contact-drawer-close" aria-label="Close contact details" onClick={closeDrawer}><X size={19} /></button>
     </div>
     {notice?.id === contact.id && <div className="contact-editor-save-status" role="alert">{notice.message}</div>}
+    {photoOpening?.key === photoKey && <div className="photo-picker" role="status">
+      <div className="photo-finder"><span className="photo-picker-looking"><span className="contacts-spinner" aria-hidden="true" />{photoOpening.message}</span></div>
+    </div>}
     {photoSearch?.key === photoKey && <FindPhoto key={photoSearch.id} contactId={contact.id} initial={photoSearch.initial} skip={photoSearch.skip} emails={emailAddresses}
       person={{ name: searchName, jobTitle: contact.jobTitle }} company={photoCompany} sources={photoSources} onSaved={() => onPhotoSaved(contact.id)}
       onClose={() => setPhotoSearch(undefined)} onUnauthenticated={onUnauthenticated} />}
