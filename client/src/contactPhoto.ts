@@ -622,7 +622,7 @@ export async function withSuggestedCrop(photo: FoundPhoto): Promise<FoundPhoto> 
  * the background and shapes the crop cuts through: centered on what is drawn, and as wide as its farthest pixel is from
  * that center, plus a hairline.
  */
-export async function fittedCrop(image: Blob, crop?: PhotoCrop): Promise<PhotoCrop | undefined> {
+export async function fittedCrop(image: Blob, crop?: PhotoCrop, padding = true): Promise<PhotoCrop | undefined> {
   const bitmap = await createImageBitmap(image);
   try {
     const pixels = drawnPixels(bitmap);
@@ -670,7 +670,8 @@ export async function fittedCrop(image: Blob, crop?: PhotoCrop): Promise<PhotoCr
     const centerY = (Math.min(...ys) + Math.max(...ys)) / 2;
     const half = 0.5 / (pixels.scale * stage);
     const radius = Math.max(...inside.map(([x, y]) => Math.hypot(x - centerX, y - centerY))) + half;
-    const size = Math.min(1, Math.max(0.02, radius * 2 * 1.03));
+    // With padding, a slight margin between the drawing and the circle; without, the circle touches it.
+    const size = Math.min(1, Math.max(0.02, radius * 2 * (padding ? 1.03 : 1)));
     const clamp = (value: number) => Math.min(1 - size, Math.max(0, value));
     return { x: clamp(centerX - size / 2), y: clamp(centerY - size / 2), size };
   } finally {

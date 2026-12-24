@@ -1,6 +1,6 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ImageUp, Search, Sparkles, X } from "lucide-react";
-import { colleagueLogo, colleaguesOf, drawLogos, findContactPhoto, lookUpLogo, lookUpLogos, lookUpPeople, lookUpWikipedia, openPhotoSource, photoOrigin, photoSourceNames, searchWeb, type FoundPhoto, type PhotoCompany, type PhotoOrigin, type PhotoSource } from "./api";
+import { colleagueLogo, colleaguesOf, drawLogos, findContactPhoto, lookUpLogo, lookUpLogos, lookUpPeople, lookUpWikipedia, openPhotoSource, photoOrigin, photoSourceNames, searchWeb, type FoundPhoto, type PhotoCompany, type PhotoCrop, type PhotoOrigin, type PhotoSource } from "./api";
 import { fittedCrop, previewImage, saveContactImage, shownImage, wholeImageCrop, withExtendedBackground, withSuggestedCrop, withTransparentBackground } from "./contactPhoto";
 import { PhotoCropper } from "./PhotoCropper";
 import { ContactsContext } from "./contactsContext";
@@ -54,30 +54,48 @@ function PhotoPreview({ photo, url, onCrop }: { photo: FoundPhoto; url: string; 
     alt="Image found for this contact" style={photo.background && !photo.transparent ? { background: photo.background } : undefined} />;
 }
 
-/** Fits the round avatar to what is drawn within the crop, leaving out the background. */
-function FitButton({ photo, disabled, onChange }: { photo: FoundPhoto; disabled?: boolean; onChange: (photo: FoundPhoto) => void }) {
+/**
+ * Fits the round avatar to what is drawn within the crop, leaving out the background: with Add Padding, a slight margin
+ * around the drawing; without, tight to it. Changing Add Padding right after a fit fits again.
+ */
+function FitChoice({ photo, disabled, onChange }: { photo: FoundPhoto; disabled?: boolean; onChange: (photo: FoundPhoto) => void }) {
   const [working, setWorking] = useState(false);
-  async function fit() {
+  const [padding, setPadding] = useState(true);
+  // The last fit: the crop it started from and the crop it made, so a change of padding can fit again from the start.
+  const [lastFit, setLastFit] = useState<{ from?: PhotoCrop; made: PhotoCrop }>();
+  async function fit(withPadding: boolean, from = photo.crop) {
     setWorking(true);
     try {
-      const crop = await fittedCrop(shownImage(photo), photo.crop);
-      if (crop) onChange({ ...photo, crop });
+      const crop = await fittedCrop(shownImage(photo), from, withPadding);
+      if (crop) { setLastFit({ from, made: crop }); onChange({ ...photo, crop }); }
     } catch {
       // Nothing to fit to; the crop stays as it was.
     } finally {
       setWorking(false);
     }
   }
-  return <button type="button" className="photo-finder-fit" disabled={disabled || working} onClick={() => void fit()}
-    title="Fit the avatar circle to the image, leaving out the background">Fit</button>;
+  const justFitted = lastFit !== undefined && photo.crop !== undefined && sameCrop(lastFit.made, photo.crop);
+  return <div className="photo-finder-fit-row">
+    <button type="button" className="photo-finder-fit" disabled={disabled || working} onClick={() => void fit(padding)}
+      title="Fit the avatar circle to the image, leaving out the background">Fit</button>
+    <label className="photo-finder-choice">
+      <input type="checkbox" checked={padding} disabled={disabled || working} onChange={(event) => {
+        setPadding(event.target.checked);
+        if (justFitted) void fit(event.target.checked, lastFit.from);
+      }} /> Add Padding
+    </label>
+  </div>;
 }
 
-/** The choices for how the image is saved: its background, and fitting the circle to it. */
+function sameCrop(a: PhotoCrop, b: PhotoCrop) {
+  return Math.abs(a.x - b.x) < 1e-9 && Math.abs(a.y - b.y) < 1e-9 && Math.abs(a.size - b.size) < 1e-9;
+}
+
 function PhotoTools({ photo, disabled, onChange }: { photo: FoundPhoto; disabled?: boolean; onChange: (photo: FoundPhoto) => void }) {
   return <div className="photo-finder-tools">
     <TransparentChoice photo={photo} disabled={disabled} onChange={onChange} />
     <ExtendChoice photo={photo} disabled={disabled} onChange={onChange} />
-    <FitButton photo={photo} disabled={disabled} onChange={onChange} />
+    <FitChoice photo={photo} disabled={disabled} onChange={onChange} />
   </div>;
 }
 

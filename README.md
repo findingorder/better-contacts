@@ -106,7 +106,7 @@ without an image, Better Contacts can look one up from its email addresses:
 Before looking a company logo up anywhere, the app reuses one already saved here on another contact at the same
 company (only an image saved as a company logo, never someone's own image). A wide logo with an icon beside its name is
 offered cropped to the icon, found by a gap or by color (like Southwest's heart); any image that is not square can be
-cropped by hand, fitted to its content with **Fit**, and saved with a **Transparent background**, taking out a plain
+cropped by hand, fitted to its content with **Fit** (with a slight margin while **Add Padding** is checked, or tight to it without), and saved with a **Transparent background**, taking out a plain
 background when it has none, or with **Extend background**, which fills empty space at the edges of the circle (and
 blank bars along the image's edges, like letterboxing) with a blurred, mirrored repeat of the image's own edges. When nothing is found, **Ask the AI to draw the logo** has the AI agent look the logo up on
 the web and draw two or three SVG versions to choose from; drawings with scripts, links or external files are refused.

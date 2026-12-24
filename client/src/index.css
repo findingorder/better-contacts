@@ -542,7 +542,8 @@ button { cursor: pointer; }
 .contact-drawer .photo-picker button:disabled { cursor: default; }
 .contact-drawer .photo-picker .photo-finder button:not(.photo-finder-link) { padding: 5px 10px; border: 1px solid var(--fo-border); border-radius: 4px; color: var(--fo-text-strong); background: var(--fo-editor); font: inherit; }
 .contact-drawer .photo-picker .photo-finder .photo-finder-use { border-color: var(--fo-accent); background: var(--fo-selection); }
-.photo-finder-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.photo-finder-tools { display: grid; justify-items: start; gap: 6px; }
+.photo-finder-fit-row { display: flex; align-items: center; gap: 12px; }
 .photo-finder-body { display: grid; min-width: 0; gap: 6px; }
 .photo-finder-origin { color: var(--fo-muted); overflow-wrap: anywhere; }
 .contact-drawer .photo-finder-link { padding: 0; border: 0; color: var(--fo-accent); background: transparent; font: inherit; text-decoration: underline; cursor: pointer; }
