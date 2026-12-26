@@ -553,7 +553,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
     return () => window.clearTimeout(timeout);
   }, [accentColor, activeView, cardFileDialog, fontSize, photoSources, settingsReady, sidebarWidth, tablePreferences]);
 
-  if (settingsLoading) return <div className={`contacts-startup ${mode}`} role="status">Loading contacts…</div>;
+  if (settingsLoading) return <div className={`contacts-startup ${mode}`} role="status" aria-label="Loading contacts"><span className="contacts-spinner" aria-hidden="true" /></div>;
 
   const isSettings = activeView === "settings";
   const panel: WorkbenchTab = {
@@ -623,7 +623,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
       style={isTableLinkedTheme(themeFamily.id) ? { "--fo-canvas": effectiveTheme.colors?.["activityBar.background"] } as CSSProperties : undefined}
       statusLeftAlignment="editor"
       statusLeft={[
-        { id: "contacts", content: loading ? "Loading contacts…" : `${contacts.length} contacts` },
+        { id: "contacts", content: loading ? <span className="contacts-status-spinner" role="status" aria-label="Loading contacts" /> : `${contacts.length} contacts` },
       ]}
     />
   );
@@ -1364,7 +1364,7 @@ function ContactsSession(props: Parameters<typeof ContactsApp>[0]) {
     </div>;
   }
 
-  return <AuthGate appName="Better Contacts" headline="People, organized." loadingLabel="Loading contacts" logo={logo} theme={theme}><ContactsApp {...props} /></AuthGate>;
+  return <AuthGate appName="Better Contacts" headline="People, organized." loadingLabel="" logo={logo} theme={theme}><ContactsApp {...props} /></AuthGate>;
 }
 
 function App() {

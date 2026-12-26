@@ -32,6 +32,11 @@ button { cursor: pointer; }
 }
 .contacts-startup { display: grid; width: 100%; height: 100%; place-items: center; color: #8f8f8f; background: #191a1b; font-size: calc(12px * var(--contacts-font-scale)); }
 .contacts-startup.light { color: #6f6f6f; background: #dfe2e5; }
+/* Starting up, before the workbench's colors are set: a spinner in the app's default accent. */
+.contacts-startup .contacts-spinner { --fo-muted: #8f8f8f; --fo-accent: #dfc269; }
+/* Checking the sign-in: the gate's loading label is left empty, and a spinner shown in its place. */
+.fo-auth-loading:empty { width: 44px; height: 44px; border: 4px solid #8f8f8f4d; border-top-color: #dfc269; border-radius: 50%; animation: contacts-spin 800ms linear infinite; }
+.contacts-status-spinner { display: inline-block; width: 11px; height: 11px; border: 2px solid color-mix(in srgb, currentColor 30%, transparent); border-top-color: currentColor; border-radius: 50%; animation: contacts-spin 800ms linear infinite; }
 
 .contacts-sidebar-list { padding: 0 6px 14px; }
 .contacts-side-section { margin: 18px 7px 6px; color: var(--fo-muted); font-family: "DM Mono", monospace; font-size: calc(10px * var(--contacts-font-scale)); letter-spacing: .4px; text-transform: uppercase; }
