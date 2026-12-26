@@ -7,11 +7,17 @@ import { openWebAddress } from "./api";
  * copy button, tables, and inline bold, italics, code, and links. Never set as HTML, so a reply cannot add markup or
  * scripts to the page. Links open in the browser, and only https ones.
  */
-export function Markdown({ text }: { text: string }) {
-  return <div className="markdown">{blocks(text)}</div>;
+export function Markdown({ text, renderBlock }: {
+  text: string;
+  /** Shows a fenced block of a kind the app knows, such as an image search; `undefined` shows it as code. */
+  renderBlock?: (language: string, code: string) => ReactNode | undefined;
+}) {
+  return <div className="markdown">{blocks(text, renderBlock)}</div>;
 }
 
-function blocks(text: string): ReactNode[] {
+type BlockRenderer = ((language: string, code: string) => ReactNode | undefined) | undefined;
+
+function blocks(text: string, renderBlock?: BlockRenderer): ReactNode[] {
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
   const out: ReactNode[] = [];
   let index = 0;
@@ -24,7 +30,8 @@ function blocks(text: string): ReactNode[] {
       index += 1;
       while (index < lines.length && !lines[index].trim().startsWith(fence[1])) code.push(lines[index++]);
       index += 1;
-      out.push(<CodeBlock key={key()} language={fence[2]} code={code.join("\n")} />);
+      const custom = renderBlock?.(fence[2], code.join("\n"));
+      out.push(custom !== undefined ? <div key={key()}>{custom}</div> : <CodeBlock key={key()} language={fence[2]} code={code.join("\n")} />);
       continue;
     }
     if (!line.trim()) { index += 1; continue; }
@@ -40,7 +47,7 @@ function blocks(text: string): ReactNode[] {
     if (/^\s*>/.test(line)) {
       const quoted: string[] = [];
       while (index < lines.length && /^\s*>/.test(lines[index])) quoted.push(lines[index++].replace(/^\s*>\s?/, ""));
-      out.push(<blockquote key={key()}>{blocks(quoted.join("\n"))}</blockquote>);
+      out.push(<blockquote key={key()}>{blocks(quoted.join("\n"), renderBlock)}</blockquote>);
       continue;
     }
     if (isTableRow(line) && index + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[index + 1])) {

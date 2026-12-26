@@ -656,3 +656,13 @@ button { cursor: pointer; }
 .markdown table { border-collapse: collapse; font-size: 0.92em; }
 .markdown th, .markdown td { padding: 4px 8px; border: 1px solid var(--fo-border); text-align: left; }
 .markdown th { color: var(--fo-text-strong); background: var(--fo-hover); }
+/* An image search the AI agent offers: open it in the browser, then paste the image copied there. */
+.ask-image-search { display: grid; gap: 7px; margin: 2px 0 10px; padding: 9px 10px; border: 1px solid var(--fo-border); border-radius: 8px; background: var(--fo-editor); }
+.ask-image-search-title { display: flex; align-items: center; gap: 6px; color: var(--fo-text-strong); }
+.ask-image-search-title svg { flex: 0 0 auto; color: var(--fo-accent); }
+.ask-image-search-title q { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-image-search-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.ask-image-search-actions button { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border: 1px solid var(--fo-border); border-radius: 5px; color: var(--fo-text); background: var(--fo-sidebar); font-size: 0.92em; }
+.ask-image-search-actions button:not(:disabled):hover { border-color: var(--fo-muted); color: var(--fo-text-strong); }
+.ask-image-search-actions .ask-image-search-paste:not(:disabled) { border-color: var(--fo-accent); color: var(--fo-text-strong); }
+.ask-image-search-hint { color: var(--fo-muted); font-size: 0.85em; line-height: 1.4; }

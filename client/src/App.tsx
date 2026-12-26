@@ -169,6 +169,8 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
   // The Ask panel: whether it is open, whether it has been opened (it is kept once it has), and the AI agent it asks.
   const [askOpen, setAskOpen] = useState(false);
   const [askStarted, setAskStarted] = useState(false);
+  // Paste Image from an image search in the Ask panel, passed to the contact details panel to crop and save.
+  const [pasteImageRequest, setPasteImageRequest] = useState<{ contactId: string; count: number }>();
   const [agent, setAgent] = useState<{ name: string; configured: boolean }>({ name: "AI Agent", configured: false });
   const lastContactView = useRef<View>("list");
   const logoRef = useRef<SVGSVGElement>(null);
@@ -629,7 +631,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
       {cardPickerOpen && <FilePicker onClose={() => setCardPickerOpen(false)}
         onPick={(file) => { setCardPickerOpen(false); openNewContactFromCard(file); }}
         onSystemDialog={() => { setCardPickerOpen(false); cardInputRef.current?.click(); }} />}
-      <ContactsContext.Provider value={contacts}><ContactDrawer contact={isSettings ? undefined : creatingContact ? newContact : selectedContact} cardImport={creatingContact ? cardImport : undefined} avatarColor={selectedContact && avatarColors.get(selectedContact.id)} onUnauthenticated={markUnauthenticated}
+      <ContactsContext.Provider value={contacts}><ContactDrawer contact={isSettings ? undefined : creatingContact ? newContact : selectedContact} cardImport={creatingContact ? cardImport : undefined} avatarColor={selectedContact && avatarColors.get(selectedContact.id)} pasteImageRequest={pasteImageRequest} onUnauthenticated={markUnauthenticated}
         onClose={closeDrawer} onCreated={showAddedContact} onCardScanChange={changeCardScan}
         photoSources={photoSources} onPhotoSaved={(id) => setContacts((current) => current.map((contact) => contact.id === id ? { ...contact, photoVersion: Date.now() } : contact))} onDuplicate={(contact) => void duplicate(contact)} onDelete={requestDelete}
         onFavoriteSaved={(id, favorite) => setContacts((current) => current.map((contact) => contact.id === id ? { ...contact, favorite } : contact))}
@@ -638,7 +640,8 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
     {/* Beside the contacts, so the contact details panel stays open to its left. Kept when closed, with its chat. */}
     {askStarted && <AskPanel agentName={agent.name} configured={agent.configured} hidden={!askOpen}
       contact={isSettings || creatingContact ? undefined : selectedContact ?? undefined}
-      onClose={() => setAskOpen(false)} onOpenSettings={openAiSettings} />}
+      onClose={() => setAskOpen(false)} onOpenSettings={openAiSettings}
+      onPasteImage={() => { if (selectedContact) setPasteImageRequest((current) => ({ contactId: selectedContact.id, count: (current?.count ?? 0) + 1 })); }} />}
     </div>,
   };
 

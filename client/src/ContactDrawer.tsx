@@ -80,8 +80,10 @@ function errorMessage(error: unknown, fallback: string) {
   return error instanceof Error && error.message !== "Failed to fetch" ? error.message : fallback;
 }
 
-export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, onClose, onSaved, onCreated, onFavoriteSaved, onCardScanChange, onPhotoSaved, onDuplicate, onDelete, onUnauthenticated }: {
+export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, pasteImageRequest, onClose, onSaved, onCreated, onFavoriteSaved, onCardScanChange, onPhotoSaved, onDuplicate, onDelete, onUnauthenticated }: {
   contact?: Contact;
+  /** Raised to paste the clipboard's image onto the contact, as Paste Image does: from an image search in Ask Claude. */
+  pasteImageRequest?: { contactId: string; count: number };
   /** With a new contact: the scanned card to fill it in from. */
   cardImport?: CardImport;
   avatarColor?: AvatarColor;
@@ -198,6 +200,16 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
       .catch(() => undefined);
     return () => controller.abort();
   }, [contact, photoShown, shownPhotoKey]);
+
+  // Paste Image asked for from elsewhere (an image search in Ask Claude), for the contact open here.
+  const handledPaste = useRef(pasteImageRequest?.count ?? 0);
+  useEffect(() => {
+    if (!pasteImageRequest || pasteImageRequest.count === handledPaste.current) return;
+    handledPaste.current = pasteImageRequest.count;
+    if (contact?.id === pasteImageRequest.contactId) void pasteImage();
+    // Runs for each new request only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pasteImageRequest]);
 
   if (!contact) return null;
 

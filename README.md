@@ -86,6 +86,13 @@ it, so the conversation records which contact each question was about. The chat 
 **New chat** starts over. Replies stream from `POST /api/llm/chat/stream` (`src-tauri/src/llm.rs`) as
 newline-delimited JSON. Each question is billed to the user's AI account.
 
+Asked for an image for a contact, the AI agent offers an image search in place of Find Image: it writes a fenced
+`image-search` block (`{"query": "…", "kind": "person" | "logo"}`), which the panel shows as a card with **Bing
+Images** and **Google Images** buttons that open the search in the browser, and **Paste Image to …**, enabled once an
+image is on the clipboard. The user right-clicks the image they want, chooses Copy Image, and pastes it: it opens in the
+same cropping panel as Paste Image and Choose Image File, to crop and save to the open contact. The agent searches for
+the person's face first, and offers the company's logo only when asked or when no photo is likely.
+
 ## Business card scans
 
 The contact drawer's **Business card** section holds scans of a contact's card. Outlook contacts have nowhere to keep them, so each scan is saved as a file in the user's OneDrive app folder (`Apps/Better Contacts/Card scans`). Accounts without OneDrive keep them instead as attachments on messages in a **Better Contacts card scans** mail folder, one message per scan. An open extension on the contact (`com.bettercontacts.cardScans`) lists its scans and where each one is. The client shrinks each image to at most 2400 pixels and re-encodes it as a JPEG, which also removes camera metadata such as location. Deleting a contact deletes its scans; duplicating one does not copy them.
