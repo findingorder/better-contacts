@@ -13,6 +13,7 @@ import { AccountSettings } from "./AccountSettings";
 import { AiSettings } from "./AiSettings";
 import { CardSettings } from "./CardSettings";
 import { PhotoSettings } from "./PhotoSettings";
+import { findImageEnabled } from "./features";
 import { ContactDrawer } from "./ContactDrawer";
 import { ContactsContext } from "./contactsContext";
 import { FilePicker } from "./FilePicker";
@@ -760,7 +761,7 @@ function SettingsNavigation({ page, onPageChange, onClose }: { page: SettingsPag
     aria-label="Close settings" onClick={onClose}><X size={16} aria-hidden="true" /></button>}><nav className="settings-navigation" aria-label="Settings groups">
     <button className="settings-navigation-link" type="button" aria-current={page === "appearance" ? "page" : undefined} onClick={() => onPageChange("appearance")}>Appearance</button>
     <button className="settings-navigation-link" type="button" aria-current={page === "cards" ? "page" : undefined} onClick={() => onPageChange("cards")}>Business cards</button>
-    <button className="settings-navigation-link" type="button" aria-current={page === "photos" ? "page" : undefined} onClick={() => onPageChange("photos")}>Contact images</button>
+    {findImageEnabled && <button className="settings-navigation-link" type="button" aria-current={page === "photos" ? "page" : undefined} onClick={() => onPageChange("photos")}>Contact images</button>}
     <button className="settings-navigation-link" type="button" aria-current={page === "ai" ? "page" : undefined} onClick={() => onPageChange("ai")}>AI agent</button>
     <button className="settings-navigation-link" type="button" aria-current={page === "account" ? "page" : undefined} onClick={() => onPageChange("account")}>Account</button>
   </nav></Sidebar>;

@@ -8,6 +8,7 @@ import { avatarInitial } from "./avatarInitial";
 import { cropOnThisStage, earlierStageMargin, initialPhoto, saveContactImage, stageMargin, wholeImageCrop, withExtendedBackground, withSuggestedCrop, withTransparentBackground } from "./contactPhoto";
 import { ConfirmDialog, ContextMenu, type ContextMenuItem } from "./ContactMenus";
 import { FindPhoto, NewContactPhoto } from "./PhotoFinder";
+import { findImageEnabled } from "./features";
 import { emptyDetails, newContactId, type CardImport } from "./newContact";
 import { cardPages } from "./scanImages";
 
@@ -212,7 +213,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
   const shownOrigin = hasPhoto && origin?.key === photoKey ? origin.origin : {};
   // The name to search for: first and last name when both are known, since a display name may be "Last, First".
   const searchName = [contact.givenName?.trim(), contact.surname?.trim()].filter(Boolean).join(" ") || contact.displayName?.trim() || "";
-  const canFindPhoto = canLookUpPhoto(emailAddresses, photoSources, photoCompany, searchName);
+  const canFindPhoto = findImageEnabled && canLookUpPhoto(emailAddresses, photoSources, photoCompany, searchName);
   const drawerTitle = isNew ? "New contact" : personName || contact.companyName?.trim() || "Unnamed contact";
   const favorite = pendingFavorite?.id === contact.id ? pendingFavorite.favorite : contact.favorite === true;
   // Each card import gets its own form and draft, so a second card never mixes with the first.
@@ -488,7 +489,7 @@ function ContactEditor({ contact, cardImport, changes, saving, canSave, favorite
     <fieldset className="contact-editor-body" disabled={saving || card.busy} tabIndex={-1} ref={fieldsRef}>
       <legend className="contact-editor-legend">Contact details</legend>
       {card.state && <ImportedCard state={card.state} onRemove={card.removePage} />}
-      {isNew && photoSources.length > 0 && <NewContactPhoto emails={emails.map((email) => email.address ?? "")}
+      {findImageEnabled && isNew && photoSources.length > 0 && <NewContactPhoto emails={emails.map((email) => email.address ?? "")}
         person={[values.givenName?.trim(), values.surname?.trim()].filter(Boolean).join(" ") || values.displayName?.trim() || ""}
         company={{ name: values.companyName, website: values.businessHomePage }} sources={photoSources} onChange={setNewPhoto} />}
       {!isNew && <CardScans contactId={contact.id} contactName={details.displayName?.trim() || "this contact"} hasScans={Boolean(contact.cardScanId)} onScansChange={onCardScansChange}

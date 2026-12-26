@@ -111,6 +111,9 @@ background when it has none, or with **Extend background**, which fills empty sp
 blank bars along the image's edges, like letterboxing) with a blurred, mirrored repeat of the image's own edges. When nothing is found, **Ask the AI to draw the logo** has the AI agent look the logo up on
 the web and draw two or three SVG versions to choose from; drawings with scripts, links or external files are refused.
 
+**Find Image is turned off for now** (`findImageEnabled` in `client/src/features.ts`); its code is kept, and what
+follows describes it when on. Choose Image File, Paste Image, Adjust Cropping and Delete Avatar Image still work.
+
 An image of the person's face always comes first; the company logo is only the fallback. **Find Image** looks in one
 place at a time, quickest first: Gravatar and GitHub, Wikipedia, then the web with the AI agent; then, only if no face
 was found, a coworker's saved logo, the company's website (every large icon it has, the picture its home page gives
