@@ -158,6 +158,7 @@ pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::i
         .route("/api/llm", get(llm::load).put(llm::save))
         .route("/api/llm/models", get(llm::models))
         .route("/api/llm/chat", post(llm::chat))
+        .route("/api/llm/chat/stream", post(llm::chat_stream).layer(DefaultBodyLimit::max(llm::MAX_CHAT_REQUEST_BYTES)))
         .route(
             "/api/llm/read-card",
             post(card_reader::read_card).layer(DefaultBodyLimit::max(card_reader::MAX_REQUEST_BYTES)),

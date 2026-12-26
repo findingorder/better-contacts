@@ -1,16 +1,17 @@
 import { createContext, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type Ref, type RefObject } from "react";
-import { Check, ChevronDown, Contact as ContactIcon, Copy, EllipsisVertical, Funnel, LayoutGrid, Link2, List, Palette, Plus, RotateCcw, IdCard, Search, Settings, SquarePen, Star, Sun, Moon, Trash2, UserRound, X } from "lucide-react";
+import { Check, ChevronDown, Contact as ContactIcon, Copy, EllipsisVertical, Funnel, LayoutGrid, Link2, List, Palette, Plus, RotateCcw, IdCard, Search, Settings, Sparkles, SquarePen, Star, Sun, Moon, Trash2, UserRound, X } from "lucide-react";
 import { AllCommunityModule, ModuleRegistry, type ColDef, type GridApi } from "ag-grid-community";
 import { AgGridReact, type CustomCellRendererProps } from "ag-grid-react";
 import { Sidebar, StandardLayout, resolveTheme, themeForMode, useThemeFamilyPreference, useThemePreference, type ThemeFamily, type ThemeMode, type WorkbenchTab } from "@finding-order/standard-layout";
 import { AuthGate, AuthProvider, useAuth } from "@finding-order/standard-layout/auth/client";
 import "@finding-order/standard-layout/style.css";
-import { cardScanThumbnailUrl, type PhotoSource, type UserSettings, deleteContact, duplicateContact, fetchAppInfo, fetchContacts, fetchFilePickerUpload, fetchSettings, filePickerWindowUrl, openLocalFile, reportFilePicker, saveSettings, startFilePickerWindow, waitForFilePicker, updateContactFavorite, type CardFileDialog, type Contact, type ContactDetails } from "./api";
+import { cardScanThumbnailUrl, type PhotoSource, type UserSettings, deleteContact, duplicateContact, fetchAppInfo, fetchContacts, fetchFilePickerUpload, fetchLanguageModelSettings, fetchSettings, filePickerWindowUrl, openLocalFile, reportFilePicker, saveSettings, startFilePickerWindow, waitForFilePicker, updateContactFavorite, type CardFileDialog, type Contact, type ContactDetails } from "./api";
 import { assignAvatarColors, createAvatarPalette, requestAvatarPalette, type AvatarColor } from "./avatarPalette";
 import { cardRowGap, updateCardSnapPadding, useCardDrawerLayout } from "./cardDrawerLayout";
 import { ContactAvatar } from "./ContactAvatar";
 import { AccountSettings } from "./AccountSettings";
 import { AiSettings } from "./AiSettings";
+import { AskPanel } from "./AskPanel";
 import { CardSettings } from "./CardSettings";
 import { PhotoSettings } from "./PhotoSettings";
 import { findImageEnabled } from "./features";
@@ -165,6 +166,10 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
   const [loading, setLoading] = useState(false);
   const [activeView, setActiveView] = useState<View | "settings">("list");
   const [settingsPage, setSettingsPage] = useState<SettingsPage>("appearance");
+  // The Ask panel: whether it is open, whether it has been opened (it is kept once it has), and the AI agent it asks.
+  const [askOpen, setAskOpen] = useState(false);
+  const [askStarted, setAskStarted] = useState(false);
+  const [agent, setAgent] = useState<{ name: string; configured: boolean }>({ name: "AI Agent", configured: false });
   const lastContactView = useRef<View>("list");
   const logoRef = useRef<SVGSVGElement>(null);
   const contactViewRef = useRef<ContactViewHandle>(null);
@@ -474,6 +479,29 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
   }
 
   /** The Settings button opens settings, and from settings goes back to the view that was open before. */
+  /** Ask Claude: opens or closes the chat panel. */
+  function toggleAsk() {
+    setAskStarted(true);
+    setAskOpen((open) => !open);
+  }
+
+  function openAiSettings() {
+    setSettingsPage("ai");
+    if (activeView !== "settings") selectActivity("settings");
+  }
+
+  useEffect(() => {
+    if (activeView === "settings") return;
+    // Asked again on leaving Settings, where the AI agent may have been changed.
+    let current = true;
+    void fetchLanguageModelSettings().then((settings) => {
+      if (!current) return;
+      const provider = settings.provider;
+      setAgent(provider ? { name: provider === "anthropic" ? "Claude" : "ChatGPT", configured: settings[provider].configured } : { name: "AI Agent", configured: false });
+    }).catch(() => undefined);
+    return () => { current = false; };
+  }, [activeView]);
+
   function toggleSettings() {
     selectActivity(activeView === "settings" ? lastContactView.current : "settings");
   }
@@ -560,7 +588,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
   const panel: WorkbenchTab = {
     id: activeView,
     label: isSettings ? "Settings" : activeView === "list" ? "List view" : "Cards view",
-    content: <div className="contacts-workspace">
+    content: <div className="contacts-editor-row"><div className="contacts-workspace">
       {isSettings
         ? <div className="settings-layout">
           {/* In the page rather than the layout's side panel, so it sits below the toolbar like the contacts do. */}
@@ -606,6 +634,11 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
         photoSources={photoSources} onPhotoSaved={(id) => setContacts((current) => current.map((contact) => contact.id === id ? { ...contact, photoVersion: Date.now() } : contact))} onDuplicate={(contact) => void duplicate(contact)} onDelete={requestDelete}
         onFavoriteSaved={(id, favorite) => setContacts((current) => current.map((contact) => contact.id === id ? { ...contact, favorite } : contact))}
         onSaved={(updated) => setContacts((current) => current.map((contact) => contact.id === updated.id ? { ...contact, ...updated } : contact))} /></ContactsContext.Provider>
+    </div>
+    {/* Beside the contacts, so the contact details panel stays open to its left. Kept when closed, with its chat. */}
+    {askStarted && <AskPanel agentName={agent.name} configured={agent.configured} hidden={!askOpen}
+      contact={isSettings || creatingContact ? undefined : selectedContact ?? undefined}
+      onClose={() => setAskOpen(false)} onOpenSettings={openAiSettings} />}
     </div>,
   };
 
@@ -618,7 +651,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
       leftSidebarWidth={sidebarWidth} onLeftSidebarWidthChange={setSidebarWidth}
       tabs={[panel]} activeTabId={activeView} onTabChange={selectActivity}
       editorToolbar={<ContactsToolbar activeView={activeView} onViewChange={selectActivity} selectedRowColor={contactTablePalette.selectedBackground} search={search} onNewContact={openNewContact}
-        onNewContactFromCard={chooseCardFile} onOpenSettings={toggleSettings}
+        onNewContactFromCard={chooseCardFile} onOpenSettings={toggleSettings} agentName={agent.name} askOpen={askOpen} onToggleAsk={toggleAsk}
         onSearchChange={changeSearch} favoritesOnly={favoritesOnly} onToggleFavorites={toggleFavorites} />}
       accentColor={accentColor} theme={effectiveTheme} minSidebarWidth={180} maxSidebarWidth={440}
       style={isTableLinkedTheme(themeFamily.id) ? { "--fo-canvas": effectiveTheme.colors?.["activityBar.background"] } as CSSProperties : undefined}
@@ -630,8 +663,11 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
   );
 }
 
-function ContactsToolbar({ activeView, onViewChange, selectedRowColor, search, onNewContact, onNewContactFromCard, onOpenSettings, onSearchChange, favoritesOnly, onToggleFavorites }: {
+function ContactsToolbar({ activeView, onViewChange, selectedRowColor, search, onNewContact, onNewContactFromCard, onOpenSettings, agentName, askOpen, onToggleAsk, onSearchChange, favoritesOnly, onToggleFavorites }: {
   activeView: View | "settings";
+  agentName: string;
+  askOpen: boolean;
+  onToggleAsk: () => void;
   onViewChange: (view: View) => void;
   selectedRowColor: string;
   onOpenSettings: () => void;
@@ -663,6 +699,8 @@ function ContactsToolbar({ activeView, onViewChange, selectedRowColor, search, o
       <span className="contacts-favorites-icon" aria-hidden="true"><Funnel size={17} /><Star size={13} className="contacts-favorites-star" /></span><span className="toolbar-label">Favorites</span>
     </button>
     </>}
+    <button className="contacts-icon-button contacts-labeled-button contacts-ask-button toolbar-collapse-3" type="button" title={askOpen ? `Close the chat with ${agentName}` : `Chat with ${agentName}`}
+      aria-label={`Ask ${agentName}`} aria-pressed={askOpen} onClick={onToggleAsk}><Sparkles size={17} aria-hidden="true" /><span className="toolbar-label">Ask {agentName}</span></button>
     <button className="contacts-icon-button contacts-settings-button" type="button" title={activeView === "settings" ? "Close settings" : "Settings"} aria-label="Settings"
       aria-pressed={activeView === "settings"} onClick={onOpenSettings}>
       <Settings size={17} aria-hidden="true" />

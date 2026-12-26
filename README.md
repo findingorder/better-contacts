@@ -72,6 +72,20 @@ Keys are saved in `language-model.json` in the app's data folder, readable by th
 
 Claude requests use the Messages API with `claude-opus-5-5` by default, and turn on Anthropic's server-side refusal fallback for models that support it. ChatGPT requests use the Chat Completions API with the model the user picks.
 
+## Ask Claude
+
+**Ask Claude** (or **Ask ChatGPT**, after the AI agent chosen in Settings → AI agent) on the toolbar, beside the gear,
+opens a chat panel on the right of the window. The contact details panel moves to its left and stays open. The chat
+works like Claude in VS Code: replies appear as they are written, in Markdown, with a copy button on each reply and
+code block; Enter sends, Shift+Enter starts a new line, and Escape or the stop button stops a reply. Images can be
+attached with the image button, pasted, or dropped on the panel (up to 20 a chat, shrunk to at most 1568 pixels).
+
+The contact open in the app goes with each question, shown as a chip under the message box that turns it off. Its
+details (only the fields filled in, notes included) are sent once per contact, ahead of the first question asked with
+it, so the conversation records which contact each question was about. The chat is kept while the panel is closed;
+**New chat** starts over. Replies stream from `POST /api/llm/chat/stream` (`src-tauri/src/llm.rs`) as
+newline-delimited JSON. Each question is billed to the user's AI account.
+
 ## Business card scans
 
 The contact drawer's **Business card** section holds scans of a contact's card. Outlook contacts have nowhere to keep them, so each scan is saved as a file in the user's OneDrive app folder (`Apps/Better Contacts/Card scans`). Accounts without OneDrive keep them instead as attachments on messages in a **Better Contacts card scans** mail folder, one message per scan. An open extension on the contact (`com.bettercontacts.cardScans`) lists its scans and where each one is. The client shrinks each image to at most 2400 pixels and re-encodes it as a JPEG, which also removes camera metadata such as location. Deleting a contact deletes its scans; duplicating one does not copy them.

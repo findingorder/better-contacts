@@ -626,6 +626,8 @@ export interface LanguageModelOption {
 export interface ChatTurn {
   role: "user" | "assistant";
   content: string;
+  /** Images attached to a user message: JPEG, PNG, or WebP, base64-encoded. */
+  images?: { media_type: string; data: string }[];
 }
 
 export interface ChatReply {
@@ -671,6 +673,44 @@ export async function chatWithLanguageModel(messages: ChatTurn[], system?: strin
   return languageModelResponse(response, "The AI agent did not answer.");
 }
 
+/**
+ * Sends the conversation so far and receives the reply as it is written: `onText` gets each piece. Resolves when the
+ * reply is complete, with whether it was cut short by the length limit.
+ */
+export async function streamChat(messages: ChatTurn[], system: string, signal: AbortSignal, onText: (text: string) => void): Promise<{ truncated: boolean }> {
+  const response = await fetch("/api/llm/chat/stream", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ system, messages }),
+    signal,
+  });
+  if (!response.ok || !response.body) {
+    const body = await response.json().catch(() => undefined) as { error?: string } | undefined;
+    throw new Error(body?.error || "The AI agent did not answer.");
+  }
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let pending = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    pending += value;
+    let end: number;
+    while ((end = pending.indexOf("\n")) >= 0) {
+      const line = pending.slice(0, end).trim();
+      pending = pending.slice(end + 1);
+      if (!line) continue;
+      const event = JSON.parse(line) as { text?: string; done?: boolean; truncated?: boolean; error?: string };
+      if (event.error) throw new Error(event.error);
+      if (event.text) onText(event.text);
+      if (event.done) return { truncated: event.truncated === true };
+    }
+  }
+  throw new Error("The AI agent stopped answering before it finished.");
+}
+
+/** Opens a web address: in the default browser from the desktop app, in a new tab in a browser. */
+export const openWebAddress = openPhotoSource;
+
 export interface BusinessCardReading {
   /** False when the model saw no business card in the images. */
   isBusinessCard: boolean;
@@ -678,7 +718,7 @@ export interface BusinessCardReading {
   contact: ContactChanges;
 }
 
-async function base64(blob: Blob): Promise<string> {
+export async function base64(blob: Blob): Promise<string> {
   const url = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result as string);
