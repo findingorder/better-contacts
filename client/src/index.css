@@ -520,6 +520,9 @@ button { cursor: pointer; }
 .card-settings-choices label > span { display: grid; gap: 2px; }
 .card-settings-choices strong { color: var(--fo-text-strong); font-weight: 600; }
 .card-settings-choices label > span > span { color: var(--fo-muted); font-size: calc(12px * var(--contacts-font-scale)); }
+.phone-settings-formats { display: grid; justify-items: start; gap: 14px; }
+.phone-settings-formats label { display: grid; gap: 7px; width: min(280px, 100%); color: var(--fo-text); font-size: calc(12px * var(--contacts-font-scale)); font-weight: 600; }
+.phone-settings-formats select { padding: 7px 8px; border: 1px solid var(--fo-border); border-radius: 4px; color: var(--fo-text); background: var(--fo-editor); font-size: calc(12px * var(--contacts-font-scale)); }
 .card-settings-note { max-width: 520px; margin: 14px 0 0; color: var(--fo-muted); font-size: calc(12px * var(--contacts-font-scale)); line-height: 1.45; }
 
 /* The file picker in a window of its own fills the window. */

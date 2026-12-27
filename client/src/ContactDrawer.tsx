@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ClipboardPaste, Copy, Crop, ExternalLink, Globe, ImageUp, Pencil, Plus, Sparkles, Star, Trash2, UserRoundSearch, X } from "lucide-react";
 import { addCardScan, canLookUpPhoto, clipboardHasImage, clipboardImage, createContact, deleteContactPhoto, fetchContactImage, fetchContactOriginal, fetchPhotoOrigin, type FoundPhoto, type PhotoOrigin, type PhotoSource, applyLinkedInPicture, fetchContact, fetchWebsiteIcon, openWebAddress, readBusinessCard, refreshWebsiteIcon, websiteIconImage, updateContact, updateContactFavorite, type Contact, type CardScan, type ContactAddress, type ContactChanges, type ContactDetails, type ContactEmailAddress } from "./api";
 import type { AvatarColor } from "./avatarPalette";
@@ -10,6 +10,8 @@ import { ConfirmDialog, ContextMenu, type ContextMenuItem } from "./ContactMenus
 import { FindPhoto, NewContactPhoto } from "./PhotoFinder";
 import { findAvatarImageQuestion } from "./askPrompts";
 import { findImageEnabled } from "./features";
+import { PhoneFormatsContext } from "./contactsContext";
+import { formatPhone } from "./phoneNumbers";
 import { emptyDetails, newContactId, type CardImport } from "./newContact";
 import { cardPages } from "./scanImages";
 
@@ -727,6 +729,7 @@ function ContactEditor({ contact, onDetails, websiteIconUrl, editing, onStopEdit
 
 /** A contact's details to read: only the fields filled in, grouped as in the form. */
 function ContactView({ details, favoriteButton, websiteIconUrl }: { details: ContactDetails; favoriteButton: ReactNode; websiteIconUrl?: string }) {
+  const phoneFormats = useContext(PhoneFormatsContext);
   type Row = [label: string, value: ReactNode];
   const text = (value?: string | null) => value?.trim() || undefined;
   const filled = (rows: Array<[string, ReactNode | undefined]>) => rows.filter((row): row is Row => row[1] !== undefined && row[1] !== "");
@@ -745,9 +748,9 @@ function ContactView({ details, favoriteButton, websiteIconUrl }: { details: Con
       .map(([key, label]): [string, string | undefined] => [label, emailText(details[key])]),
   ].filter((row): row is [string, string] => row[1] !== undefined);
   const phones = filled([
-    ["Mobile phone", text(details.mobilePhone)],
-    ...lines(details.businessPhones).map((phone): [string, string] => ["Work phone", phone]),
-    ...lines(details.homePhones).map((phone): [string, string] => ["Home phone", phone]),
+    ["Mobile phone", formatPhone(text(details.mobilePhone) ?? "", phoneFormats) || undefined],
+    ...lines(details.businessPhones).map((phone): [string, string] => ["Work phone", formatPhone(phone, phoneFormats)]),
+    ...lines(details.homePhones).map((phone): [string, string] => ["Home phone", formatPhone(phone, phoneFormats)]),
     ...lines(details.imAddresses).map((address): [string, string] => ["Instant messaging", address]),
   ]);
   const website = text(details.businessHomePage);

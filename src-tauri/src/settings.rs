@@ -57,6 +57,9 @@ fn settings_from(candidate: &Value) -> Value {
         "tableTemperature": temperature,
         // How New Contact from Card chooses a file: the app's own picker with thumbnails, or the system dialog.
         "cardFileDialog": choice("cardFileDialog", &["app", "system"], "app"),
+        // How phone numbers are shown (client/src/phoneNumbers.ts); "stored" leaves them as Outlook has them.
+        "phoneFormatUs": choice("phoneFormatUs", &["stored", "parentheses", "dashes", "dots", "spaces", "plusDashes", "plusSpaces"], "stored"),
+        "phoneFormatInternational": choice("phoneFormatInternational", &["stored", "spaces", "dashes", "dots", "compact"], "stored"),
         // Where an image is looked up for a contact without one.
         "photoLookupGravatar": flag("photoLookupGravatar", true),
         "photoLookupGitHub": flag("photoLookupGitHub", true),
@@ -115,6 +118,13 @@ mod tests {
         assert_eq!(settings_from(&json!({ "tableFontSize": 15 }))["fontSize"], 15);
         assert_eq!(settings_from(&json!({ "tableFontSize": 15, "fontSize": 11 }))["fontSize"], 11);
         assert_eq!(settings_from(&json!({ "fontSize": 40 }))["fontSize"], 20);
+    }
+
+    #[test]
+    fn phone_formats_default_to_the_stored_number() {
+        assert_eq!(defaults()["phoneFormatUs"], "stored");
+        assert_eq!(settings_from(&json!({ "phoneFormatUs": "dots" }))["phoneFormatUs"], "dots");
+        assert_eq!(settings_from(&json!({ "phoneFormatInternational": "parentheses" }))["phoneFormatInternational"], "stored");
     }
 
     #[test]

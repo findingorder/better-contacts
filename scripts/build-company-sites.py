@@ -3,7 +3,7 @@
 traded on a stock exchange, by name. That covers the NYSE and Nasdaq (more than the Russell 3000) and the main
 exchanges elsewhere.
 
-The app uses it to find a company's logo from just its name, before asking the AI model, and for companies whose own
+The app uses it to find a company's logo from just its name, before asking the AI agent, and for companies whose own
 website blocks automated requests. Only the logo's file name on Wikimedia Commons is stored; the app fetches the image
 when it needs one, so no logo artwork is shipped with the app. Wikidata is CC0 (public
 domain), so the data can be shipped with the app. Run it again from time to time to pick up new listings:

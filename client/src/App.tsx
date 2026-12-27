@@ -15,8 +15,11 @@ import { AskPanel } from "./AskPanel";
 import { CardSettings } from "./CardSettings";
 import { PhotoSettings } from "./PhotoSettings";
 import { findImageEnabled } from "./features";
+import { matchesContactSearch } from "./contactSearch";
+import { PhoneSettings } from "./PhoneSettings";
+import { defaultPhoneFormats, formatPhone, internationalPhoneFormats, usPhoneFormats, type PhoneFormats } from "./phoneNumbers";
 import { ContactDrawer } from "./ContactDrawer";
-import { ContactsContext } from "./contactsContext";
+import { ContactsContext, PhoneFormatsContext } from "./contactsContext";
 import { FilePicker } from "./FilePicker";
 import { newContact, type CardImport } from "./newContact";
 import { ConfirmDialog, ContextMenu, type ContextMenuItem } from "./ContactMenus";
@@ -26,7 +29,7 @@ import { blendHex, defaultTablePreferences, resolveTablePalette, resolveTableThe
 ModuleRegistry.registerModules([AllCommunityModule]);
 
 type View = "list" | "cards";
-type SettingsPage = "appearance" | "cards" | "photos" | "ai" | "account";
+type SettingsPage = "appearance" | "cards" | "phones" | "photos" | "ai" | "account";
 type ContactIndexField = "firstName" | "lastName" | "company";
 type IndexedCard = { contact: Contact; letter: string };
 type ContactScrollAnchor = { firstContactId: string; visibleSelectedId?: string };
@@ -77,16 +80,7 @@ function contactAddressLines(contact: Contact): string[] {
     .filter(Boolean).join(" ");
   return [...(address.street ?? "").split(/\r?\n/), cityLine, address.countryOrRegion ?? ""].map((line) => line.trim()).filter(Boolean);
 }
-function contactPhone(contact: Contact) { return displayValue([contact.mobilePhone, ...contact.businessPhones, ...contact.homePhones].find((phone) => phone?.trim())); }
-function matchesContactSearch(contact: Contact, query: string) {
-  const fields = [
-    contact.displayName, contact.givenName, contact.surname, contact.companyName, contact.jobTitle,
-    ...contact.emailAddresses.map(({ address }) => address),
-    contact.mobilePhone, ...contact.businessPhones, ...contact.homePhones,
-  ].join(" ").toLocaleLowerCase();
-  return query.split(/\s+/).every((term) => fields.includes(term));
-}
-
+function contactPhone(contact: Contact, formats: PhoneFormats) { return formatPhone(displayValue([contact.mobilePhone, ...contact.businessPhones, ...contact.homePhones].find((phone) => phone?.trim())), formats); }
 function contactIndexValue(contact: Contact, field: ContactIndexField) {
   const displayNameParts = displayValue(contact.displayName).split(/\s+/).filter(Boolean);
   return displayValue(field === "firstName" ? contact.givenName || displayNameParts[0]
@@ -119,7 +113,7 @@ function ContactAvatarCell({ data }: CustomCellRendererProps<Contact, string>) {
   </span>;
 }
 
-function contactColumns(indexField: ContactIndexField): ColDef<Contact>[] { return [
+function contactColumns(indexField: ContactIndexField, phoneFormats: PhoneFormats): ColDef<Contact>[] { return [
   {
     colId: "avatar", headerName: "", initialWidth: avatarColumnWidth, minWidth: avatarColumnWidth, maxWidth: favoriteAvatarColumnWidth, lockPosition: "left",
     resizable: false, sortable: false, suppressMovable: true, suppressHeaderMenuButton: true,
@@ -131,7 +125,7 @@ function contactColumns(indexField: ContactIndexField): ColDef<Contact>[] { retu
   { field: "companyName", headerName: "Company", width: 190, valueFormatter: ({ value }) => displayValue(value) },
   { field: "jobTitle", headerName: "Title", width: 190, valueFormatter: ({ value }) => displayValue(value) },
   { colId: "email", headerName: "Email", width: 260, valueGetter: ({ data }) => data ? contactEmail(data) : "" },
-  { colId: "phone", headerName: "Phone", width: 165, valueGetter: ({ data }) => data ? contactPhone(data) : "" },
+  { colId: "phone", headerName: "Phone", width: 165, valueGetter: ({ data }) => data ? contactPhone(data, phoneFormats) : "" },
 ]; }
 
 const tablePreviewColumns: ColDef[] = [
@@ -200,6 +194,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
   const cardInputRef = useRef<HTMLInputElement>(null);
   const [cardPickerOpen, setCardPickerOpen] = useState(false);
   const [cardFileDialog, setCardFileDialog] = useState<CardFileDialog>("app");
+  const [phoneFormats, setPhoneFormats] = useState<PhoneFormats>(defaultPhoneFormats);
   const [fontSize, setFontSize] = useState(defaultFontSize);
   const [photoSources, setPhotoSources] = useState<PhotoSource[]>(["gravatar", "github", "wikipedia", "logo", "ai"]);
   /** Whether this is the desktop app, which opens the file picker's window itself. Unknown until asked. */
@@ -573,6 +568,10 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
     fetchSettings().then((settings) => {
       setAccentColor(settings.accentColor); setSidebarWidth(settings.leftSidebarWidth);
       setCardFileDialog(settings.cardFileDialog === "system" ? "system" : "app");
+      setPhoneFormats({
+        us: usPhoneFormats.find(({ value }) => value === settings.phoneFormatUs)?.value ?? defaultPhoneFormats.us,
+        international: internationalPhoneFormats.find(({ value }) => value === settings.phoneFormatInternational)?.value ?? defaultPhoneFormats.international,
+      });
       setFontSize(clampFontSize(settings.fontSize));
       if (settings.contactView === "list" || settings.contactView === "cards") setActiveView(settings.contactView);
       setPhotoSources(allPhotoSources.filter((source) => settings[photoSourceSettings[source]] !== false));
@@ -604,6 +603,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
         tableCustomColor: tablePreferences.overrides.customColor,
         tableTemperature: tablePreferences.overrides.temperature,
         cardFileDialog,
+        phoneFormatUs: phoneFormats.us, phoneFormatInternational: phoneFormats.international,
         photoLookupGravatar: photoSources.includes("gravatar"),
         photoLookupGitHub: photoSources.includes("github"),
         photoLookupWikipedia: photoSources.includes("wikipedia"),
@@ -614,7 +614,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
         .catch((caughtError) => console.error("Unable to save user settings", caughtError));
     }, 400);
     return () => window.clearTimeout(timeout);
-  }, [accentColor, activeView, cardFileDialog, fontSize, photoSources, settingsReady, sidebarWidth, tablePreferences]);
+  }, [accentColor, activeView, cardFileDialog, fontSize, phoneFormats, photoSources, settingsReady, sidebarWidth, tablePreferences]);
 
   if (settingsLoading) return <div className={`contacts-startup ${mode}`} role="status" aria-label="Loading contacts"><span className="contacts-spinner" aria-hidden="true" /></div>;
 
@@ -638,14 +638,16 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
             allPhotoSources.filter((name) => name === source ? on : current.includes(name)))} />
           : settingsPage === "cards"
           ? <CardSettings fileDialog={cardFileDialog} onFileDialogChange={setCardFileDialog} />
+          : settingsPage === "phones"
+          ? <PhoneSettings formats={phoneFormats} onChange={setPhoneFormats} />
           : <SettingsView mode={mode} onModeChange={onModeChange} fontSize={fontSize} onFontSizeChange={setFontSize} accentColor={accentColor} onAccentColorChange={setAccentColor} themeFamilies={betterContactsThemeFamilies} selectedThemeFamilyId={themeFamily.id} onThemeFamilyChange={changeThemeFamily} tablePreferences={tablePreferences} onTablePreferencesChange={setTablePreferences} />}</div>
         </div>
-        : <ContactView ref={contactViewRef} view={activeView} contacts={matchingContacts} loading={loading} error={error}
+        : <PhoneFormatsContext.Provider value={phoneFormats}><ContactView ref={contactViewRef} view={activeView} contacts={matchingContacts} loading={loading} error={error}
           indexedCards={matchingCards} avatarColors={avatarColors} showFavorites={contacts.some((contact) => contact.favorite)}
           gridTheme={contactGridTheme} tableBackground={contactTablePalette.background} selectedBackground={contactTablePalette.selectedBackground}
           indexField={indexField} onIndexFieldChange={setIndexField} scrollAnchor={scrollAnchor}
           selectedContactId={selectedContact?.id ?? null} lastSelectedContactId={lastSelectedContactId} onSelectedContactChange={selectContact}
-          revealRequest={revealRequest} onContactMenu={openContactMenu} onDuplicate={(contact) => void duplicate(contact)} onDelete={requestDelete} />}
+          revealRequest={revealRequest} onContactMenu={openContactMenu} onDuplicate={(contact) => void duplicate(contact)} onDelete={requestDelete} /></PhoneFormatsContext.Provider>}
       {actionError && !isSettings && <div className="contacts-action-error" role="alert">
         <span>{actionError}</span>
         <button type="button" aria-label="Dismiss" onClick={() => setActionError(undefined)}><X size={14} /></button>
@@ -663,12 +665,12 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
       {cardPickerOpen && <FilePicker onClose={() => setCardPickerOpen(false)}
         onPick={(file) => { setCardPickerOpen(false); openNewContactFromCard(file); }}
         onSystemDialog={() => { setCardPickerOpen(false); cardInputRef.current?.click(); }} />}
-      <ContactsContext.Provider value={contacts}><ContactDrawer contact={isSettings ? undefined : creatingContact ? newContact : selectedContact} cardImport={creatingContact ? cardImport : undefined} avatarColor={selectedContact && avatarColors.get(selectedContact.id)} pasteImageRequest={pasteImageRequest} onUnauthenticated={markUnauthenticated}
+      <PhoneFormatsContext.Provider value={phoneFormats}><ContactsContext.Provider value={contacts}><ContactDrawer contact={isSettings ? undefined : creatingContact ? newContact : selectedContact} cardImport={creatingContact ? cardImport : undefined} avatarColor={selectedContact && avatarColors.get(selectedContact.id)} pasteImageRequest={pasteImageRequest} onUnauthenticated={markUnauthenticated}
         agentName={agent.name} onAskAgent={(text) => { setAskStarted(true); setAskOpen(true); setAskRequest((current) => ({ text, count: (current?.count ?? 0) + 1 })); }}
         onClose={closeDrawer} onCreated={showAddedContact} onCardScanChange={changeCardScan}
         photoSources={photoSources} onPhotoSaved={(id) => setContacts((current) => current.map((contact) => contact.id === id ? { ...contact, photoVersion: Date.now() } : contact))} onDuplicate={(contact) => void duplicate(contact)} onDelete={requestDelete}
         onFavoriteSaved={(id, favorite) => setContacts((current) => current.map((contact) => contact.id === id ? { ...contact, favorite } : contact))}
-        onSaved={(updated) => setContacts((current) => current.map((contact) => contact.id === updated.id ? { ...contact, ...updated } : contact))} /></ContactsContext.Provider>
+        onSaved={(updated) => setContacts((current) => current.map((contact) => contact.id === updated.id ? { ...contact, ...updated } : contact))} /></ContactsContext.Provider></PhoneFormatsContext.Provider>
     </div>
     {/* Beside the contacts, so the contact details panel stays open to its left. Kept when closed, with its chat. */}
     {askStarted && <AskPanel agentName={agent.name} configured={agent.configured} hidden={!askOpen} request={askRequest}
@@ -840,6 +842,7 @@ function SettingsNavigation({ page, onPageChange, onClose }: { page: SettingsPag
     aria-label="Close settings" onClick={onClose}><X size={16} aria-hidden="true" /></button>}><nav className="settings-navigation" aria-label="Settings groups">
     <button className="settings-navigation-link" type="button" aria-current={page === "appearance" ? "page" : undefined} onClick={() => onPageChange("appearance")}>Appearance</button>
     <button className="settings-navigation-link" type="button" aria-current={page === "cards" ? "page" : undefined} onClick={() => onPageChange("cards")}>Business cards</button>
+    <button className="settings-navigation-link" type="button" aria-current={page === "phones" ? "page" : undefined} onClick={() => onPageChange("phones")}>Phone numbers</button>
     {findImageEnabled && <button className="settings-navigation-link" type="button" aria-current={page === "photos" ? "page" : undefined} onClick={() => onPageChange("photos")}>Contact images</button>}
     <button className="settings-navigation-link" type="button" aria-current={page === "ai" ? "page" : undefined} onClick={() => onPageChange("ai")}>AI agent</button>
     <button className="settings-navigation-link" type="button" aria-current={page === "account" ? "page" : undefined} onClick={() => onPageChange("account")}>Account</button>
@@ -896,6 +899,7 @@ function ContactView({ ref, view, contacts, loading, error, indexedCards, avatar
   onDuplicate: (contact: Contact) => void;
   onDelete: (contact: Contact) => void;
 }) {
+  const phoneFormats = useContext(PhoneFormatsContext);
   const gridRef = useRef<AgGridReact<Contact>>(null);
   const readyGridRef = useRef<GridApi<Contact>>(null);
   const cardsScrollRef = useRef<HTMLDivElement>(null);
@@ -904,7 +908,7 @@ function ContactView({ ref, view, contacts, loading, error, indexedCards, avatar
   const scrollTimeout = useRef<number | undefined>(undefined);
   const cardSnap = useRef<{ frame: number; top: number } | undefined>(undefined);
   const [isScrolling, setIsScrolling] = useState(false);
-  const indexedContactColumns = useMemo(() => contactColumns(indexField), [indexField]);
+  const indexedContactColumns = useMemo(() => contactColumns(indexField, phoneFormats), [indexField, phoneFormats]);
   const avatarContext = useMemo(() => ({ colors: avatarColors, showFavorites }), [avatarColors, showFavorites]);
   const listAvatarWidth = showFavorites ? favoriteAvatarColumnWidth : avatarColumnWidth;
 
@@ -1231,7 +1235,7 @@ function ContactView({ ref, view, contacts, loading, error, indexedCards, avatar
                 </span>
                 {contact.jobTitle?.trim() && <span className="contact-card-title">{contact.jobTitle}</span>}
                 {contact.companyName?.trim() && <span className="contact-card-company">{contact.companyName}</span>}
-                <span className="contact-card-details"><span>{contactEmail(contact)}</span><span>{contactPhone(contact)}</span></span>
+                <span className="contact-card-details"><span>{contactEmail(contact)}</span><span>{contactPhone(contact, phoneFormats)}</span></span>
                 {contactAddressLines(contact).length > 0 && <span className="contact-card-address">
                   {contactAddressLines(contact).map((line, index) => <span key={index}>{line}</span>)}
                 </span>}

@@ -1,3 +1,5 @@
+import type { InternationalPhoneFormat, UsPhoneFormat } from "./phoneNumbers";
+
 export interface Contact {
   id: string;
   displayName: string | null;
@@ -14,6 +16,8 @@ export interface Contact {
   homeAddress?: ContactAddress | null;
   businessAddress?: ContactAddress | null;
   otherAddress?: ContactAddress | null;
+  /** The notes, which the search box looks in. */
+  personalNotes?: string | null;
   favorite?: boolean;
   /** The first of the contact's business card scans (the front), whose thumbnail the card view shows. */
   cardScanId?: string | null;
@@ -86,6 +90,8 @@ export interface UserSettings {
   tableCustomColor: string;
   tableTemperature: "warm" | "cool";
   cardFileDialog: CardFileDialog;
+  phoneFormatUs: UsPhoneFormat;
+  phoneFormatInternational: InternationalPhoneFormat;
   photoLookupGravatar: boolean;
   photoLookupGitHub: boolean;
   photoLookupWikipedia: boolean;

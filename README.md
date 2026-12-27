@@ -1,6 +1,31 @@
 # Better Contacts
 
-A Linux desktop app for browsing and editing the contacts in a Microsoft 365, Outlook.com, or Exchange account.
+> [!WARNING]
+> **This is the initial alpha release of Better Contacts.** You are likely to encounter bugs. Obvious and widely requested refinements are likely to be added in later releases.
+
+> [!IMPORTANT]
+> **Better Contacts is a BYOAI ("Bring Your Own AI") app.** It does not include any AI service. To use the AI features, you supply your own API key, and the provider bills you for what you use. Only Anthropic Claude and OpenAI ChatGPT are supported. A Claude or ChatGPT subscription does not include an API key. Everything else in the app works without AI.
+
+A desktop app for Linux, Windows, and macOS for browsing and editing the contacts in a Microsoft 365, Outlook.com, or Exchange Online account.
+
+## Why this app exists
+
+I keep my contacts in Outlook, and I find its Contacts feature difficult to use, both on the desktop and on the web. The search is the worst part: it does not behave the way I expect. The other contacts apps I have tried are not much better, so I wrote this one.
+
+I am not the only one frustrated by the search. On Microsoft's own forums, one user describes a contact that [never comes up in search](https://techcommunity.microsoft.com/t5/outlook/contacts-not-appearing-in-search/td-p/3287475), yet when they scroll through the list, "it is there, plain as day." Another gets [missing contacts and wrong matches](https://learn.microsoft.com/en-us/answers/questions/5653985/finding-a-contact) in the new Outlook.
+
+Other apps can scan business cards, look up profile pictures, or answer questions with AI. What sets Better Contacts apart is that it does all of this directly on your Outlook contacts, with no separate contact database to import into or keep in sync:
+
+- **Predictable search.** One box filters your whole contact list as you type. It shows every contact that contains all the words you typed, in any order, and nothing else. It looks in names, companies, job titles, email addresses, phone numbers, postal addresses, and notes. Phone numbers are found however they are written: `2025550123` finds `(202) 555-0123`.
+- **Business cards that stay with the contact.** Scan a card, and the AI agent fills in a new contact for you to check. The scan itself is kept with the contact, so you can always look at the real card.
+- **Proper tools for avatar images.** Paste an image or choose a file, then crop it, make its background transparent, or extend the background to fill the circle. The original is kept in your OneDrive, so you can adjust the cropping later. With a Claude API key, the AI agent can search the web for a picture of the person or a company logo. The result is saved to the Outlook contact, so Outlook can show it too.
+- **An AI agent that works on your contacts.** A contacts app today should be augmented by AI. Ask "who works at Contoso?", or tell the agent to add a note to someone's contact, and it does. The AI features are optional, and use your own Claude or ChatGPT API key.
+
+### Who it is for
+
+This is an opinionated app. It is solely for people who store their contacts in Microsoft's cloud: Microsoft 365 (formerly Office 365), Exchange Online, or Outlook.com. It shows the contacts in your account's main Contacts folder. It does not support Google or iCloud contacts, contacts in a local Outlook data file (`.pst`), or mailboxes on a company's own Exchange server.
+
+## How it is built
 
 - `client/` is the React interface. The application shell comes from the private `@finding-order/standard-layout` package. Better Contacts supplies its activity items, contact/filter sidebars, controlled editor tabs, settings content, and status items without maintaining a second workbench implementation.
 - `src-tauri/` is the [Tauri](https://tauri.app) desktop app, written in Rust. It runs a small HTTP server on the loopback interface (`src-tauri/src/server.rs`) that handles Microsoft sign-in (`/auth/*`), proxies Microsoft Graph (`/api/*`), and serves the built client. The window, which uses the system WebKitGTK engine, loads the app from that server.
@@ -197,6 +222,19 @@ saved, and when a contact with one is opened showing only its initial; on openin
 removed keeps its initial, and each profile is asked about once a session. Nothing is saved when LinkedIn sends the
 visitor to sign in, or the member has no picture or shows it only to members. Find Image's web search still never
 takes images from LinkedIn.
+
+## Search and phone numbers
+
+The search box (`client/src/contactSearch.ts`) looks in each contact's name, company, job title, email addresses, phone
+numbers, postal addresses and notes, all of which come with the contact list. Every word typed must be found, in any
+order. A word of digits and phone punctuation also matches the digits of a phone number however it is stored, with or
+without its country code: `02079460123` finds `+44 20 7946 0123`.
+
+**Settings → Phone numbers** chooses how numbers are shown, separately for U.S. and international numbers, in the list,
+the cards and the contact details (`client/src/phoneNumbers.ts`, with libphonenumber-js). The default, **As stored in
+Outlook**, shows them unchanged. The choice never changes what is stored, and the edit form always shows the stored
+number. The U.S. format covers every +1 number, and ten-digit numbers without a country code. International numbers need
+their country code; anything that is not one complete phone number is shown as stored.
 
 ## Business card scans
 
