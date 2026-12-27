@@ -23,7 +23,7 @@ const nameFields = [
 ] as const;
 const workFields = [
   ["companyName", "Company"], ["jobTitle", "Job title"], ["department", "Department"], ["profession", "Profession"],
-  ["officeLocation", "Office location"], ["businessHomePage", "Website"], ["linkedIn", "LinkedIn profile"], ["assistantName", "Assistant"], ["manager", "Manager"],
+  ["officeLocation", "Office location"], ["businessHomePage", "Website"], ["assistantName", "Assistant"], ["manager", "Manager"], ["linkedIn", "LinkedIn profile"],
 ] as const;
 const addressFields = [["homeAddress", "Home address"], ["businessAddress", "Work address"], ["otherAddress", "Other address"]] as const;
 const postalFields = [["street", "Street"], ["city", "City"], ["state", "State or province"], ["postalCode", "Postal code"], ["countryOrRegion", "Country or region"]] as const;
@@ -633,10 +633,11 @@ function ContactEditor({ contact, websiteIconUrl, editing, onStopEditing, cardIm
       </section>
       <section className="contact-editor-group">
         <h3>Work</h3>
-        <div className="contact-editor-fields">{workFields.map(([key, label]) => textField(key, label, key === "businessHomePage" || key === "linkedIn" ? "url" : "text"))}</div>
-        <button type="button" className="contact-editor-add" onClick={() => void openWebAddress(linkedInSearch(values))}>
-          <ExternalLink size={14} /> Search LinkedIn in Browser
-        </button>
+        <div className="contact-editor-fields">{workFields.map(([key, label]) => textField(key, label, key === "businessHomePage" || key === "linkedIn" ? "url" : "text"))}
+          <button type="button" className="contact-editor-linkedin-search" onClick={() => void openWebAddress(linkedInSearch(values))}>
+            <ExternalLink size={14} /> Search LinkedIn in Browser
+          </button>
+        </div>
       </section>
       <section className="contact-editor-group">
         <h3>Addresses</h3>

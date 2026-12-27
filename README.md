@@ -154,7 +154,7 @@ The **LinkedIn profile** field, under Work, has no counterpart in Outlook, whose
 only. The app keeps it in an open extension on the contact (`com.bettercontacts.social`, field `linkedIn`), so Outlook
 and phones do not show it. The server accepts only an address on linkedin.com, typed with or without `https://`, and
 keeps it as `https://…` without its query string. `GET /api/contacts/{id}` reads it in the same request as the
-contact, and the AI agent sees it as each contact's `linkedIn`. **Search LinkedIn in Browser**, below the Work fields,
+contact, and the AI agent sees it as each contact's `linkedIn`. **Search LinkedIn in Browser**, beside the field (the last in Work),
 opens LinkedIn's people search for the contact's name and company in the user's own browser, to copy the profile's
 address from; the app itself never reads LinkedIn.
 

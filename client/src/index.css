@@ -257,6 +257,10 @@ button { cursor: pointer; }
 .contact-editor-email { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto; align-items: end; gap: 6px; margin-bottom: 8px; }
 .contact-editor-email button { height: 31px; }
 .contact-editor-add { margin-bottom: 10px; }
+/* Beside the LinkedIn profile field, the last in Work, level with its box. */
+.contact-editor-linkedin-search { align-self: end; justify-self: start; }
+/* The same padding and text size as the box beside it, so the two are the same height. */
+.contact-drawer .contact-editor-linkedin-search { padding-block: 7px; font-size: inherit; }
 .contact-editor-manage { display: flex; gap: 8px; }
 .contact-editor-manage button { display: inline-flex; align-items: center; gap: 6px; }
 .contact-editor-manage button.danger { color: var(--contacts-danger); }
