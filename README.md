@@ -132,8 +132,11 @@ or **Cancel** goes back to reading. A new contact opens in the form, and so does
 
 When a contact is saved with a new or changed website, the client asks `POST /api/contacts/{id}/website-icon`
 (`src-tauri/src/website_icons.rs`) to fetch the site's favicon: the icons its home page links to, the smallest at
-least 32 pixels first, then `/favicon.ico` (PNG, JPEG, WebP, GIF or ICO, no SVG). The file is kept exactly as the
-site serves it, in the user's OneDrive app folder beside the card scans (`Apps/Better Contacts/Website icons`), and an
+least 32 pixels first, then `/favicon.ico` (PNG, JPEG, WebP, GIF or ICO, no SVG). Sites that turn automated requests
+away, such as those behind Cloudflare's bot check, give none; for them, and any site whose icon cannot be had, the
+icon is asked of Google's favicon service and then DuckDuckGo's, each for the site's host name and then its main
+domain (`ubs.com` for `advisors.ubs.com`), which sends that address to them. Both answer 404 when they have no icon,
+so no stand-in is kept. The file is kept exactly as it is served, in the user's OneDrive app folder beside the card scans (`Apps/Better Contacts/Website icons`), and an
 open extension on the contact (`com.bettercontacts.websiteIcon`) records the file and the site. The details show it
 to the left of the website.
 

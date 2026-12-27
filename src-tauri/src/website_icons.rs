@@ -3,7 +3,11 @@
 //! folder (`Apps/Better Contacts/Website icons`), beside the card scans; an open extension on the contact records the
 //! file and the website it came from.
 //!
-//! The file is kept exactly as the website serves it. Only when the user chooses to use it as the contact's image is an
+//! Sites that turn automated requests away (with a bot check such as Cloudflare's) give no icon; for them, and any
+//! other site whose icon cannot be had, the icon is asked of Google's favicon service, then DuckDuckGo's, which send
+//! the site's address there.
+//!
+//! The file is kept exactly as it is served. Only when the user chooses to use it as the contact's image is an
 //! icon smaller than 128 × 128 pixels redrawn by the AI agent as an SVG drawing, faithful to the icon but with smooth
 //! edges in place of its jagged pixels, and rendered at 128 × 128. Without an AI agent, or if its drawing cannot be
 //! used, the icon is enlarged smoothly instead.
@@ -180,13 +184,48 @@ async fn site_icon(home: &url::Url) -> Option<(Vec<u8>, &'static str, &'static s
         }
     }
     for candidate in candidates.into_iter().take(MAX_TRIES) {
-        if let Ok(Some((bytes, _))) = fetch(&candidate, Limit::Refuse(MAX_ICON_BYTES)).await {
-            if let Some((content_type, extension)) = icon_type(&bytes) {
-                return Some((bytes, content_type, extension));
-            }
+        if let Some(found) = fetched_icon(&candidate).await {
+            return Some(found);
+        }
+    }
+    // The favicon services, in turn. Each answers 404 when it has no icon for the site, rather than a stand-in.
+    for service in favicon_services(home) {
+        if let Some(found) = fetched_icon(&service).await {
+            return Some(found);
         }
     }
     None
+}
+
+async fn fetched_icon(address: &url::Url) -> Option<(Vec<u8>, &'static str, &'static str)> {
+    let (bytes, _) = fetch(address, Limit::Refuse(MAX_ICON_BYTES)).await.ok()??;
+    let (content_type, extension) = icon_type(&bytes)?;
+    Some((bytes, content_type, extension))
+}
+
+/// Google's favicon service, then DuckDuckGo's: each asked for the site's host name, then for its main domain, which
+/// the services more often know (ubs.com for advisors.ubs.com).
+fn favicon_services(home: &url::Url) -> Vec<url::Url> {
+    let Some(host) = home.host_str() else { return Vec::new() };
+    let mut names = vec![host.to_string()];
+    if let Some(main) = main_domain(host).filter(|main| main != host) {
+        names.push(main);
+    }
+    let google = names.iter().map(|name| format!("https://www.google.com/s2/favicons?domain={}&sz=128", urlencoding::encode(name)));
+    let duckduckgo = names.iter().map(|name| format!("https://icons.duckduckgo.com/ip3/{}.ico", urlencoding::encode(name)));
+    google.chain(duckduckgo).filter_map(|address| url::Url::parse(&address).ok()).collect()
+}
+
+/// A host name's main domain: its last two labels, or three where the second-to-last is a common second level under
+/// a country, as in contoso.co.uk.
+fn main_domain(host: &str) -> Option<String> {
+    let labels: Vec<&str> = host.trim_end_matches('.').split('.').collect();
+    if labels.len() < 2 {
+        return None;
+    }
+    let second_level = ["co", "com", "org", "net", "ac", "gov", "edu", "ne", "or"];
+    let keep = if labels.len() >= 3 && labels[labels.len() - 1].len() == 2 && second_level.contains(&labels[labels.len() - 2]) { 3 } else { 2 };
+    Some(labels[labels.len().saturating_sub(keep)..].join("."))
 }
 
 /// The icons a page links to (`rel="icon"`, `"shortcut icon"`, `"apple-touch-icon"`), best first for showing small:
@@ -384,6 +423,20 @@ mod tests {
         assert!(svg_in_answer(r#"{"svg": "<svg viewBox=\"0 0 1 1\" onload=\"x()\"></svg>"}"#).is_none());
         assert!(svg_in_answer(r#"{"svg": ""}"#).is_none());
         assert!(rendered(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"></svg>"#).is_none());
+    }
+
+    #[test]
+    fn asks_google_then_duckduckgo() {
+        let services: Vec<String> = favicon_services(&site_address("advisors.example.com/team/").unwrap()).iter().map(url::Url::to_string).collect();
+        assert_eq!(services, [
+            "https://www.google.com/s2/favicons?domain=advisors.example.com&sz=128",
+            "https://www.google.com/s2/favicons?domain=example.com&sz=128",
+            "https://icons.duckduckgo.com/ip3/advisors.example.com.ico",
+            "https://icons.duckduckgo.com/ip3/example.com.ico",
+        ]);
+        assert_eq!(favicon_services(&site_address("example.com").unwrap()).len(), 2);
+        assert_eq!(main_domain("www.contoso.co.uk").as_deref(), Some("contoso.co.uk"));
+        assert_eq!(main_domain("shop.contoso.de").as_deref(), Some("contoso.de"));
     }
 
     #[test]
