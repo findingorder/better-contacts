@@ -238,21 +238,105 @@ pub async fn save_original(State(state): State<AppState>, Path(id): Path<String>
         Some((content_type @ "image/webp", _)) => (content_type, "webp"),
         _ => return Err(ApiError::BadRequest("Original images must be JPEG, PNG or WebP files.")),
     };
-    let record = image_record(&state, &id).await?.unwrap_or_else(|| json!({}));
-    let file = original_file_name(&id, extension);
+    keep_original(&state, &id, &body, content_type, extension, &settings).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// Keeps an original in OneDrive and records it, with how the saved image was cut from it, on the contact.
+async fn keep_original(state: &AppState, id: &str, body: &[u8], content_type: &str, extension: &str, settings: &ImageSettings) -> Result<(), ApiError> {
+    let record = image_record(state, id).await?.unwrap_or_else(|| json!({}));
+    let file = original_file_name(id, extension);
     state.graph.put_bytes(&format!("{}/content", original_path(&file)), content_type, body.to_vec()).await
         .map_err(|error| error.graph_as("Could not keep the original image in OneDrive."))?;
     let mut fields = Map::new();
     fields.insert("source".into(), record["source"].clone());
     fields.insert("domain".into(), record["domain"].clone());
     fields.insert("originalFile".into(), json!(file));
-    fields.insert("settings".into(), serde_json::to_value(&settings).unwrap_or_else(|_| json!("")));
-    save_extension(&state.graph, &id, SOURCE_EXTENSION, fields).await
+    fields.insert("settings".into(), serde_json::to_value(settings).unwrap_or_else(|_| json!("")));
+    save_extension(&state.graph, id, SOURCE_EXTENSION, fields).await
         .map_err(|error| error.graph_as("Could not record the original image."))?;
     if let Some(old) = record["originalFile"].as_str().filter(|old| !old.is_empty() && *old != file) {
         delete_original_file(&state.graph, old).await;
     }
-    Ok(StatusCode::NO_CONTENT.into_response())
+    Ok(())
+}
+
+#[derive(Deserialize)]
+pub struct LinkedInQuery {
+    /// `saved` when the LinkedIn address was just saved, `opened` when the contact was opened.
+    #[serde(default)]
+    when: String,
+}
+
+/// LinkedIn profiles already tried this session for contacts opened, so a profile with no public picture is not asked
+/// again each time the contact is opened.
+static LINKEDIN_TRIED: LazyLock<Mutex<std::collections::HashSet<String>>> = LazyLock::new(Default::default);
+
+/// `POST /api/contacts/{id}/photo/linkedin?when=saved|opened`: gives a contact that shows only its initial the picture
+/// on its LinkedIn profile, saved as any other image is (with the picture kept as the original). `{ "saved": true }`
+/// when it did; `{ "saved": false }` when the contact has an image, has no LinkedIn profile, the person removed its
+/// image (for `opened`), or the profile shows no picture to visitors who are not signed in.
+pub async fn use_linkedin_picture(State(state): State<AppState>, Path(id): Path<String>, Query(query): Query<LinkedInQuery>) -> ApiResult {
+    let path = photo_path(&id)?;
+    let not_saved = || Ok(no_store(json!({ "saved": false })));
+    let profile = crate::contacts::linked_in_of(&state.graph, &id).await.map_err(|error| error.graph_as("Could not load the LinkedIn profile."))?;
+    if profile.is_empty() {
+        return not_saved();
+    }
+    let opened = query.when != "saved";
+    if opened {
+        let tried = format!("{id} {profile}");
+        if !LINKEDIN_TRIED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(tried) {
+            return not_saved();
+        }
+    }
+    if contact_image(&state, &id).await.map_err(|error| error.graph_as("Could not load the contact's image."))?.is_some() {
+        return not_saved();
+    }
+    // An image the person removed stays removed when the contact is merely opened.
+    if opened && image_record(&state, &id).await?.is_some_and(|record| record["source"] == "placeholder") {
+        return not_saved();
+    }
+    let Some(picture) = linkedin_picture(&profile).await else { return not_saved() };
+    let (content_type, extension) = match image_type(&picture) {
+        Some((content_type @ "image/jpeg", _)) => (content_type, "jpg"),
+        Some((content_type @ "image/png", _)) => (content_type, "png"),
+        _ => return not_saved(),
+    };
+    crate::contact_queries::forget_contacts();
+    state.graph.put_bytes(&path, content_type, picture.clone()).await.map_err(|error| error.graph_as("Could not save the contact's image."))?;
+    NO_PHOTO.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(&id);
+    record_source(&state, &id, "linkedin", "").await;
+    let whole = ImageSettings { crop: Some(Crop { x: 0.0, y: 0.0, size: 1.0 }), margin: None, transparent: false, extend: false, background: None };
+    // Accounts without OneDrive keep no originals; the image itself is saved.
+    if let Err(error) = keep_original(&state, &id, &picture, content_type, extension, &whole).await {
+        eprintln!("Could not keep the LinkedIn picture as the original: {error:?}");
+    }
+    Ok(no_store(json!({ "saved": true })))
+}
+
+/// The member's own picture on a public LinkedIn profile page, as LinkedIn gives it for sharing the page. `None` when
+/// LinkedIn sends the visitor elsewhere (to sign in, say), or the member has no picture or shows it only to members.
+async fn linkedin_picture(profile: &str) -> Option<Vec<u8>> {
+    use crate::company_logos::{fetch, sharing_images, Limit, MAX_PAGE_BYTES};
+    let page_url = url::Url::parse(profile).ok()?;
+    let (page, final_url) = fetch(&page_url, Limit::PageHead(MAX_PAGE_BYTES)).await.ok()??;
+    if !is_linkedin_profile(&final_url) {
+        return None;
+    }
+    let page = String::from_utf8_lossy(&page);
+    let picture = sharing_images(&page, &final_url).into_iter().find(is_linkedin_picture)?;
+    let (bytes, _) = fetch(&picture, Limit::Refuse(MAX_FOUND_BYTES)).await.ok()??;
+    Some(bytes)
+}
+
+fn is_linkedin_profile(url: &url::Url) -> bool {
+    url.host_str().is_some_and(|host| host == "linkedin.com" || host.ends_with(".linkedin.com")) && url.path().starts_with("/in/")
+}
+
+/// A member's profile picture, not LinkedIn's stand-in for members without one or a page's banner.
+fn is_linkedin_picture(url: &url::Url) -> bool {
+    url.host_str().is_some_and(|host| host == "media.licdn.com") && url.path().contains("/profile-displayphoto")
 }
 
 /// `GET /api/contacts/{id}/photo/original`: the image the contact's saved image was cut from, or 404.
@@ -312,7 +396,7 @@ pub async fn save(State(state): State<AppState>, Path(id): Path<String>, Query(q
         .put_bytes(&path, content_type, body.to_vec())
         .await
         .map_err(|error| error.graph_as("Could not save the contact's image."))?;
-    let source = ["gravatar", "github", "wikipedia", "web", "logo", "file", "placeholder"].into_iter().find(|name| *name == query.source).unwrap_or("file");
+    let source = ["gravatar", "github", "wikipedia", "web", "logo", "linkedin", "file", "placeholder"].into_iter().find(|name| *name == query.source).unwrap_or("file");
     {
         let mut known = NO_PHOTO.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if source == "placeholder" && is_placeholder_photo(&body) { known.insert(id.clone(), Instant::now()); } else { known.remove(&id); }
@@ -522,6 +606,17 @@ fn open_in_browser(url: &str) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn knows_linkedin_profiles_and_pictures() {
+        let url = |address: &str| url::Url::parse(address).unwrap();
+        assert!(is_linkedin_profile(&url("https://www.linkedin.com/in/ada")));
+        assert!(!is_linkedin_profile(&url("https://www.linkedin.com/authwall?trk=x")));
+        assert!(!is_linkedin_profile(&url("https://evil.example/in/ada")));
+        assert!(is_linkedin_picture(&url("https://media.licdn.com/dms/image/v2/X/profile-displayphoto-shrink_200_200/0/1?e=1")));
+        assert!(!is_linkedin_picture(&url("https://static.licdn.com/aero-v1/sc/h/ghost.png")));
+        assert!(!is_linkedin_picture(&url("https://media.licdn.com/dms/image/v2/X/profile-displaybackgroundimage-shrink_350_1400/0/1")));
+    }
 
     #[test]
     fn checks_image_settings_from_the_page() {

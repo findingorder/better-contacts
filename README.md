@@ -156,7 +156,18 @@ and phones do not show it. The server accepts only an address on linkedin.com, t
 keeps it as `https://…` without its query string. `GET /api/contacts/{id}` reads it in the same request as the
 contact, and the AI agent sees it as each contact's `linkedIn`. **Search LinkedIn in Browser**, beside the field (the last in Work),
 opens LinkedIn's people search for the contact's name and company in the user's own browser, to copy the profile's
-address from; the app itself never reads LinkedIn.
+address from.
+
+A contact with a LinkedIn profile whose avatar shows only its initial gets the profile's picture as its image:
+`POST /api/contacts/{id}/photo/linkedin` (`src-tauri/src/contact_photos.rs`) reads the public profile page, as any
+visitor who is not signed in sees it, with the app's own User-Agent, and takes the picture LinkedIn gives for sharing
+the page (`og:image`), only when it is a member's profile picture on `media.licdn.com` (200 × 200). It is saved as any
+other image is: as the contact's image in Outlook, with its source recorded as `linkedin` and the picture kept whole
+as the original in OneDrive, so **Adjust Cropping** works on it. The client asks just after a LinkedIn address is
+saved, and when a contact with one is opened showing only its initial; on opening, a contact whose image the person
+removed keeps its initial, and each profile is asked about once a session. Nothing is saved when LinkedIn sends the
+visitor to sign in, or the member has no picture or shows it only to members. Find Image's web search still never
+takes images from LinkedIn.
 
 ## Business card scans
 

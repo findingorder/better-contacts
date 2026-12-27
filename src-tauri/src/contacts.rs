@@ -140,7 +140,7 @@ async fn save_linked_in(graph: &Graph, id: &str, address: &str) -> Result<(), Ap
 }
 
 /// The contact's LinkedIn profile address, or "" when it has none.
-async fn linked_in_of(graph: &Graph, id: &str) -> Result<String, ApiError> {
+pub(crate) async fn linked_in_of(graph: &Graph, id: &str) -> Result<String, ApiError> {
     match graph.get(&extension_path(id, SOCIAL_EXTENSION)?).await {
         Ok(record) => Ok(record["linkedIn"].as_str().unwrap_or_default().to_string()),
         Err(error) if error.is_graph_status(StatusCode::NOT_FOUND) => Ok(String::new()),

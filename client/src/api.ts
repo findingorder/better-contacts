@@ -205,7 +205,7 @@ export interface PhotoCrop {
 export interface FoundPhoto {
   image: Blob;
   /** Where it was found: "web" by the AI agent's web search, "file" a picture the user chose. */
-  source: "gravatar" | "github" | "wikipedia" | "web" | "logo" | "file";
+  source: "gravatar" | "github" | "wikipedia" | "web" | "logo" | "linkedin" | "file";
   /** For an image found on the web: whether it is of the person or their company's logo. */
   kind?: "person" | "logo";
   /** For an image the AI agent looked at: why it chose it. */
@@ -464,8 +464,9 @@ export function canLookUpPhoto(emails: readonly string[], sources: readonly Phot
 
 /** Where a saved image came from: recorded with it, so Find a Different Image can pass over the same one. */
 export interface PhotoOrigin {
-  /** "placeholder": the contact's initial, saved in place of a removed image. */
-  source: "gravatar" | "github" | "wikipedia" | "web" | "logo" | "file" | "placeholder";
+  /** "placeholder": the contact's initial, saved in place of a removed image. "linkedin": the picture on the
+   * contact's LinkedIn profile, given to a contact that showed only its initial. */
+  source: "gravatar" | "github" | "wikipedia" | "web" | "logo" | "linkedin" | "file" | "placeholder";
   /** For a logo, the company domain it is the logo of. */
   domain?: string;
   /** Whether the image it was cut from is kept in OneDrive, for Adjust Cropping. */
@@ -520,12 +521,21 @@ export async function deleteContactPhoto(contactId: string, placeholder: () => P
   if (!response.ok) throw new Error(await serverMessage(response, "Could not delete the image. Try again."));
 }
 
+/** Gives a contact that shows only its initial the picture on its LinkedIn profile, saved as any other image is.
+ * `when` is "saved" just after its LinkedIn address was saved, "opened" when the contact is opened. Whether it did. */
+export async function applyLinkedInPicture(contactId: string, when: "saved" | "opened"): Promise<boolean> {
+  const response = await fetch(`/api/contacts/${encodeURIComponent(contactId)}/photo/linkedin?when=${when}`, { method: "POST" });
+  if (!response.ok) return false;
+  const body = await response.json() as { saved?: unknown };
+  return body.saved === true;
+}
+
 /** Where the contact's image came from, when it was saved here. */
 export async function fetchPhotoOrigin(contactId: string, signal?: AbortSignal): Promise<Partial<PhotoOrigin>> {
   const response = await fetch(`/api/contacts/${encodeURIComponent(contactId)}/photo/source`, { signal });
   if (!response.ok) return {};
   const body = await response.json() as { source?: unknown; domain?: unknown; original?: unknown; settings?: unknown };
-  const source = ["gravatar", "github", "wikipedia", "web", "logo", "file", "placeholder"].find((name) => name === body.source) as PhotoOrigin["source"] | undefined;
+  const source = ["gravatar", "github", "wikipedia", "web", "logo", "linkedin", "file", "placeholder"].find((name) => name === body.source) as PhotoOrigin["source"] | undefined;
   const settings = body.settings && typeof body.settings === "object" ? body.settings as ImageSettings : undefined;
   return { source, domain: typeof body.domain === "string" && body.domain ? body.domain : undefined, original: body.original === true, settings };
 }

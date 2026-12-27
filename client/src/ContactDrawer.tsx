@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ClipboardPaste, Copy, Crop, ExternalLink, Globe, ImageUp, Pencil, Plus, Sparkles, Star, Trash2, UserRoundSearch, X } from "lucide-react";
-import { addCardScan, canLookUpPhoto, clipboardHasImage, clipboardImage, createContact, deleteContactPhoto, fetchContactImage, fetchContactOriginal, fetchPhotoOrigin, type FoundPhoto, type PhotoOrigin, type PhotoSource, fetchContact, fetchWebsiteIcon, openWebAddress, readBusinessCard, refreshWebsiteIcon, websiteIconImage, updateContact, updateContactFavorite, type Contact, type CardScan, type ContactAddress, type ContactChanges, type ContactDetails, type ContactEmailAddress } from "./api";
+import { addCardScan, canLookUpPhoto, clipboardHasImage, clipboardImage, createContact, deleteContactPhoto, fetchContactImage, fetchContactOriginal, fetchPhotoOrigin, type FoundPhoto, type PhotoOrigin, type PhotoSource, applyLinkedInPicture, fetchContact, fetchWebsiteIcon, openWebAddress, readBusinessCard, refreshWebsiteIcon, websiteIconImage, updateContact, updateContactFavorite, type Contact, type CardScan, type ContactAddress, type ContactChanges, type ContactDetails, type ContactEmailAddress } from "./api";
 import type { AvatarColor } from "./avatarPalette";
 import { CardScans, ScanViewer } from "./CardScans";
 import { ContactAvatar } from "./ContactAvatar";
@@ -201,6 +201,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
         }
         changeDraft(draftKey, emptyChanges);
         if (draft.businessHomePage?.trim()) void updateWebsiteIcon(created.id);
+        if (draft.linkedIn?.trim() && photoVersion == null) void applyLinkedInPictureFor(created.id, "saved");
         onCreated({ ...created, cardScanId: firstScanId, photoVersion });
         if (scanError || photoError) {
           if (isUnauthorized(scanError ?? photoError)) onUnauthenticated();
@@ -220,6 +221,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
       changeDraft(draftKey, emptyChanges);
       setEditingKey((current) => current === draftKey ? undefined : current);
       if ("businessHomePage" in draft) void updateWebsiteIcon(details.id);
+      if (draft.linkedIn?.trim()) void applyLinkedInPictureFor(details.id, "saved");
       onSaved(updated);
       return updated;
     } finally {
@@ -239,6 +241,29 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
       .catch(() => undefined);
     return () => controller.abort();
   }, [contact, photoShown, shownPhotoKey]);
+
+  // A contact opened with a LinkedIn profile and no image of its own gets the profile's picture; the server passes
+  // over one whose image the person removed, and asks LinkedIn about each profile once a session.
+  const [linkedInOf, setLinkedInOf] = useState<{ id: string; address: string }>();
+  const askedLinkedIn = useRef(new Set<string>());
+  const openLinkedIn = contact && linkedInOf?.id === contact.id ? linkedInOf.address : "";
+  const openPhotoKey = contact ? `${contact.id}:${contact.photoVersion ?? 0}` : "";
+  const showsInitialOnly = photoStatus?.key === openPhotoKey && !photoStatus.hasPhoto;
+  useEffect(() => {
+    if (!contact || !openLinkedIn || !showsInitialOnly) return;
+    const asked = `${contact.id} ${openLinkedIn}`;
+    if (askedLinkedIn.current.has(asked)) return;
+    askedLinkedIn.current.add(asked);
+    void applyLinkedInPictureFor(contact.id, "opened");
+    // Asks once for each contact and profile.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [contact?.id, openLinkedIn, showsInitialOnly]);
+
+  async function applyLinkedInPictureFor(id: string, when: "saved" | "opened") {
+    try {
+      if (await applyLinkedInPicture(id, when)) onPhotoSaved(id);
+    } catch { /* The contact keeps its initial. */ }
+  }
 
   // Paste Image asked for from elsewhere (an image search in Ask Claude), for the contact open here.
   const handledPaste = useRef(pasteImageRequest?.count ?? 0);
@@ -474,7 +499,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
       event.target.value = "";
       if (file) void applyPhotoFile(file);
     }} />
-    <ContactEditor key={editorKey} contact={contact} websiteIconUrl={shownWebsiteIcon?.url} editing={editing} onStopEditing={() => setEditingKey(undefined)} cardImport={isNew ? cardImport : undefined} changes={drafts.get(editorKey) ?? emptyChanges}
+    <ContactEditor key={editorKey} contact={contact} onDetails={(loaded) => setLinkedInOf({ id: loaded.id, address: loaded.linkedIn?.trim() ?? "" })} websiteIconUrl={shownWebsiteIcon?.url} editing={editing} onStopEditing={() => setEditingKey(undefined)} cardImport={isNew ? cardImport : undefined} changes={drafts.get(editorKey) ?? emptyChanges}
       saving={savingId === contact.id} canSave={savingId == null} onChange={(draft) => changeDraft(editorKey, draft)}
       photoSources={photoSources} onSave={(details, draft, scans, photo) => save(editorKey, details, draft, scans, photo)} onDuplicate={() => onDuplicate(contact)}
       favorite={isNew ? undefined : { on: favorite, pending: pendingFavorite != null, toggle: () => void toggleFavorite(contact.id, !favorite) }}
@@ -483,8 +508,10 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
   </aside>;
 }
 
-function ContactEditor({ contact, websiteIconUrl, editing, onStopEditing, cardImport, changes, saving, canSave, favorite, photoSources, onChange, onSave, onDuplicate, onDelete, onCardScansChange, onUnauthenticated }: {
+function ContactEditor({ contact, onDetails, websiteIconUrl, editing, onStopEditing, cardImport, changes, saving, canSave, favorite, photoSources, onChange, onSave, onDuplicate, onDelete, onCardScansChange, onUnauthenticated }: {
   contact: Contact;
+  /** Called with the contact's details once they are loaded, and again after each save. */
+  onDetails: (details: ContactDetails) => void;
   /** The website's icon, shown beside it when the details are read. */
   websiteIconUrl?: string;
   /** Whether the form is shown, or the contact's details to read. */
@@ -513,13 +540,16 @@ function ContactEditor({ contact, websiteIconUrl, editing, onStopEditing, cardIm
   const [saveError, setSaveError] = useState<string>();
   const [saved, setSaved] = useState(false);
   const fieldsRef = useRef<HTMLFieldSetElement>(null);
+  // The latest onDetails, so loading does not start again each time the parent draws a new one.
+  const detailsLoaded = useRef(onDetails);
+  useEffect(() => { detailsLoaded.current = onDetails; });
 
   useEffect(() => {
     if (isNew) return;
     const controller = new AbortController();
     setLoadError(undefined);
     fetchContact(contact.id, controller.signal).then((result) => {
-      if (!controller.signal.aborted) setDetails(result);
+      if (!controller.signal.aborted) { setDetails(result); detailsLoaded.current(result); }
     }).catch((error: unknown) => {
       if (controller.signal.aborted) return;
       if (isUnauthorized(error)) onUnauthenticated();
@@ -569,7 +599,7 @@ function ContactEditor({ contact, websiteIconUrl, editing, onStopEditing, cardIm
     setSaveError(undefined);
     try {
       const updated = await onSave(details, update, card.state?.pages.map((page) => page.scan) ?? [], isNew ? newPhoto : undefined);
-      if (updated) { setDetails(updated); setSaved(true); }
+      if (updated) { setDetails(updated); setSaved(true); onDetails(updated); }
     } catch (error) {
       if (isUnauthorized(error)) onUnauthenticated();
       else setSaveError(errorMessage(error, "Could not save the contact. Try again."));

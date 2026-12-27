@@ -702,7 +702,7 @@ pub(crate) async fn site_images(domain: &str) -> Vec<FoundLogo> {
 }
 
 /// The pictures a page gives for sharing it: `og:image` and `twitter:image`, as https addresses.
-fn sharing_images(page: &str, base: &url::Url) -> Vec<url::Url> {
+pub(crate) fn sharing_images(page: &str, base: &url::Url) -> Vec<url::Url> {
     let lower = page.to_ascii_lowercase();
     let mut found = Vec::new();
     let mut rest = 0;
@@ -716,7 +716,8 @@ fn sharing_images(page: &str, base: &url::Url) -> Vec<url::Url> {
             continue;
         }
         let Some(address) = attribute_value(tag, "content") else { continue };
-        if let Ok(url) = base.join(address.trim()) {
+        // HTML writes & in an attribute as &amp;, which signed image addresses (LinkedIn's) need back as &.
+        if let Ok(url) = base.join(address.trim().replace("&amp;", "&").as_str()) {
             if url.scheme() == "https" && !found.contains(&url) {
                 found.push(url);
             }
@@ -825,6 +826,8 @@ mod tests {
             <meta name="description" content="x"><meta property="og:image" content="http://acme.com/insecure.png">"#;
         let found: Vec<String> = sharing_images(page, &base).iter().map(|url| url.to_string()).collect();
         assert_eq!(found, ["https://acme.com/share.png", "https://cdn.acme.com/t.jpg"]);
+        let signed = r#"<meta property="og:image" content="https://media.licdn.com/a.jpg?e=1&amp;v=beta&amp;t=x">"#;
+        assert_eq!(sharing_images(signed, &base)[0].as_str(), "https://media.licdn.com/a.jpg?e=1&v=beta&t=x");
     }
 
     #[test]
