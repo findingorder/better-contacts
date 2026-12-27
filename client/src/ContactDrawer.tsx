@@ -11,7 +11,7 @@ import { FindPhoto, NewContactPhoto } from "./PhotoFinder";
 import { findAvatarImageQuestion } from "./askPrompts";
 import { findImageEnabled } from "./features";
 import { PhoneFormatsContext } from "./contactsContext";
-import { formatPhone } from "./phoneNumbers";
+import { formatPhone, type PhoneFormats } from "./phoneNumbers";
 import { emptyDetails, newContactId, type CardImport } from "./newContact";
 import { cardPages } from "./scanImages";
 
@@ -75,6 +75,26 @@ function contactUpdate(details: ContactDetails, changes: ContactChanges): Contac
   return update;
 }
 
+/**
+ * The contact's phone numbers in the formats chosen in Settings, for those that differ from what will be saved, so a
+ * saved contact's numbers are stored in Outlook as they are shown. Text that is not a complete phone number stays as it
+ * is, and so do numbers whose format is "As stored in Outlook".
+ */
+function formattedPhones(details: ContactDetails, draft: ContactChanges, formats: PhoneFormats): ContactChanges {
+  const phones: ContactChanges = {};
+  const mobile = draft.mobilePhone !== undefined ? draft.mobilePhone : details.mobilePhone;
+  if (mobile?.trim()) {
+    const formatted = formatPhone(mobile, formats);
+    if (formatted !== mobile) phones.mobilePhone = formatted;
+  }
+  for (const key of ["businessPhones", "homePhones"] as const) {
+    const numbers = draft[key] ?? details[key] ?? [];
+    const formatted = numbers.map((number) => number.trim()).filter(Boolean).map((number) => formatPhone(number, formats));
+    if (JSON.stringify(formatted) !== JSON.stringify(numbers)) phones[key] = formatted;
+  }
+  return phones;
+}
+
 function isUnauthorized(error: unknown) {
   return error instanceof Error && error.message === "UNAUTHENTICATED";
 }
@@ -109,6 +129,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
   onDelete: (contact: Contact) => void;
   onUnauthenticated: () => void;
 }) {
+  const phoneFormats = useContext(PhoneFormatsContext);
   const [drafts, setDrafts] = useState(() => new Map<string, ContactChanges>());
   // The contact being edited; the others open in view mode, with a pencil to edit them.
   const [editingKey, setEditingKey] = useState<string>();
@@ -183,8 +204,10 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
     });
   }
 
-  async function save(draftKey: string, details: ContactDetails, draft: ContactChanges, scans: readonly Blob[], photo?: FoundPhoto) {
+  async function save(draftKey: string, details: ContactDetails, edits: ContactChanges, scans: readonly Blob[], photo?: FoundPhoto) {
     if (saving.current) return;
+    // Saved with its phone numbers in the formats chosen in Settings, even those that were not edited.
+    const draft = { ...edits, ...formattedPhones(details, edits, phoneFormats) };
     saving.current = true;
     setSavingId(details.id);
     try {

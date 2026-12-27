@@ -232,8 +232,9 @@ without its country code: `02079460123` finds `+44 20 7946 0123`.
 
 **Settings → Phone numbers** chooses how numbers are shown, separately for U.S. and international numbers, in the list,
 the cards and the contact details (`client/src/phoneNumbers.ts`, with libphonenumber-js). The default, **As stored in
-Outlook**, shows them unchanged. The choice never changes what is stored, and the edit form always shows the stored
-number. The U.S. format covers every +1 number, and ten-digit numbers without a country code. International numbers need
+Outlook**, shows them unchanged. Saving or creating a contact in the app stores all its numbers in Outlook in the chosen
+formats, the ones not edited too (`formattedPhones` in `ContactDrawer.tsx`); contacts not saved here keep their numbers
+as they are. The edit form shows the stored number. The U.S. format covers every +1 number, and ten-digit numbers without a country code. International numbers need
 their country code; anything that is not one complete phone number is shown as stored.
 
 ## Business card scans
