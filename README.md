@@ -93,6 +93,11 @@ Actions allowance of a private repository.
 
 Users sign in with **Sign in with Microsoft**. Microsoft's own page asks for their email address, password, and any multi-factor verification, so Better Contacts never handles credentials and users never configure anything. **Settings → Account** shows who is signed in and offers **Use a different account** and **Sign out**.
 
+The sign-in screen says that the app keeps card scans and original images in the user's OneDrive. **Settings → Where
+your data is kept** (`client/src/DataSettings.tsx`) lists everything the app keeps outside the contacts' own fields: the
+OneDrive app folder, the mailbox folder for accounts without OneDrive, the open extensions on contacts and on the
+account, and the sign-in and API key kept only on the computer.
+
 The app uses the authorization code flow with PKCE. The refresh token is stored in an owner-only file, `~/.local/share/us.findingorder.BetterContacts/microsoft-sign-in.json`.
 
 The app ships with its own Microsoft Entra client ID, set in `src-tauri/src/auth.rs`, and signs in through the `common` authority. That app registration must:

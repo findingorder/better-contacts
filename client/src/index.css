@@ -524,6 +524,11 @@ button { cursor: pointer; }
 .phone-settings-formats label { display: grid; gap: 7px; width: min(280px, 100%); color: var(--fo-text); font-size: calc(12px * var(--contacts-font-scale)); font-weight: 600; }
 .phone-settings-formats select { padding: 7px 8px; border: 1px solid var(--fo-border); border-radius: 4px; color: var(--fo-text); background: var(--fo-editor); font-size: calc(12px * var(--contacts-font-scale)); }
 .card-settings-note { max-width: 520px; margin: 14px 0 0; color: var(--fo-muted); font-size: calc(12px * var(--contacts-font-scale)); line-height: 1.45; }
+.data-settings-lead { max-width: 620px; margin: 0 0 14px; line-height: 1.5; }
+.data-settings-table { max-width: 720px; border-collapse: collapse; font-size: calc(13px * var(--contacts-font-scale)); line-height: 1.45; }
+.data-settings-table th, .data-settings-table td { padding: 8px 12px; border-bottom: 1px solid var(--fo-border); text-align: left; vertical-align: top; }
+.data-settings-table thead th { color: var(--fo-muted); font-weight: 600; }
+.data-settings-table tbody th { width: 40%; font-weight: 500; }
 
 /* The file picker in a window of its own fills the window. */
 .file-picker.file-picker-window { display: flex; flex-direction: column; width: 100vw; height: 100vh; border: 0; border-radius: 0; box-shadow: none; }

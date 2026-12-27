@@ -17,6 +17,7 @@ import { PhotoSettings } from "./PhotoSettings";
 import { findImageEnabled } from "./features";
 import { matchesContactSearch } from "./contactSearch";
 import { PhoneSettings } from "./PhoneSettings";
+import { DataSettings } from "./DataSettings";
 import { defaultPhoneFormats, formatPhone, internationalPhoneFormats, usPhoneFormats, type PhoneFormats } from "./phoneNumbers";
 import { ContactDrawer } from "./ContactDrawer";
 import { ContactsContext, PhoneFormatsContext } from "./contactsContext";
@@ -29,7 +30,7 @@ import { blendHex, defaultTablePreferences, resolveTablePalette, resolveTableThe
 ModuleRegistry.registerModules([AllCommunityModule]);
 
 type View = "list" | "cards";
-type SettingsPage = "appearance" | "cards" | "phones" | "photos" | "ai" | "account";
+type SettingsPage = "appearance" | "cards" | "phones" | "photos" | "ai" | "data" | "account";
 type ContactIndexField = "firstName" | "lastName" | "company";
 type IndexedCard = { contact: Contact; letter: string };
 type ContactScrollAnchor = { firstContactId: string; visibleSelectedId?: string };
@@ -638,6 +639,8 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
             allPhotoSources.filter((name) => name === source ? on : current.includes(name)))} />
           : settingsPage === "cards"
           ? <CardSettings fileDialog={cardFileDialog} onFileDialogChange={setCardFileDialog} />
+          : settingsPage === "data"
+          ? <DataSettings />
           : settingsPage === "phones"
           ? <PhoneSettings formats={phoneFormats} onChange={setPhoneFormats} />
           : <SettingsView mode={mode} onModeChange={onModeChange} fontSize={fontSize} onFontSizeChange={setFontSize} accentColor={accentColor} onAccentColorChange={setAccentColor} themeFamilies={betterContactsThemeFamilies} selectedThemeFamilyId={themeFamily.id} onThemeFamilyChange={changeThemeFamily} tablePreferences={tablePreferences} onTablePreferencesChange={setTablePreferences} />}</div>
@@ -845,6 +848,7 @@ function SettingsNavigation({ page, onPageChange, onClose }: { page: SettingsPag
     <button className="settings-navigation-link" type="button" aria-current={page === "phones" ? "page" : undefined} onClick={() => onPageChange("phones")}>Phone numbers</button>
     {findImageEnabled && <button className="settings-navigation-link" type="button" aria-current={page === "photos" ? "page" : undefined} onClick={() => onPageChange("photos")}>Contact images</button>}
     <button className="settings-navigation-link" type="button" aria-current={page === "ai" ? "page" : undefined} onClick={() => onPageChange("ai")}>AI agent</button>
+    <button className="settings-navigation-link" type="button" aria-current={page === "data" ? "page" : undefined} onClick={() => onPageChange("data")}>Where your data is kept</button>
     <button className="settings-navigation-link" type="button" aria-current={page === "account" ? "page" : undefined} onClick={() => onPageChange("account")}>Account</button>
   </nav></Sidebar>;
 }
@@ -1449,6 +1453,7 @@ function ContactsSession(props: Parameters<typeof ContactsApp>[0]) {
         {(signInError ?? auth.error) && <p className="fo-auth-error" role="alert">{signInError ?? auth.error}</p>}
         <a className="fo-auth-button" href={auth.loginUrl}>Sign in with Microsoft</a>
         <p className="contacts-auth-hint">Use the email address and password for your Microsoft 365, Outlook.com, or Exchange account. Microsoft may also ask for a verification code.</p>
+        <p className="contacts-auth-hint">Better Contacts reads and edits your Outlook contacts, and keeps business card scans and original images in a Better Contacts folder in your OneDrive.</p>
       </main>
     </div>;
   }
