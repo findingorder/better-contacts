@@ -169,6 +169,8 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
   // The Ask panel: whether it is open, whether it has been opened (it is kept once it has), and the AI agent it asks.
   const [askOpen, setAskOpen] = useState(false);
   const [askStarted, setAskStarted] = useState(false);
+  // A question for the AI agent asked from elsewhere, such as the avatar menu's Ask Claude to Find Image.
+  const [askRequest, setAskRequest] = useState<{ text: string; count: number }>();
   // Paste Image from an image search in the Ask panel, passed to the contact details panel to crop and save.
   const [pasteImageRequest, setPasteImageRequest] = useState<{ contactId: string; count: number; found?: { image: Blob; page: string } }>();
   const [agent, setAgent] = useState<{ name: string; configured: boolean }>({ name: "AI Agent", configured: false });
@@ -632,13 +634,14 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
         onPick={(file) => { setCardPickerOpen(false); openNewContactFromCard(file); }}
         onSystemDialog={() => { setCardPickerOpen(false); cardInputRef.current?.click(); }} />}
       <ContactsContext.Provider value={contacts}><ContactDrawer contact={isSettings ? undefined : creatingContact ? newContact : selectedContact} cardImport={creatingContact ? cardImport : undefined} avatarColor={selectedContact && avatarColors.get(selectedContact.id)} pasteImageRequest={pasteImageRequest} onUnauthenticated={markUnauthenticated}
+        agentName={agent.name} onAskAgent={(text) => { setAskStarted(true); setAskOpen(true); setAskRequest((current) => ({ text, count: (current?.count ?? 0) + 1 })); }}
         onClose={closeDrawer} onCreated={showAddedContact} onCardScanChange={changeCardScan}
         photoSources={photoSources} onPhotoSaved={(id) => setContacts((current) => current.map((contact) => contact.id === id ? { ...contact, photoVersion: Date.now() } : contact))} onDuplicate={(contact) => void duplicate(contact)} onDelete={requestDelete}
         onFavoriteSaved={(id, favorite) => setContacts((current) => current.map((contact) => contact.id === id ? { ...contact, favorite } : contact))}
         onSaved={(updated) => setContacts((current) => current.map((contact) => contact.id === updated.id ? { ...contact, ...updated } : contact))} /></ContactsContext.Provider>
     </div>
     {/* Beside the contacts, so the contact details panel stays open to its left. Kept when closed, with its chat. */}
-    {askStarted && <AskPanel agentName={agent.name} configured={agent.configured} hidden={!askOpen}
+    {askStarted && <AskPanel agentName={agent.name} configured={agent.configured} hidden={!askOpen} request={askRequest}
       contact={isSettings || creatingContact ? undefined : selectedContact ?? undefined}
       onClose={() => setAskOpen(false)} onOpenSettings={openAiSettings}
       onPasteImage={(found) => { if (selectedContact) setPasteImageRequest((current) => ({ contactId: selectedContact.id, count: (current?.count ?? 0) + 1, found })); }} />}

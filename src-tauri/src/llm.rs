@@ -546,6 +546,9 @@ impl Agent<'_> {
         if name == "show_images" {
             return self.show_images(input).await;
         }
+        if name == "show_contact_images" {
+            return self.show_contact_images(input).await;
+        }
         if self.contacts.is_none() {
             let loaded = crate::contact_queries::load_contacts(self.state).await
                 .map_err(|error| Stop::Failed(format!("Could not read your contacts for the AI agent: {}", error.message())))?;
@@ -554,6 +557,55 @@ impl Agent<'_> {
         let (answer, activity) = crate::contact_queries::run_tool(name, input, self.contacts.as_deref().unwrap_or_default());
         self.send(json!({ "activity": activity })).await?;
         Ok(json!(answer.to_string()))
+    }
+
+    /// Shows the images saved on the contacts the agent names, as thumbnails the user can click to put on the open
+    /// contact. Contacts without one are left out.
+    async fn show_contact_images(&mut self, input: &Value) -> Result<Value, Stop> {
+        if self.contacts.is_none() {
+            let loaded = crate::contact_queries::load_contacts(self.state).await
+                .map_err(|error| Stop::Failed(format!("Could not read your contacts for the AI agent: {}", error.message())))?;
+            self.contacts = Some(loaded);
+        }
+        let ids: Vec<String> = input["ids"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string)
+            .take(MAX_SHOWN_IMAGES).collect();
+        let mut shown = Vec::new();
+        let mut for_agent = Vec::new();
+        let mut lines = Vec::new();
+        for id in ids {
+            let name = self.contacts.as_deref().unwrap_or_default().iter().find(|contact| contact["id"].as_str() == Some(id.as_str()))
+                .map(|contact| contact["name"].as_str().unwrap_or("A contact").to_string());
+            let Some(name) = name else {
+                lines.push(format!("No contact has the id {id}."));
+                continue;
+            };
+            let bytes = match crate::contact_photos::contact_image(self.state, &id).await {
+                Ok(Some(bytes)) => bytes,
+                Ok(None) => { lines.push(format!("{name} has no image.")); continue; }
+                Err(error) => { lines.push(format!("{name}'s image could not be loaded: {}", error.message())); continue; }
+            };
+            let media_type = crate::card_scans::image_type(&bytes).map_or("image/jpeg", |(media_type, _)| media_type);
+            let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            lines.push(format!("Image {} shown: {name}'s", shown.len() + 1));
+            if bytes.len() <= MAX_IMAGE_BYTES_FOR_AGENT {
+                for_agent.push(json!({ "type": "text", "text": format!("Image {}:", shown.len() + 1) }));
+                for_agent.push(json!({ "type": "image", "source": { "type": "base64", "media_type": media_type, "data": data } }));
+            }
+            shown.push(json!({ "type": media_type, "data": data, "page": "", "caption": name }));
+        }
+        let count = shown.len();
+        if count > 0 {
+            self.send(json!({ "images": shown })).await?;
+        }
+        self.send(json!({ "activity": match count {
+            0 => "Found no contact images to show".to_string(),
+            1 => "Showed 1 contact’s image".to_string(),
+            _ => format!("Showed {count} contacts’ images"),
+        } })).await?;
+        lines.insert(0, format!("{count} contact images are shown to the user as thumbnails, numbered in this order; clicking one opens it to crop and save on the open contact."));
+        let mut content = vec![json!({ "type": "text", "text": lines.join("\n") })];
+        content.extend(for_agent);
+        Ok(Value::Array(content))
     }
 
     /// Downloads the images the agent found on the web and shows them in the reply, as thumbnails the user can click
@@ -705,7 +757,13 @@ impl Agent<'_> {
                     for (id, name, arguments) in round.calls.values() {
                         let input = serde_json::from_str(arguments).unwrap_or_else(|_| json!({}));
                         let answer = self.run_tool(name, &input).await?;
-                        let answer = answer.as_str().map_or_else(|| answer.to_string(), str::to_string);
+                        // ChatGPT takes only text from a tool: the text parts of an answer that has images too.
+                        let answer = match &answer {
+                            Value::String(text) => text.clone(),
+                            Value::Array(parts) => parts.iter().filter(|part| part["type"] == "text")
+                                .filter_map(|part| part["text"].as_str()).collect::<Vec<_>>().join("\n"),
+                            other => other.to_string(),
+                        };
                         conversation.push(json!({ "role": "tool", "tool_call_id": id, "content": answer }));
                     }
                 }

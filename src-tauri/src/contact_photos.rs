@@ -81,6 +81,24 @@ pub async fn photo(State(state): State<AppState>, Path(id): Path<String>) -> Api
     }
 }
 
+/// A contact's saved image, for the AI agent to offer: `None` when it has none, or only the placeholder initial.
+pub(crate) async fn contact_image(state: &AppState, id: &str) -> Result<Option<Vec<u8>>, ApiError> {
+    let path = photo_path(id)?;
+    if no_photo_known(id) {
+        return Ok(None);
+    }
+    let _permit = LOADING.acquire().await.map_err(|_| ApiError::Internal("Image loading stopped.".into()))?;
+    match state.graph.get_bytes(&path).await {
+        Ok(bytes) if is_placeholder_photo(&bytes) || image_type(&bytes).is_none() => Ok(None),
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.is_graph_status(StatusCode::NOT_FOUND) => {
+            NO_PHOTO.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(id.to_string(), Instant::now());
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// Marks the image the page saves in place of a removed image: Outlook does not let apps remove a contact's image, so
 /// the page saves the contact's initial instead, for Outlook and phones to show. This app shows its own initial then.
 const PLACEHOLDER_MARK: &[u8] = b"BetterContacts placeholder";

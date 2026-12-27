@@ -103,6 +103,15 @@ panel shows them as numbered thumbnails in the reply, each with the site it came
 same cropping panel as Paste Image, to crop and save to the open contact. The images also go back to Claude, so it can
 say which look like the right person. Each search and page opened shows in the reply as a line.
 
+The avatar menu's **Ask Claude to Find Image** (after the agent's name) opens the panel and asks, with the open
+contact: "Please find a suitable avatar image for {name}. If you can't find a picture of the person, find a picture of
+the company logo. If you are using the company logo, before you look anywhere else, look in this contacts database to
+see if there are other contacts with the same (or similar) company names, and offer those images." For that the agent
+also has `show_contact_images`: given contact ids from `query_contacts`, the server loads the images saved on those
+contacts (leaving out the placeholder initial) and the panel shows them as thumbnails captioned with each contact's
+name, to click and use as with images from the web. It works with ChatGPT too, which is sent only the text of the
+answer.
+
 ChatGPT cannot search the web here, so it (or Claude, when searching finds nothing) offers an image search instead: it writes a fenced
 `image-search` block (`{"query": "…", "kind": "person" | "logo"}`), which the panel shows as a card with **Bing
 Images** and **Google Images** buttons that open the search in the browser, and **Paste Image to …**, enabled once an

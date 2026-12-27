@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ClipboardPaste, Copy, Crop, ExternalLink, Globe, ImageUp, Pencil, Plus, Star, Trash2, UserRoundSearch, X } from "lucide-react";
+import { ClipboardPaste, Copy, Crop, ExternalLink, Globe, ImageUp, Pencil, Plus, Sparkles, Star, Trash2, UserRoundSearch, X } from "lucide-react";
 import { addCardScan, canLookUpPhoto, clipboardHasImage, clipboardImage, createContact, deleteContactPhoto, fetchContactImage, fetchContactOriginal, fetchPhotoOrigin, type FoundPhoto, type PhotoOrigin, type PhotoSource, fetchContact, fetchWebsiteIcon, openWebAddress, readBusinessCard, refreshWebsiteIcon, websiteIconImage, updateContact, updateContactFavorite, type Contact, type CardScan, type ContactAddress, type ContactChanges, type ContactDetails, type ContactEmailAddress } from "./api";
 import type { AvatarColor } from "./avatarPalette";
 import { CardScans, ScanViewer } from "./CardScans";
@@ -80,10 +80,14 @@ function errorMessage(error: unknown, fallback: string) {
   return error instanceof Error && error.message !== "Failed to fetch" ? error.message : fallback;
 }
 
-export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, pasteImageRequest, onClose, onSaved, onCreated, onFavoriteSaved, onCardScanChange, onPhotoSaved, onDuplicate, onDelete, onUnauthenticated }: {
+export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, pasteImageRequest, agentName, onAskAgent, onClose, onSaved, onCreated, onFavoriteSaved, onCardScanChange, onPhotoSaved, onDuplicate, onDelete, onUnauthenticated }: {
   contact?: Contact;
   /** Raised to paste the clipboard's image onto the contact, as Paste Image does: from an image search in Ask Claude. */
   pasteImageRequest?: { contactId: string; count: number; found?: { image: Blob; page: string } };
+  /** The AI agent's name, Claude or ChatGPT, for the avatar menu's Ask Claude to Find Image. */
+  agentName: string;
+  /** Opens the Ask panel and asks the AI agent this question about the open contact. */
+  onAskAgent: (question: string) => void;
   /** With a new contact: the scanned card to fill it in from. */
   cardImport?: CardImport;
   avatarColor?: AvatarColor;
@@ -354,6 +358,14 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
     }
   }
 
+  /** What Ask Claude to Find Image asks, for the open contact. */
+  function findImageQuestion() {
+    const name = personName || contact?.companyName?.trim() || "this contact";
+    return `Please find a suitable avatar image for ${name}. If you can't find a picture of the person, find a picture of the company logo. `
+      + "If you are using the company logo, before you look anywhere else, look in this contacts database to see if there are other contacts "
+      + "with the same (or similar) company names, and offer those images.";
+  }
+
   /** Opens the website's icon to crop and save as the contact's image, redrawn larger by the AI agent if it is small. */
   async function applyWebsiteIcon() {
     if (!contact || !shownWebsiteIcon) return;
@@ -392,6 +404,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
     } else if (canFindPhoto) {
       items.push({ id: "find", label: "Find Image", icon: <UserRoundSearch size={14} />, onSelect: () => startPhotoSearch() });
     }
+    items.push({ id: "ask", label: `Ask ${agentName} to Find Image`, icon: <Sparkles size={14} />, onSelect: () => onAskAgent(findImageQuestion()) });
     items.push({ id: "file", label: "Choose Image File…", icon: <ImageUp size={14} />, onSelect: () => photoFileInput?.click() });
     items.push({ id: "paste", label: "Paste Image", icon: <ClipboardPaste size={14} />, disabled: !clipboardImageReady, onSelect: () => void pasteImage() });
     items.push({ id: "favicon", label: "Use Website Favicon", icon: <Globe size={14} />, disabled: !shownWebsiteIcon, onSelect: () => void applyWebsiteIcon() });

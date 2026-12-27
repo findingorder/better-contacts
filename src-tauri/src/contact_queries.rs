@@ -73,6 +73,22 @@ pub fn tool_definitions() -> Vec<Value> {
             }
         }),
         json!({
+            "name": "show_contact_images",
+            "description": "Show the images (avatars) saved on some of the user's contacts as thumbnails in your reply, which the user \
+                can click to crop and save as the image of the contact they have open. Use it to offer an image another contact \
+                already has, such as the company logo on other contacts at the same company: find them first with \
+                query_contacts (company contains, or starts with, a distinctive part of the company name, to catch similar \
+                spellings). Contacts without an image are left out; the answer says which were shown, numbered in order, \
+                and for Claude includes the images, so you can check them.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "ids": { "type": "array", "items": { "type": "string" }, "description": "Contact ids from query_contacts, at most 8." }
+                },
+                "required": ["ids"]
+            }
+        }),
+        json!({
             "name": "get_contact",
             "description": "Every detail of one contact, notes included, by the id that query_contacts gives.",
             "input_schema": {
