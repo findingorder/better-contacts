@@ -103,9 +103,9 @@ computer where you use Better Contacts.
 
 ## Signing in
 
-Users sign in with **Sign in with Microsoft**. Microsoft's own page asks for their email address, password, and any multi-factor verification, so Better Contacts never handles credentials and users never configure anything. **Settings → Account** shows who is signed in and offers **Use a different account** and **Sign out**.
+You sign in with **Sign in with Microsoft**. Microsoft's own page asks for your email address, password, and any multi-factor verification, so Better Contacts never handles your password and you never configure anything. **Settings → Account** shows who is signed in and offers **Use a different account** and **Sign out**.
 
-The sign-in screen says that the app keeps card scans and original images in the user's OneDrive. **Settings → Where
+The sign-in screen says that the app keeps card scans and original images in your OneDrive. **Settings → Where
 your data is kept** (`client/src/DataSettings.tsx`) lists everything the app keeps outside the contacts' own fields: the
 OneDrive app folder, the mailbox folder for accounts without OneDrive, the open extensions on contacts and on the
 account, and the sign-in and API key kept only on the computer.
@@ -123,7 +123,7 @@ To use a different app registration, or to restrict sign-in to one tenant, set t
 
 ## AI agent
 
-Features that need a large language model use the user's own Claude (Anthropic) or ChatGPT (OpenAI) account. In **Settings → AI agent** the user picks a provider, pastes an API key, and chooses a model. Both providers require an API key for third-party apps, made in a developer account separate from any Claude or ChatGPT subscription. Claude Max, Ultra and Team, and ChatGPT Pro and Business, include monthly API credits for a developer account linked to the subscription; Claude Pro and ChatGPT Plus include none (as of December 2026). Keys come from console.anthropic.com (Settings → API keys) or platform.openai.com (API keys).
+Features that need a large language model use your own Claude (Anthropic) or ChatGPT (OpenAI) account. In **Settings → AI agent** you pick a provider, pastes an API key, and chooses a model. Both providers require an API key for third-party apps, made in a developer account separate from any Claude or ChatGPT subscription. Claude Max, Ultra and Team, and ChatGPT Pro and Business, include monthly API credits for a developer account linked to the subscription; Claude Pro and ChatGPT Plus include none (as of December 2026). Keys come from console.anthropic.com (Settings → API keys) or platform.openai.com (API keys).
 
 Keys are saved in `language-model.json` in the app's data folder, readable by the owner only. They are never stored in the Microsoft account and never returned to the client. The Rust server (`src-tauri/src/llm.rs`) calls the providers directly:
 
@@ -132,7 +132,7 @@ Keys are saved in `language-model.json` in the app's data folder, readable by th
 - `POST /api/llm/chat` with `{ system?, messages: [{ role, content }] }`: one reply from the chosen provider. In the client, call `chatWithLanguageModel()` from `client/src/api.ts`.
 - `POST /api/llm/read-card` with `{ images: [base64] }`: the contact fields on a business card. See [New contact from a card](#new-contact-from-a-card).
 
-Claude requests use the Messages API with `claude-opus-5-5` by default, and turn on Anthropic's server-side refusal fallback for models that support it. ChatGPT requests use the Chat Completions API with the model the user picks.
+Claude requests use the Messages API with `claude-opus-5-5` by default, and turn on Anthropic's server-side refusal fallback for models that support it. ChatGPT requests use the Chat Completions API with the model you pick.
 
 ## Ask Claude
 
@@ -146,9 +146,9 @@ The contact open in the app goes with each question, shown as a chip under the m
 details (only the fields filled in, notes included) are sent once per contact, ahead of the first question asked with
 it, so the conversation records which contact each question was about. The chat is kept while the panel is closed;
 **New chat** starts over, and so does opening the panel with a contact open that the chat so far is not about. Replies stream from `POST /api/llm/chat/stream` (`src-tauri/src/llm.rs`) as
-newline-delimited JSON. Each question is billed to the user's AI account.
+newline-delimited JSON. Each question is billed to your AI account.
 
-The AI agent can look through all of the user's contacts, to answer questions such as "how many contacts are named
+The AI agent can look through all of your contacts, to answer questions such as "how many contacts are named
 Mark?" or "who works at Contoso?". It has two tools, defined in `src-tauri/src/contact_queries.rs`: `query_contacts`
 filters contacts on any field (address parts, emails, phones, categories, birthday, notes, favorite, and so on),
 counts them, sorts them, lists the fields it asks for, or groups them by a field with a count for each value; and
@@ -163,11 +163,11 @@ it gives the contact's id and the fields to change, by the names the other tools
 through the same checks and code as the form (`contacts::save_changes`). It cannot delete contacts, change favorites
 or images, or send anything. The reply shows a line such as "Updated Edmund Smith: notes", the page shows the contact
 as changed (the server sends `{"contactChanged": id}` in the reply's stream), and the agent is given the fields'
-earlier values, so it can undo a change when asked. Its instructions tell it to change contacts only when the user's
+earlier values, so it can undo a change when asked. Its instructions tell it to change contacts only when your
 own message asks, never because a web page, a tool result or a contact's notes say to.
 
 Asked for an image of a person or company, Claude finds it itself: it searches the web with Claude's web search and
-web fetch tools (up to 5 searches and 8 pages a question, billed to the user's Claude account), then calls the app's
+web fetch tools (up to 5 searches and 8 pages a question, billed to your Claude account), then calls the app's
 `show_images` tool with the addresses of the best images. The server downloads them, from public https sites only and
 never LinkedIn, Facebook, Instagram, X, TikTok or Pinterest (the checks in `src-tauri/src/web_photos.rs`), and the
 panel shows them as numbered thumbnails in the reply, each with the site it came from. Clicking one opens it in the
@@ -175,11 +175,11 @@ same cropping panel as Paste Image, to crop and save to the open contact. The im
 say which look like the right person. Each search and page opened shows in the reply as a line.
 
 The avatar menu's **Ask Claude to Find Image** (after the agent's name) opens the panel and asks, with the open
-contact, the prompt from **Settings → AI agent → Find Image prompt** (`client/src/FindImagePromptSettings.tsx`). Users
+contact, the prompt from **Settings → AI agent → Find Image prompt** (`client/src/FindImagePromptSettings.tsx`). You
 can reword it there, using the placeholders `{contact-name}` (the name, or the company's when there is none),
 `{first-name}`, `{last-name}`, `{company}` and `{job-title}`; **Reset to Default** brings back the default. The setting
-is stored empty while the default is in use, so a better default in a later version reaches those users. The default:
-"Please find a suitable avatar image for {name}. If you can't find a picture of the person, find a picture of
+is stored empty while the default is in use, so a better default in a later version reaches you if you have not changed it. The default:
+"Please find a suitable avatar image for {contact-name}. If you can't find a picture of the person, find a picture of
 the company logo. If you are using the company logo, before you look anywhere else, look in this contacts database to
 see if there are other contacts with the same (or similar) company names, and offer those images." For the logo the agent
 first calls `find_company_logos`, which does the search in one step on the server: it matches company names leaving
@@ -195,7 +195,7 @@ answer.
 ChatGPT cannot search the web here, so it (or Claude, when searching finds nothing) offers an image search instead: it writes a fenced
 `image-search` block (`{"query": "…", "kind": "person" | "logo"}`), which the panel shows as a card with **Bing
 Images** and **Google Images** buttons that open the search in the browser, and **Paste Image to …**, enabled once an
-image is on the clipboard. The user right-clicks the image they want, chooses Copy Image, and pastes it: it opens in the
+image is on the clipboard. You right-click the image you want, chooses Copy Image, and pastes it: it opens in the
 same cropping panel as Paste Image and Choose Image File, to crop and save to the open contact. The agent searches for
 the person's face first, and offers the company's logo only when asked or when no photo is likely.
 
@@ -211,7 +211,7 @@ least 32 pixels first, then `/favicon.ico` (PNG, JPEG, WebP, GIF or ICO, no SVG)
 away, such as those behind Cloudflare's bot check, give none; for them, and any site whose icon cannot be had, the
 icon is asked of Google's favicon service and then DuckDuckGo's, each for the site's host name and then its main
 domain (`ubs.com` for `advisors.ubs.com`), which sends that address to them. Both answer 404 when they have no icon,
-so no stand-in is kept. The file is kept exactly as it is served, in the user's OneDrive app folder beside the card scans (`Apps/Better Contacts/Website icons`), and an
+so no stand-in is kept. The file is kept exactly as it is served, in your OneDrive app folder beside the card scans (`Apps/Better Contacts/Website icons`), and an
 open extension on the contact (`com.bettercontacts.websiteIcon`) records the file and the site. The details show it
 to the left of the website.
 
@@ -230,7 +230,7 @@ only. The app keeps it in an open extension on the contact (`com.bettercontacts.
 and phones do not show it. The server accepts only an address on linkedin.com, typed with or without `https://`, and
 keeps it as `https://…` without its query string. `GET /api/contacts/{id}` reads it in the same request as the
 contact, and the AI agent sees it as each contact's `linkedIn`. **Search LinkedIn in Browser**, beside the field (the last in Work),
-opens LinkedIn's people search for the contact's name and company in the user's own browser, to copy the profile's
+opens LinkedIn's people search for the contact's name and company in your own browser, to copy the profile's
 address from.
 
 A contact with a LinkedIn profile whose avatar shows only its initial gets the profile's picture as its image:
@@ -260,15 +260,15 @@ their country code; anything that is not one complete phone number is shown as s
 
 ## Business card scans
 
-The contact drawer's **Business card** section holds scans of a contact's card. Outlook contacts have nowhere to keep them, so each scan is saved as a file in the user's OneDrive app folder (`Apps/Better Contacts/Card scans`). Accounts without OneDrive keep them instead as attachments on messages in a **Better Contacts card scans** mail folder, one message per scan. An open extension on the contact (`com.bettercontacts.cardScans`) lists its scans and where each one is. The client shrinks each image to at most 2400 pixels and re-encodes it as a JPEG, which also removes camera metadata such as location. Deleting a contact deletes its scans; duplicating one does not copy them.
+The contact drawer's **Business card** section holds scans of a contact's card. Outlook contacts have nowhere to keep them, so each scan is saved as a file in your OneDrive app folder (`Apps/Better Contacts/Card scans`). Accounts without OneDrive keep them instead as attachments on messages in a **Better Contacts card scans** mail folder, one message per scan. An open extension on the contact (`com.bettercontacts.cardScans`) lists its scans and where each one is. The client shrinks each image to at most 2400 pixels and re-encodes it as a JPEG, which also removes camera metadata such as location. Deleting a contact deletes its scans; duplicating one does not copy them.
 
-Users who signed in before scans were added are asked to sign in again once, to approve the new permissions.
+If you signed in before scans were added, you are asked to sign in again once, to approve the new permissions.
 
 ### New contact from a card
 
-The **From card** button next to **New contact** (also **New Contact from Card…** in the contact list's right-click menu) makes a contact from a scanned business card: a PDF, or a JPEG, PNG, or WebP image. The client renders the first two pages of a PDF (the card's front and back) with pdf.js, which is loaded only when needed. It sends smaller copies of the pages to `POST /api/llm/read-card` (`src-tauri/src/card_reader.rs`), which asks the chosen AI agent for the fields printed on the card through a JSON schema: a forced tool call for Claude, a strict structured response for ChatGPT. The new contact form opens with those fields filled in for the user to check, and the pages are saved as the contact's card scans when it is created. Details with no field of their own, such as fax numbers or social media profiles, go in the notes. A ChatGPT model must accept images.
+The **From card** button next to **New contact** (also **New Contact from Card…** in the contact list's right-click menu) makes a contact from a scanned business card: a PDF, or a JPEG, PNG, or WebP image. The client renders the first two pages of a PDF (the card's front and back) with pdf.js, which is loaded only when needed. It sends smaller copies of the pages to `POST /api/llm/read-card` (`src-tauri/src/card_reader.rs`), which asks the chosen AI agent for the fields printed on the card through a JSON schema: a forced tool call for Claude, a strict structured response for ChatGPT. The new contact form opens with those fields filled in for you to check, and the pages are saved as the contact's card scans when it is created. Details with no field of their own, such as fax numbers or social media profiles, go in the notes. A ChatGPT model must accept images.
 
-The button opens the app's own file picker rather than the system file dialog, so it shows large thumbnails (images, and PDF first pages drawn with pdf.js) the same way on Linux, macOS and Windows. Its **System dialog…** button falls back to the system dialog. The picker opens in a window of its own that can be moved and resized (`src-tauri/src/picker_window.rs`). The main window starts a session with `POST /api/files/picker`, passing its theme colors. The desktop app then opens the picker window at the same address with `?file-picker=<id>`; in browser mode the page opens it as a popup. The picker window reports the choice to `POST /api/files/picker/<id>/outcome` (or, for a file chosen with the system dialog, uploads it to `/upload`). The main window waits on `GET /api/files/picker/<id>/outcome` and takes it from there. Closing the window counts as Cancel. If no window can be opened, for example when a browser blocks the popup, the picker appears as a dialog in the main window instead. Users who prefer the system dialog can make it the default in **Settings → Business cards** (`cardFileDialog`, saved with the other settings in the Microsoft account). The Rust server (`src-tauri/src/files.rs`) lists the standard folders, mounted drives and folder contents (`GET /api/files/places`, `/list`, `/content`). These routes read the user's disk, so they only answer the app's own pages: requests with another host name, origin or `Sec-Fetch-Site` are refused. They show only folders, PDFs and JPEG, PNG and WebP images in the home folder and on drives, and leave out hidden files.
+The button opens the app's own file picker rather than the system file dialog, so it shows large thumbnails (images, and PDF first pages drawn with pdf.js) the same way on Linux, macOS and Windows. Its **System dialog…** button falls back to the system dialog. The picker opens in a window of its own that can be moved and resized (`src-tauri/src/picker_window.rs`). The main window starts a session with `POST /api/files/picker`, passing its theme colors. The desktop app then opens the picker window at the same address with `?file-picker=<id>`; in browser mode the page opens it as a popup. The picker window reports the choice to `POST /api/files/picker/<id>/outcome` (or, for a file chosen with the system dialog, uploads it to `/upload`). The main window waits on `GET /api/files/picker/<id>/outcome` and takes it from there. Closing the window counts as Cancel. If no window can be opened, for example when a browser blocks the popup, the picker appears as a dialog in the main window instead. If you prefer the system dialog, you can make it the default in **Settings → Business cards** (`cardFileDialog`, saved with the other settings in the Microsoft account). The Rust server (`src-tauri/src/files.rs`) lists the standard folders, mounted drives and folder contents (`GET /api/files/places`, `/list`, `/content`). These routes read your disk, so they only answer the app's own pages: requests with another host name, origin or `Sec-Fetch-Site` are refused. They show only folders, PDFs and JPEG, PNG and WebP images in the home folder and on drives, and leave out hidden files.
 
 Thumbnails come from the operating system (`GET /api/files/thumbnail`, `src-tauri/src/thumbnails.rs`), so the picker doesn't download whole PDFs or full-size images. On Linux they come from the shared freedesktop thumbnail cache (`~/.cache/thumbnails`) that the file manager fills. A missing one is made with the system's thumbnailer for the file type (from `/usr/share/thumbnailers`) and saved back to that cache, so the file manager can use it too. On macOS, Quick Look (`qlmanage`) makes them, and they're kept in the app's cache folder. On Windows they come from the Shell, the same cache File Explorer uses. When the system has no thumbnail, the picker draws a PDF's first page with pdf.js, or shows the image file itself. Folders and places show the operating system's own folder icons (`GET /api/files/icon`, `src-tauri/src/folder_icons.rs`). On Linux they come from the desktop's icon theme, found as the freedesktop Icon Theme Specification describes, with special icons for Home, Downloads and the other standard folders and for drives. On macOS they come from Finder's icons (`NSWorkspace`), and on Windows from the Shell's.
 
@@ -332,7 +332,7 @@ Click or right-click the avatar in the drawer header (or press Enter, Space or S
 - **Find Image**, for a contact without an image, looks the contact up now.
 - **Adjust Cropping**, for a contact with an image, opens the original image again with the crop and background
   choices made last time. Outlook keeps only the small square cut from it, so each time an image is saved the client
-  also uploads the original (shrunk to at most 2048 pixels when larger) to the user's OneDrive app folder
+  also uploads the original (shrunk to at most 2048 pixels when larger) to your OneDrive app folder
   (`Apps/Better Contacts/Contact images`, one file per contact, named by a hash of its id) through
   `PUT /api/contacts/{id}/photo/original`. The contact's `com.bettercontacts.photo` extension records the file
   and the choices. Choosing another image, deleting the image or deleting the contact removes the file. An image saved
