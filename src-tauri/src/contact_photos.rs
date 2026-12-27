@@ -108,7 +108,7 @@ fn is_placeholder_photo(bytes: &[u8]) -> bool {
 }
 
 /// Where a saved image came from, kept on the contact so Find a Different Image can pass over the same one.
-const SOURCE_EXTENSION: &str = "com.bettercontacts.photo";
+pub(crate) const SOURCE_EXTENSION: &str = "com.bettercontacts.photo";
 
 #[derive(Deserialize)]
 pub struct SaveQuery {
@@ -149,7 +149,8 @@ async fn record_source(state: &AppState, id: &str, source: &str, domain: &str) {
     fields.insert("source".into(), json!(source));
     fields.insert("domain".into(), json!(domain));
     fields.insert("originalFile".into(), json!(""));
-    fields.insert("settings".into(), Value::Null);
+    // Outlook refuses a null value in an open extension; an empty string stands for no settings.
+    fields.insert("settings".into(), json!(""));
     if let Err(error) = save_extension(&state.graph, id, SOURCE_EXTENSION, fields).await {
         eprintln!("Could not record where a contact's image came from: {error:?}");
     }
@@ -245,7 +246,7 @@ pub async fn save_original(State(state): State<AppState>, Path(id): Path<String>
     fields.insert("source".into(), record["source"].clone());
     fields.insert("domain".into(), record["domain"].clone());
     fields.insert("originalFile".into(), json!(file));
-    fields.insert("settings".into(), serde_json::to_value(&settings).unwrap_or(Value::Null));
+    fields.insert("settings".into(), serde_json::to_value(&settings).unwrap_or_else(|_| json!("")));
     save_extension(&state.graph, &id, SOURCE_EXTENSION, fields).await
         .map_err(|error| error.graph_as("Could not record the original image."))?;
     if let Some(old) = record["originalFile"].as_str().filter(|old| !old.is_empty() && *old != file) {
