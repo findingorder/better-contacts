@@ -22,6 +22,8 @@ const MAX_ICON_BYTES: usize = 500_000;
 const MAX_TRIES: usize = 5;
 /// The size an icon is shown at, in device pixels: icons this big or a little bigger are preferred.
 const WANTED_PIXELS: u32 = 32;
+/// Icons smaller than this on either side are enlarged to it, square, so they can serve as a contact's image.
+const KEPT_PIXELS: u32 = 128;
 
 /// `POST /api/contacts/{id}/website-icon`: fetches the icon of the contact's website, as saved in Outlook, and keeps
 /// it, replacing any kept before. With no website, or none whose icon can be found, the kept icon is removed.
@@ -37,6 +39,7 @@ pub async fn refresh(State(state): State<AppState>, Path(id): Path<String>) -> A
         Some(site) => site_icon(site).await,
         None => None,
     };
+    let found = found.map(|(bytes, content_type, extension)| enlarged(&bytes).unwrap_or((bytes, content_type, extension)));
     let Some((bytes, content_type, extension)) = found else {
         if record.is_some() {
             save_record(graph, &id, None, None).await?;
@@ -189,6 +192,25 @@ fn favicon_links(page: &str, base: &url::Url) -> Vec<url::Url> {
     found.into_iter().map(|(_, url)| url).collect()
 }
 
+/// An icon smaller than `KEPT_PIXELS` on either side, enlarged to fit a square of that size, centered on a
+/// transparent background, as a PNG. `None` for an icon that is large enough, or that cannot be read.
+fn enlarged(bytes: &[u8]) -> Option<(Vec<u8>, &'static str, &'static str)> {
+    let icon = image::load_from_memory(bytes).ok()?;
+    let (width, height) = (icon.width(), icon.height());
+    if width == 0 || height == 0 || (width >= KEPT_PIXELS && height >= KEPT_PIXELS) {
+        return None;
+    }
+    let scale = f64::from(KEPT_PIXELS) / f64::from(width.max(height));
+    let fitted_width = ((f64::from(width) * scale).round() as u32).clamp(1, KEPT_PIXELS);
+    let fitted_height = ((f64::from(height) * scale).round() as u32).clamp(1, KEPT_PIXELS);
+    let fitted = image::imageops::resize(&icon.to_rgba8(), fitted_width, fitted_height, image::imageops::FilterType::Lanczos3);
+    let mut square = image::RgbaImage::new(KEPT_PIXELS, KEPT_PIXELS);
+    image::imageops::overlay(&mut square, &fitted, i64::from((KEPT_PIXELS - fitted_width) / 2), i64::from((KEPT_PIXELS - fitted_height) / 2));
+    let mut png = std::io::Cursor::new(Vec::new());
+    square.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some((png.into_inner(), "image/png", "png"))
+}
+
 /// Recognizes an icon from its first bytes: PNG, JPEG, WebP, GIF, or ICO.
 fn icon_type(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
     if let Some(found) = crate::card_scans::image_type(bytes) {
@@ -229,6 +251,30 @@ mod tests {
         let base = url::Url::parse("https://contoso.com/").unwrap();
         let paths: Vec<String> = favicon_links(page, &base).iter().map(|url| url.path().to_string()).collect();
         assert_eq!(paths, ["/32.png", "/192.png", "/favicon.ico", "/16.png", "/touch.png"]);
+    }
+
+    fn encoded(width: u32, height: u32, format: image::ImageFormat) -> Vec<u8> {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(width, height, image::Rgba([200, 30, 30, 255])).write_to(&mut bytes, format).unwrap();
+        bytes.into_inner()
+    }
+
+    #[test]
+    fn enlarges_small_icons_to_a_square() {
+        let (bytes, content_type, extension) = enlarged(&encoded(16, 16, image::ImageFormat::Ico)).unwrap();
+        assert_eq!((content_type, extension), ("image/png", "png"));
+        let icon = image::load_from_memory(&bytes).unwrap().to_rgba8();
+        assert_eq!(icon.dimensions(), (128, 128));
+        assert_eq!(icon.get_pixel(64, 64)[0], 200);
+
+        // A wide icon fills the width, centered with transparent space above and below.
+        let wide = image::load_from_memory(&enlarged(&encoded(32, 16, image::ImageFormat::Png)).unwrap().0).unwrap().to_rgba8();
+        assert_eq!(wide.dimensions(), (128, 128));
+        assert_eq!(wide.get_pixel(64, 5)[3], 0);
+        assert_eq!(wide.get_pixel(64, 64)[3], 255);
+
+        assert!(enlarged(&encoded(180, 180, image::ImageFormat::Png)).is_none());
+        assert!(enlarged(b"not an image").is_none());
     }
 
     #[test]
