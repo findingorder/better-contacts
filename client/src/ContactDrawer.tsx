@@ -103,12 +103,14 @@ function errorMessage(error: unknown, fallback: string) {
   return error instanceof Error && error.message !== "Failed to fetch" ? error.message : fallback;
 }
 
-export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, pasteImageRequest, agentName, onAskAgent, onClose, onSaved, onCreated, onFavoriteSaved, onCardScanChange, onPhotoSaved, onDuplicate, onDelete, onUnauthenticated }: {
+export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, pasteImageRequest, agentName, findImagePrompt, onAskAgent, onClose, onSaved, onCreated, onFavoriteSaved, onCardScanChange, onPhotoSaved, onDuplicate, onDelete, onUnauthenticated }: {
   contact?: Contact;
   /** Raised to paste the clipboard's image onto the contact, as Paste Image does: from an image search in Ask Claude. */
   pasteImageRequest?: { contactId: string; count: number; found?: { image: Blob; page: string } };
   /** The AI agent's name, Claude or ChatGPT, for the avatar menu's Ask Claude to Find Image. */
   agentName: string;
+  /** The user's own wording of Ask {agent} to Find Image, from Settings; empty for the default. */
+  findImagePrompt: string;
   /** Opens the Ask panel and asks the AI agent this question about the open contact. */
   onAskAgent: (question: string) => void;
   /** With a new contact: the scanned card to fill it in from. */
@@ -450,7 +452,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
     items.push({ id: "file", label: "Choose Image File…", icon: <ImageUp size={14} />, onSelect: () => photoFileInput?.click() });
     items.push({ id: "paste", label: "Paste Image", icon: <ClipboardPaste size={14} />, disabled: !clipboardImageReady, onSelect: () => void pasteImage() });
     items.push({ id: "favicon", label: "Use Website Favicon", icon: <Globe size={14} />, disabled: !shownWebsiteIcon, onSelect: () => void applyWebsiteIcon() });
-    items.push({ id: "ask", label: `Ask ${agentName} to Find Image`, icon: <Sparkles size={14} />, onSelect: () => { if (contact) onAskAgent(findAvatarImageQuestion(contact)); } });
+    items.push({ id: "ask", label: `Ask ${agentName} to Find Image`, icon: <Sparkles size={14} />, onSelect: () => { if (contact) onAskAgent(findAvatarImageQuestion(contact, findImagePrompt)); } });
     if (hasPhoto) {
       items.push("separator", { id: "delete", label: "Delete Avatar Image…", icon: <Trash2 size={14} />, danger: true,
         onSelect: () => setPhotoDelete({ key: photoKey, busy: false }) });

@@ -11,6 +11,8 @@ use serde_json::{json, Map, Value};
 use crate::server::{json_body, ApiResult, AppState};
 
 const EXTENSION_NAME: &str = "com.bettercontacts.settings";
+/// The longest Find Image prompt kept, the same as the client's limit.
+const MAX_PROMPT_CHARS: usize = 2000;
 
 fn defaults() -> Value {
     settings_from(&Value::Null)
@@ -71,6 +73,8 @@ fn settings_from(candidate: &Value) -> Value {
         "photoLookupAi": flag("photoLookupAi", true),
         // The contact view last open: the list or the cards.
         "contactView": choice("contactView", &["list", "cards"], "list"),
+        // The user's own wording of Ask {agent} to Find Image (client/src/askPrompts.ts); empty for the default.
+        "findImagePrompt": text("findImagePrompt").filter(|prompt| prompt.chars().count() <= MAX_PROMPT_CHARS).unwrap_or(""),
     })
 }
 

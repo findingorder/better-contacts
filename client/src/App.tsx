@@ -18,6 +18,7 @@ import { findImageEnabled } from "./features";
 import { matchesContactSearch } from "./contactSearch";
 import { PhoneSettings } from "./PhoneSettings";
 import { DataSettings } from "./DataSettings";
+import { FindImagePromptSettings } from "./FindImagePromptSettings";
 import { defaultPhoneFormats, formatPhone, internationalPhoneFormats, usPhoneFormats, type PhoneFormats } from "./phoneNumbers";
 import { ContactDrawer } from "./ContactDrawer";
 import { ContactsContext, PhoneFormatsContext } from "./contactsContext";
@@ -196,6 +197,8 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
   const [cardPickerOpen, setCardPickerOpen] = useState(false);
   const [cardFileDialog, setCardFileDialog] = useState<CardFileDialog>("app");
   const [phoneFormats, setPhoneFormats] = useState<PhoneFormats>(defaultPhoneFormats);
+  /** The user's own wording of Ask {agent} to Find Image; empty for the default. */
+  const [findImagePrompt, setFindImagePrompt] = useState("");
   const [fontSize, setFontSize] = useState(defaultFontSize);
   const [photoSources, setPhotoSources] = useState<PhotoSource[]>(["gravatar", "github", "wikipedia", "logo", "ai"]);
   /** Whether this is the desktop app, which opens the file picker's window itself. Unknown until asked. */
@@ -575,6 +578,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
       });
       setFontSize(clampFontSize(settings.fontSize));
       if (settings.contactView === "list" || settings.contactView === "cards") setActiveView(settings.contactView);
+      setFindImagePrompt(typeof settings.findImagePrompt === "string" ? settings.findImagePrompt : "");
       setPhotoSources(allPhotoSources.filter((source) => settings[photoSourceSettings[source]] !== false));
       setTablePreferences({
         themeFamilyId: settings.tableThemeFamilyId,
@@ -611,11 +615,12 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
         photoLookupLogo: photoSources.includes("logo"),
         photoLookupAi: photoSources.includes("ai"),
         contactView: activeView === "settings" ? lastContactView.current : activeView,
+        findImagePrompt,
       })
         .catch((caughtError) => console.error("Unable to save user settings", caughtError));
     }, 400);
     return () => window.clearTimeout(timeout);
-  }, [accentColor, activeView, cardFileDialog, fontSize, phoneFormats, photoSources, settingsReady, sidebarWidth, tablePreferences]);
+  }, [accentColor, activeView, cardFileDialog, findImagePrompt, fontSize, phoneFormats, photoSources, settingsReady, sidebarWidth, tablePreferences]);
 
   if (settingsLoading) return <div className={`contacts-startup ${mode}`} role="status" aria-label="Loading contacts"><span className="contacts-spinner" aria-hidden="true" /></div>;
 
@@ -633,7 +638,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
           <div className="settings-layout-page">{settingsPage === "account"
           ? <AccountSettings />
           : settingsPage === "ai"
-          ? <AiSettings />
+          ? <AiSettings><FindImagePromptSettings agentName={agent.name} prompt={findImagePrompt} onChange={setFindImagePrompt} /></AiSettings>
           : settingsPage === "photos"
           ? <PhotoSettings enabled={photoSources} onChange={(source, on) => setPhotoSources((current) =>
             allPhotoSources.filter((name) => name === source ? on : current.includes(name)))} />
@@ -669,14 +674,14 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
         onPick={(file) => { setCardPickerOpen(false); openNewContactFromCard(file); }}
         onSystemDialog={() => { setCardPickerOpen(false); cardInputRef.current?.click(); }} />}
       <PhoneFormatsContext.Provider value={phoneFormats}><ContactsContext.Provider value={contacts}><ContactDrawer contact={isSettings ? undefined : creatingContact ? newContact : selectedContact} cardImport={creatingContact ? cardImport : undefined} avatarColor={selectedContact && avatarColors.get(selectedContact.id)} pasteImageRequest={pasteImageRequest} onUnauthenticated={markUnauthenticated}
-        agentName={agent.name} onAskAgent={(text) => { setAskStarted(true); setAskOpen(true); setAskRequest((current) => ({ text, count: (current?.count ?? 0) + 1 })); }}
+        agentName={agent.name} findImagePrompt={findImagePrompt} onAskAgent={(text) => { setAskStarted(true); setAskOpen(true); setAskRequest((current) => ({ text, count: (current?.count ?? 0) + 1 })); }}
         onClose={closeDrawer} onCreated={showAddedContact} onCardScanChange={changeCardScan}
         photoSources={photoSources} onPhotoSaved={(id) => setContacts((current) => current.map((contact) => contact.id === id ? { ...contact, photoVersion: Date.now() } : contact))} onDuplicate={(contact) => void duplicate(contact)} onDelete={requestDelete}
         onFavoriteSaved={(id, favorite) => setContacts((current) => current.map((contact) => contact.id === id ? { ...contact, favorite } : contact))}
         onSaved={(updated) => setContacts((current) => current.map((contact) => contact.id === updated.id ? { ...contact, ...updated } : contact))} /></ContactsContext.Provider></PhoneFormatsContext.Provider>
     </div>
     {/* Beside the contacts, so the contact details panel stays open to its left. Kept when closed, with its chat. */}
-    {askStarted && <AskPanel agentName={agent.name} configured={agent.configured} hidden={!askOpen} request={askRequest}
+    {askStarted && <AskPanel agentName={agent.name} configured={agent.configured} hidden={!askOpen} request={askRequest} findImagePrompt={findImagePrompt}
       contact={isSettings || creatingContact ? undefined : selectedContact ?? undefined}
       onClose={() => setAskOpen(false)} onOpenSettings={openAiSettings} onContactChanged={(id) => void showChangedContact(id)}
       onPasteImage={(found) => { if (selectedContact) setPasteImageRequest((current) => ({ contactId: selectedContact.id, count: (current?.count ?? 0) + 1, found })); }} />}

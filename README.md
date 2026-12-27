@@ -163,7 +163,11 @@ same cropping panel as Paste Image, to crop and save to the open contact. The im
 say which look like the right person. Each search and page opened shows in the reply as a line.
 
 The avatar menu's **Ask Claude to Find Image** (after the agent's name) opens the panel and asks, with the open
-contact: "Please find a suitable avatar image for {name}. If you can't find a picture of the person, find a picture of
+contact, the prompt from **Settings → AI agent → Find Image prompt** (`client/src/FindImagePromptSettings.tsx`). Users
+can reword it there, using the placeholders `{contact-name}` (the name, or the company's when there is none),
+`{first-name}`, `{last-name}`, `{company}` and `{job-title}`; **Reset to Default** brings back the default. The setting
+is stored empty while the default is in use, so a better default in a later version reaches those users. The default:
+"Please find a suitable avatar image for {name}. If you can't find a picture of the person, find a picture of
 the company logo. If you are using the company logo, before you look anywhere else, look in this contacts database to
 see if there are other contacts with the same (or similar) company names, and offer those images." For the logo the agent
 first calls `find_company_logos`, which does the search in one step on the server: it matches company names leaving

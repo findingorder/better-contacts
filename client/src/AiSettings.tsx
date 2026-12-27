@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import {
   chatWithLanguageModel, fetchLanguageModels, fetchLanguageModelSettings, saveLanguageModelSettings,
   type ChatTurn, type LanguageModelOption, type LanguageModelProvider, type LanguageModelSettings,
@@ -17,7 +17,8 @@ const providers: { id: LanguageModelProvider; name: string; company: string; key
   },
 ];
 
-export function AiSettings() {
+/** The AI agent page; `children` are further groups on the same page, such as the Find Image prompt. */
+export function AiSettings({ children }: { children?: ReactNode }) {
   const [settings, setSettings] = useState<LanguageModelSettings>();
   const [loadError, setLoadError] = useState<string>();
 
@@ -33,6 +34,7 @@ export function AiSettings() {
         {loadError && <p role="alert">{loadError}</p>}
         {settings && <AiSettingsForm settings={settings} onSettingsChange={setSettings} />}
       </section>
+      {children}
     </div>
   </section>;
 }

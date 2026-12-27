@@ -99,6 +99,8 @@ export interface UserSettings {
   photoLookupAi: boolean;
   /** The contact view last open, opened again at the next start. */
   contactView: "list" | "cards";
+  /** The user's own wording of Ask {agent} to Find Image, with placeholders; empty for the default. */
+  findImagePrompt: string;
 }
 
 /** How New Contact from Card chooses a file: the app's own picker with thumbnails, or the system file dialog. */

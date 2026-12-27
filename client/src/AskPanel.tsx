@@ -49,8 +49,10 @@ const maxWidth = 760;
  * app goes with each question, shown as a chip the user can turn off; its details are sent once per contact, ahead of
  * the first question asked with it, so the conversation records which contact each question was about.
  */
-export function AskPanel({ agentName, configured, contact, hidden, request, onClose, onOpenSettings, onPasteImage, onContactChanged }: {
+export function AskPanel({ agentName, configured, contact, hidden, request, findImagePrompt, onClose, onOpenSettings, onPasteImage, onContactChanged }: {
   agentName: string;
+  /** The user's own wording of the Find Image question, from Settings; empty for the default. */
+  findImagePrompt: string;
   /** Whether an AI agent and its key are set up in Settings. */
   configured: boolean;
   /** The contact open in the app, if any. */
@@ -239,7 +241,7 @@ export function AskPanel({ agentName, configured, contact, hidden, request, onCl
   const firstName = contact ? (contact.givenName?.trim() || contactName(contact)) : undefined;
   const asked = (text: string) => ({ label: text, question: text });
   const suggestions = [
-    ...(includeContact && contact ? [{ label: `Find Avatar Image for ${avatarSearchName(contact)}`, question: findAvatarImageQuestion(contact) }] : []),
+    ...(includeContact && contact ? [{ label: `Find Avatar Image for ${avatarSearchName(contact)}`, question: findAvatarImageQuestion(contact, findImagePrompt) }] : []),
     ...(includeContact && firstName
       ? [`Summarize what I know about ${firstName}`, `Draft a friendly follow-up email to ${firstName}`, `What’s missing from ${firstName}’s contact?`]
       : ["How many contacts do I have, and at which companies?", "Which contacts have no email address?", "Write a short note to reconnect with an old colleague"]).map(asked),
