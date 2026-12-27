@@ -137,6 +137,7 @@ pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::i
         .route("/api/contacts", get(contacts::list).post(contacts::create))
         .route("/api/contacts/{id}", get(contacts::details).patch(contacts::update).delete(contacts::remove))
         .route("/api/contacts/{id}/duplicate", post(contacts::duplicate))
+        .route("/api/contacts/{id}/website-icon", get(crate::website_icons::icon).post(crate::website_icons::refresh))
         .route("/api/contacts/{id}/favorite", put(contacts::set_favorite))
         .route(
             "/api/contacts/{id}/photo",

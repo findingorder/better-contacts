@@ -116,6 +116,14 @@ Clicking a contact opens its details in the drawer at the right, to read: only t
 Outlook, with the website as a link. The pencil beside the close button opens the form to edit them; **Save Changes**
 or **Cancel** goes back to reading. A new contact opens in the form, and so does a contact with changes not yet saved.
 
+When a contact is saved with a new or changed website, the client asks `POST /api/contacts/{id}/website-icon`
+(`src-tauri/src/website_icons.rs`) to fetch the site's favicon: the icons its home page links to, the smallest at
+least 32 pixels first, then `/favicon.ico` (PNG, JPEG, WebP, GIF or ICO, no SVG). It is kept in the user's OneDrive app
+folder beside the card scans (`Apps/Better Contacts/Website icons`), and an open extension on the contact
+(`com.bettercontacts.websiteIcon`) records the file and the site. The details show it to the left of the website, and
+the avatar menu's **Use Website Favicon** opens it in the cropping panel to use as the contact's image. Clearing the
+website removes the icon, and deleting the contact deletes it. Accounts without OneDrive get no icons.
+
 ## Business card scans
 
 The contact drawer's **Business card** section holds scans of a contact's card. Outlook contacts have nowhere to keep them, so each scan is saved as a file in the user's OneDrive app folder (`Apps/Better Contacts/Card scans`). Accounts without OneDrive keep them instead as attachments on messages in a **Better Contacts card scans** mail folder, one message per scan. An open extension on the contact (`com.bettercontacts.cardScans`) lists its scans and where each one is. The client shrinks each image to at most 2400 pixels and re-encodes it as a JPEG, which also removes camera metadata such as location. Deleting a contact deletes its scans; duplicating one does not copy them.

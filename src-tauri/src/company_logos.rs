@@ -788,7 +788,7 @@ fn icon_links(page: &str, base: &url::Url) -> Vec<url::Url> {
 }
 
 /// An attribute's value in a tag, quoted or not.
-fn attribute_value(tag: &str, name: &str) -> Option<String> {
+pub(crate) fn attribute_value(tag: &str, name: &str) -> Option<String> {
     let lower = tag.to_ascii_lowercase();
     let mut from = 0;
     while let Some(position) = lower[from..].find(name) {

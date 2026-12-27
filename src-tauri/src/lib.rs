@@ -8,6 +8,7 @@ mod company_logos;
 mod contact_photos;
 mod contacts;
 mod contact_queries;
+mod website_icons;
 mod logo_images;
 mod web_photos;
 mod wikipedia_photos;

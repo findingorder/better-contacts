@@ -543,6 +543,23 @@ export async function fetchContactOriginal(contactId: string): Promise<Blob> {
   return response.blob();
 }
 
+/** The icon kept for the contact's website, or undefined when none is kept. */
+export async function fetchWebsiteIcon(contactId: string, signal?: AbortSignal): Promise<Blob | undefined> {
+  const response = await fetch(`/api/contacts/${encodeURIComponent(contactId)}/website-icon`, { signal, cache: "no-store" });
+  if (response.status === 401) throw new Error("UNAUTHENTICATED");
+  if (response.status === 404) return undefined;
+  if (!response.ok) throw new Error(await serverMessage(response, "Could not load the website's icon."));
+  return response.blob();
+}
+
+/** Fetches the icon of the contact's website as saved, and keeps it in OneDrive; whether the contact now has one. */
+export async function refreshWebsiteIcon(contactId: string): Promise<boolean> {
+  const response = await fetch(`/api/contacts/${encodeURIComponent(contactId)}/website-icon`, { method: "POST" });
+  if (response.status === 401) throw new Error("UNAUTHENTICATED");
+  if (!response.ok) throw new Error(await serverMessage(response, "Could not fetch the website's icon."));
+  return ((await response.json()) as { icon?: boolean }).icon === true;
+}
+
 /** Opens a found image's page: in the default browser from the desktop app, in a new tab in a browser. */
 export async function openPhotoSource(url: string): Promise<void> {
   const response = await fetch("/api/photos/open-source", {

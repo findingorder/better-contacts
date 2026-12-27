@@ -1,0 +1,240 @@
+//! `/api/contacts/{id}/website-icon`: the icon of a contact's website (its favicon), shown beside the website when the
+//! contact's details are read. It is fetched when the website is saved and kept as a file in the app's own OneDrive
+//! folder (`Apps/Better Contacts/Website icons`), beside the card scans; an open extension on the contact records the
+//! file and the website it came from.
+
+use axum::extract::{Path, State};
+use axum::http::{header, Method, StatusCode};
+use axum::response::IntoResponse;
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+
+use crate::company_logos::{attribute_value, fetch, is_public_name, Limit, MAX_PAGE_BYTES};
+use crate::contacts::{contact_path, extension_path, save_extension};
+use crate::graph::Graph;
+use crate::server::{no_store, ApiError, ApiResult, AppState};
+
+pub(crate) const ICON_EXTENSION: &str = "com.bettercontacts.websiteIcon";
+const ICONS_FOLDER: &str = "Website%20icons";
+/// Icons are small; a larger file is not one.
+const MAX_ICON_BYTES: usize = 500_000;
+/// Icon addresses tried, at most, before giving up.
+const MAX_TRIES: usize = 5;
+/// The size an icon is shown at, in device pixels: icons this big or a little bigger are preferred.
+const WANTED_PIXELS: u32 = 32;
+
+/// `POST /api/contacts/{id}/website-icon`: fetches the icon of the contact's website, as saved in Outlook, and keeps
+/// it, replacing any kept before. With no website, or none whose icon can be found, the kept icon is removed.
+/// Answers `{"icon": true}` when the contact now has one.
+pub async fn refresh(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    let graph = &state.graph;
+    let contact = graph.get(&format!("{}?$select=businessHomePage", contact_path(&id)?)).await
+        .map_err(|error| error.graph_as("Could not load the contact's website."))?;
+    let record = icon_record(graph, &id).await?;
+    let old_file = record.as_ref().and_then(|record| record["file"].as_str()).filter(|file| !file.is_empty()).map(str::to_string);
+    let site = contact["businessHomePage"].as_str().and_then(site_address);
+    let found = match &site {
+        Some(site) => site_icon(site).await,
+        None => None,
+    };
+    let Some((bytes, content_type, extension)) = found else {
+        if record.is_some() {
+            save_record(graph, &id, None, None).await?;
+        }
+        if let Some(old) = old_file {
+            delete_file(graph, &old).await;
+        }
+        return Ok(no_store(json!({ "icon": false })));
+    };
+    let file = icon_file_name(&id, extension);
+    graph.put_bytes(&format!("{}/content", icon_path(&file)), content_type, bytes).await
+        .map_err(|error| error.graph_as("Could not keep the website's icon in OneDrive."))?;
+    save_record(graph, &id, Some(&file), site.as_ref().map(url::Url::as_str)).await?;
+    if let Some(old) = old_file.filter(|old| *old != file) {
+        delete_file(graph, &old).await;
+    }
+    Ok(no_store(json!({ "icon": true })))
+}
+
+/// `GET /api/contacts/{id}/website-icon`: the kept icon, or 404.
+pub async fn icon(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    let record = icon_record(&state.graph, &id).await?;
+    let file = record.as_ref().and_then(|record| record["file"].as_str()).filter(|file| !file.is_empty())
+        .ok_or(ApiError::Failed(StatusCode::NOT_FOUND, "No icon is kept for this contact's website."))?;
+    let bytes = state.graph.get_bytes(&format!("{}/content", icon_path(file))).await
+        .map_err(|error| error.graph_as("Could not load the website's icon from OneDrive."))?;
+    let content_type = icon_type(&bytes).map_or("application/octet-stream", |(content_type, _)| content_type);
+    // The page asks again, with a new address, after the icon changes.
+    Ok(([(header::CONTENT_TYPE, content_type), (header::CACHE_CONTROL, "private, max-age=3600")], bytes).into_response())
+}
+
+/// Deletes the icon kept for a contact, as the contact itself is deleted.
+pub async fn delete_icon(graph: &Graph, id: &str) {
+    if let Ok(Some(record)) = icon_record(graph, id).await {
+        if let Some(file) = record["file"].as_str().filter(|file| !file.is_empty()) {
+            delete_file(graph, file).await;
+        }
+    }
+}
+
+async fn icon_record(graph: &Graph, id: &str) -> Result<Option<Value>, ApiError> {
+    match graph.get(&extension_path(id, ICON_EXTENSION)?).await {
+        Ok(record) => Ok(Some(record)),
+        Err(error) if error.is_graph_status(StatusCode::NOT_FOUND) => Ok(None),
+        Err(error) => Err(error.graph_as("Could not look up the website's icon.")),
+    }
+}
+
+async fn save_record(graph: &Graph, id: &str, file: Option<&str>, site: Option<&str>) -> Result<(), ApiError> {
+    let mut fields = Map::new();
+    fields.insert("file".into(), json!(file.unwrap_or_default()));
+    fields.insert("site".into(), json!(site.unwrap_or_default()));
+    save_extension(graph, id, ICON_EXTENSION, fields).await.map_err(|error| error.graph_as("Could not record the website's icon."))
+}
+
+/// The file name of a contact's icon: from a hash of its ID, which has characters file names may not.
+fn icon_file_name(id: &str, extension: &str) -> String {
+    format!("{}.{extension}", &crate::contact_photos::hex(&Sha256::digest(id.as_bytes()))[..32])
+}
+
+fn icon_path(file: &str) -> String {
+    format!("/me/drive/special/approot:/{ICONS_FOLDER}/{}:", urlencoding::encode(file))
+}
+
+async fn delete_file(graph: &Graph, file: &str) {
+    match graph.send(Method::DELETE, &icon_path(file), None).await {
+        Ok(_) => {}
+        Err(error) if error.is_graph_status(StatusCode::NOT_FOUND) => {}
+        Err(error) => eprintln!("Could not delete a website's icon: {error:?}"),
+    }
+}
+
+/// The home page of the website as typed in the contact, such as "contoso.com" or "https://www.contoso.com/about":
+/// always https, on a public site.
+fn site_address(typed: &str) -> Option<url::Url> {
+    let typed = typed.trim();
+    if typed.is_empty() {
+        return None;
+    }
+    let with_scheme = if typed.contains("://") { typed.to_string() } else { format!("https://{typed}") };
+    let mut url = url::Url::parse(&with_scheme).ok()?;
+    if !matches!(url.scheme(), "http" | "https") || !url.host_str().is_some_and(is_public_name) {
+        return None;
+    }
+    url.set_scheme("https").ok()?;
+    url.set_path("/");
+    url.set_query(None);
+    url.set_fragment(None);
+    Some(url)
+}
+
+/// The site's icon: the ones its home page links to, the smallest that is at least the size shown first, then the
+/// conventional `/favicon.ico`. Its bytes, media type, and file extension.
+async fn site_icon(home: &url::Url) -> Option<(Vec<u8>, &'static str, &'static str)> {
+    let (page, base) = match fetch(home, Limit::PageHead(MAX_PAGE_BYTES)).await {
+        Ok(Some((bytes, final_url))) => (String::from_utf8_lossy(&bytes).into_owned(), final_url),
+        _ => (String::new(), home.clone()),
+    };
+    let mut candidates = favicon_links(&page, &base);
+    if let Ok(conventional) = base.join("/favicon.ico") {
+        if !candidates.contains(&conventional) {
+            candidates.push(conventional);
+        }
+    }
+    for candidate in candidates.into_iter().take(MAX_TRIES) {
+        if let Ok(Some((bytes, _))) = fetch(&candidate, Limit::Refuse(MAX_ICON_BYTES)).await {
+            if let Some((content_type, extension)) = icon_type(&bytes) {
+                return Some((bytes, content_type, extension));
+            }
+        }
+    }
+    None
+}
+
+/// The icons a page links to (`rel="icon"`, `"shortcut icon"`, `"apple-touch-icon"`), best first for showing small:
+/// those at least `WANTED_PIXELS` by size, smallest first; then those of no stated size; then smaller ones, largest
+/// first; Apple touch icons, made to be shown large, last. SVG icons are left out.
+fn favicon_links(page: &str, base: &url::Url) -> Vec<url::Url> {
+    let lower = page.to_ascii_lowercase();
+    let mut found: Vec<((u8, u32), url::Url)> = Vec::new();
+    let mut rest = 0;
+    while let Some(start) = lower[rest..].find("<link") {
+        let start = rest + start;
+        let Some(end) = lower[start..].find('>') else { break };
+        let tag = &page[start..start + end];
+        rest = start + end;
+        let rel = attribute_value(tag, "rel").unwrap_or_default().to_ascii_lowercase();
+        let Some(href) = attribute_value(tag, "href") else { continue };
+        let kind = attribute_value(tag, "type").unwrap_or_default().to_ascii_lowercase();
+        let path = href.split(['?', '#']).next().unwrap_or_default().to_ascii_lowercase();
+        let touch = rel.split_whitespace().any(|word| word.starts_with("apple-touch-icon"));
+        if !(touch || rel.split_whitespace().any(|word| word == "icon")) || kind.contains("svg") || path.ends_with(".svg") {
+            continue;
+        }
+        let size = attribute_value(tag, "sizes")
+            .and_then(|sizes| sizes.split_whitespace().filter_map(|size| size.split(['x', 'X']).next()?.parse::<u32>().ok()).max());
+        let rank = match (touch, size) {
+            (true, _) => (3, 0),
+            (false, Some(size)) if size >= WANTED_PIXELS => (0, size),
+            (false, None) => (1, 0),
+            (false, Some(size)) => (2, u32::MAX - size),
+        };
+        if let Ok(url) = base.join(&href) {
+            if url.scheme() == "https" && !found.iter().any(|(_, existing)| existing == &url) {
+                found.push((rank, url));
+            }
+        }
+    }
+    found.sort_by_key(|(rank, _)| *rank);
+    found.into_iter().map(|(_, url)| url).collect()
+}
+
+/// Recognizes an icon from its first bytes: PNG, JPEG, WebP, GIF, or ICO.
+fn icon_type(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
+    if let Some(found) = crate::card_scans::image_type(bytes) {
+        Some(found)
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some(("image/gif", "gif"))
+    } else if bytes.len() >= 6 && bytes[..4] == [0, 0, 1, 0] && bytes[4..6] != [0, 0] {
+        Some(("image/x-icon", "ico"))
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_website_as_typed() {
+        assert_eq!(site_address("contoso.com").unwrap().as_str(), "https://contoso.com/");
+        assert_eq!(site_address(" http://www.contoso.com/about?x=1 ").unwrap().as_str(), "https://www.contoso.com/");
+        assert!(site_address("").is_none());
+        assert!(site_address("localhost").is_none());
+        assert!(site_address("https://192.168.1.1/").is_none());
+        assert!(site_address("ftp://contoso.com").is_none());
+    }
+
+    #[test]
+    fn orders_icons_for_showing_small() {
+        let page = r#"<head>
+            <link rel="apple-touch-icon" href="/touch.png">
+            <link rel="icon" type="image/png" sizes="16x16" href="/16.png">
+            <link rel="icon" type="image/png" sizes="192x192" href="/192.png">
+            <link rel="icon" type="image/png" sizes="32x32" href="/32.png">
+            <link rel="shortcut icon" href="/favicon.ico">
+            <link rel="icon" type="image/svg+xml" href="/icon.svg">
+        </head>"#;
+        let base = url::Url::parse("https://contoso.com/").unwrap();
+        let paths: Vec<String> = favicon_links(page, &base).iter().map(|url| url.path().to_string()).collect();
+        assert_eq!(paths, ["/32.png", "/192.png", "/favicon.ico", "/16.png", "/touch.png"]);
+    }
+
+    #[test]
+    fn recognizes_icon_files() {
+        assert_eq!(icon_type(&[0, 0, 1, 0, 1, 0, 16, 16]), Some(("image/x-icon", "ico")));
+        assert_eq!(icon_type(b"GIF89a..."), Some(("image/gif", "gif")));
+        assert_eq!(icon_type(b"<svg"), None);
+    }
+}

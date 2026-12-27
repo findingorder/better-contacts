@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ClipboardPaste, Copy, Crop, ExternalLink, ImageUp, Pencil, Plus, Star, Trash2, UserRoundSearch, X } from "lucide-react";
-import { addCardScan, canLookUpPhoto, clipboardHasImage, clipboardImage, createContact, deleteContactPhoto, fetchContactImage, fetchContactOriginal, fetchPhotoOrigin, type FoundPhoto, type PhotoOrigin, type PhotoSource, fetchContact, openWebAddress, readBusinessCard, updateContact, updateContactFavorite, type Contact, type CardScan, type ContactAddress, type ContactChanges, type ContactDetails, type ContactEmailAddress } from "./api";
+import { ClipboardPaste, Copy, Crop, ExternalLink, Globe, ImageUp, Pencil, Plus, Star, Trash2, UserRoundSearch, X } from "lucide-react";
+import { addCardScan, canLookUpPhoto, clipboardHasImage, clipboardImage, createContact, deleteContactPhoto, fetchContactImage, fetchContactOriginal, fetchPhotoOrigin, type FoundPhoto, type PhotoOrigin, type PhotoSource, fetchContact, fetchWebsiteIcon, openWebAddress, readBusinessCard, refreshWebsiteIcon, updateContact, updateContactFavorite, type Contact, type CardScan, type ContactAddress, type ContactChanges, type ContactDetails, type ContactEmailAddress } from "./api";
 import type { AvatarColor } from "./avatarPalette";
 import { CardScans, ScanViewer } from "./CardScans";
 import { ContactAvatar } from "./ContactAvatar";
@@ -123,6 +123,9 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
   const [photoSearch, setPhotoSearch] = useState<{ id: number; key: string; initial?: FoundPhoto; skip?: Partial<PhotoOrigin> }>();
   const [photoDelete, setPhotoDelete] = useState<{ key: string; busy: boolean; error?: string }>();
   const [photoFileInput, setPhotoFileInput] = useState<HTMLInputElement | null>(null);
+  // The icon kept for the open contact's website (its favicon), shown beside the website and offered as its image.
+  const [websiteIcon, setWebsiteIcon] = useState<{ id: string; blob: Blob; url: string }>();
+  const [websiteIconVersion, setWebsiteIconVersion] = useState(0);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const originRef = useRef<HTMLElement | null>(null);
   const isOpen = contact != null;
@@ -132,6 +135,32 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
     originRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     headingRef.current?.focus({ preventScroll: true });
   }, [isOpen]);
+
+  const contactId = contact?.id;
+  useEffect(() => {
+    if (!contactId || contactId === newContactId) return;
+    const controller = new AbortController();
+    let url: string | undefined;
+    fetchWebsiteIcon(contactId, controller.signal).then((blob) => {
+      if (controller.signal.aborted) return;
+      if (!blob) { setWebsiteIcon((current) => current?.id === contactId ? undefined : current); return; }
+      url = URL.createObjectURL(blob);
+      setWebsiteIcon({ id: contactId, blob, url });
+    }).catch(() => undefined);
+    // Made and revoked here, so React's trial unmount in development cannot revoke an address still shown.
+    return () => { controller.abort(); if (url) URL.revokeObjectURL(url); };
+  }, [contactId, websiteIconVersion]);
+
+  /** Fetches and keeps the icon of the website just saved, then shows it. A failure only leaves the icon out. */
+  async function updateWebsiteIcon(id: string) {
+    try {
+      const found = await refreshWebsiteIcon(id);
+      if (!found) setWebsiteIcon((current) => current?.id === id ? undefined : current);
+      setWebsiteIconVersion((version) => version + 1);
+    } catch (error) {
+      if (isUnauthorized(error)) onUnauthenticated();
+    }
+  }
 
   function closeDrawer() {
     if (originRef.current?.isConnected) originRef.current.focus({ preventScroll: true });
@@ -166,6 +195,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
           try { await saveContactImage(created.id, photo); photoVersion = Date.now(); } catch (error) { photoError = error; }
         }
         changeDraft(draftKey, emptyChanges);
+        if (draft.businessHomePage?.trim()) void updateWebsiteIcon(created.id);
         onCreated({ ...created, cardScanId: firstScanId, photoVersion });
         if (scanError || photoError) {
           if (isUnauthorized(scanError ?? photoError)) onUnauthenticated();
@@ -184,6 +214,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
       });
       changeDraft(draftKey, emptyChanges);
       setEditingKey((current) => current === draftKey ? undefined : current);
+      if ("businessHomePage" in draft) void updateWebsiteIcon(details.id);
       onSaved(updated);
       return updated;
     } finally {
@@ -233,6 +264,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
   const favorite = pendingFavorite?.id === contact.id ? pendingFavorite.favorite : contact.favorite === true;
   // Each card import gets its own form and draft, so a second card never mixes with the first.
   const editorKey = isNew && cardImport ? `${newContactId}:${cardImport.id}` : contact.id;
+  const shownWebsiteIcon = websiteIcon?.id === contact.id ? websiteIcon : undefined;
   // A new contact is always being edited, and so is one with unsaved changes, so they are not hidden.
   const hasDraft = drafts.has(editorKey);
   const editing = isNew || editingKey === editorKey || hasDraft;
@@ -322,6 +354,25 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
     }
   }
 
+  /** Opens the website's icon to crop and save as the contact's image. */
+  async function applyWebsiteIcon() {
+    if (!contact || !shownWebsiteIcon) return;
+    const id = contact.id;
+    const website = contact.businessHomePage?.trim() ?? "";
+    const page = /^https?:\/\//i.test(website) ? website : website ? `https://${website}` : "";
+    setNotice(undefined);
+    setPhotoSearch(undefined);
+    setPhotoOpening({ key: photoKey, message: "Opening the website’s icon…" });
+    try {
+      const photo = await withSuggestedCrop({ image: shownWebsiteIcon.blob, source: "logo", kind: "logo", page, foundFor: website || "the website’s icon" });
+      startPhotoSearch({ ...photo, crop: photo.crop ?? wholeImageCrop() });
+    } catch (error) {
+      setNotice({ id, message: errorMessage(error, "Could not open the website’s icon.") });
+    } finally {
+      setPhotoOpening(undefined);
+    }
+  }
+
   /** Opens the avatar menu, and asks whether the clipboard holds an image, so Paste Image is enabled only then. */
   function openAvatarMenu(x: number, y: number) {
     setAvatarMenu({ x, y });
@@ -341,6 +392,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
     }
     items.push({ id: "file", label: "Choose Image File…", icon: <ImageUp size={14} />, onSelect: () => photoFileInput?.click() });
     items.push({ id: "paste", label: "Paste Image", icon: <ClipboardPaste size={14} />, disabled: !clipboardImageReady, onSelect: () => void pasteImage() });
+    items.push({ id: "favicon", label: "Use Website Favicon", icon: <Globe size={14} />, disabled: !shownWebsiteIcon, onSelect: () => void applyWebsiteIcon() });
     if (hasPhoto) {
       items.push("separator", { id: "delete", label: "Delete Avatar Image…", icon: <Trash2 size={14} />, danger: true,
         onSelect: () => setPhotoDelete({ key: photoKey, busy: false }) });
@@ -414,7 +466,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
       event.target.value = "";
       if (file) void applyPhotoFile(file);
     }} />
-    <ContactEditor key={editorKey} contact={contact} editing={editing} onStopEditing={() => setEditingKey(undefined)} cardImport={isNew ? cardImport : undefined} changes={drafts.get(editorKey) ?? emptyChanges}
+    <ContactEditor key={editorKey} contact={contact} websiteIconUrl={shownWebsiteIcon?.url} editing={editing} onStopEditing={() => setEditingKey(undefined)} cardImport={isNew ? cardImport : undefined} changes={drafts.get(editorKey) ?? emptyChanges}
       saving={savingId === contact.id} canSave={savingId == null} onChange={(draft) => changeDraft(editorKey, draft)}
       photoSources={photoSources} onSave={(details, draft, scans, photo) => save(editorKey, details, draft, scans, photo)} onDuplicate={() => onDuplicate(contact)}
       favorite={isNew ? undefined : { on: favorite, pending: pendingFavorite != null, toggle: () => void toggleFavorite(contact.id, !favorite) }}
@@ -423,8 +475,10 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
   </aside>;
 }
 
-function ContactEditor({ contact, editing, onStopEditing, cardImport, changes, saving, canSave, favorite, photoSources, onChange, onSave, onDuplicate, onDelete, onCardScansChange, onUnauthenticated }: {
+function ContactEditor({ contact, websiteIconUrl, editing, onStopEditing, cardImport, changes, saving, canSave, favorite, photoSources, onChange, onSave, onDuplicate, onDelete, onCardScansChange, onUnauthenticated }: {
   contact: Contact;
+  /** The website's icon, shown beside it when the details are read. */
+  websiteIconUrl?: string;
   /** Whether the form is shown, or the contact's details to read. */
   editing: boolean;
   onStopEditing: () => void;
@@ -529,7 +583,7 @@ function ContactEditor({ contact, editing, onStopEditing, cardImport, changes, s
     <div className="contact-editor-body">
       <CardScans contactId={contact.id} contactName={details.displayName?.trim() || "this contact"} hasScans={Boolean(contact.cardScanId)} onScansChange={onCardScansChange}
         onUnauthenticated={onUnauthenticated} />
-      <ContactView details={details} favoriteButton={favoriteButton} />
+      <ContactView details={details} favoriteButton={favoriteButton} websiteIconUrl={websiteIconUrl} />
       {manage}
     </div>
     <span className="contact-editor-save-status" role="status">{saved ? "Saved" : ""}</span>
@@ -630,7 +684,7 @@ function ContactEditor({ contact, editing, onStopEditing, cardImport, changes, s
 }
 
 /** A contact's details to read: only the fields filled in, grouped as in the form. */
-function ContactView({ details, favoriteButton }: { details: ContactDetails; favoriteButton: ReactNode }) {
+function ContactView({ details, favoriteButton, websiteIconUrl }: { details: ContactDetails; favoriteButton: ReactNode; websiteIconUrl?: string }) {
   type Row = [label: string, value: ReactNode];
   const text = (value?: string | null) => value?.trim() || undefined;
   const filled = (rows: Array<[string, ReactNode | undefined]>) => rows.filter((row): row is Row => row[1] !== undefined && row[1] !== "");
@@ -656,8 +710,8 @@ function ContactView({ details, favoriteButton }: { details: ContactDetails; fav
   ]);
   const website = text(details.businessHomePage);
   const work = filled(workFields.map(([key, label]) => [label, key === "businessHomePage" && website
-    ? <button type="button" className="contact-view-link" onClick={() => void openWebAddress(/^https?:\/\//i.test(website) ? website : `https://${website}`)}>
-      {website}<ExternalLink size={11} aria-hidden="true" /></button>
+    ? <button key="website" type="button" className="contact-view-link" onClick={() => void openWebAddress(/^https?:\/\//i.test(website) ? website : `https://${website}`)}>
+      {websiteIconUrl && <img className="contact-view-favicon" src={websiteIconUrl} alt="" />}{website}<ExternalLink size={11} aria-hidden="true" /></button>
     : text(details[key])]));
   const addresses = filled(addressFields.map(([key, label]) => {
     const address = details[key];

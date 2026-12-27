@@ -91,6 +91,7 @@ pub async fn remove(State(state): State<AppState>, Path(id): Path<String>) -> Ap
     // The scans would be left behind in OneDrive or the mailbox if the contact went first.
     card_scans::delete_all(&state.graph, &id).await;
     crate::contact_photos::delete_original(&state.graph, &id).await;
+    crate::website_icons::delete_icon(&state.graph, &id).await;
     state
         .graph
         .send(Method::DELETE, &path, None)

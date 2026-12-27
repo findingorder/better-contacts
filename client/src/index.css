@@ -230,6 +230,7 @@ button { cursor: pointer; }
 .contact-view-fields dt { color: var(--fo-muted); }
 .contact-view-fields dd { margin: 0; min-width: 0; color: var(--fo-text-strong); white-space: pre-line; overflow-wrap: anywhere; user-select: text; }
 .contact-drawer .contact-view-link { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 0; border: 0; background: none; color: var(--fo-accent); font: inherit; text-align: start; overflow-wrap: anywhere; cursor: pointer; }
+.contact-view-favicon { flex: 0 0 auto; width: 16px; height: 16px; object-fit: contain; }
 .contact-drawer .contact-view-link:hover { text-decoration: underline; }
 .contact-view-notes { margin-top: 10px; }
 .contact-view-notes span { color: var(--fo-muted); }
