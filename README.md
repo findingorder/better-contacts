@@ -389,3 +389,14 @@ Actions allowance of a private repository.
 ### App icon
 
 The desktop icon is the same lucide `Contact` icon used for the window logo and favicon, drawn in blue (`src-tauri/icons/app-icon.svg`). To regenerate the icon files after changing the SVG, run `npx tauri icon src-tauri/icons/app-icon.svg`, then delete the generated `android/`, `ios/`, `Square*.png`, and `StoreLogo.png`.
+
+## License and copyright
+
+Copyright © 2026 Finding Order Software LLC.
+
+Better Contacts is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General
+Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any
+later version. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied
+warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the full license in [LICENSE](LICENSE).
+
+Contributions are accepted under the [contributor license agreement](CLA.md), which you accept by submitting one.
