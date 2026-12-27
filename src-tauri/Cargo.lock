@@ -327,6 +327,7 @@ dependencies = [
  "dirs",
  "dunce",
  "futures-util",
+ "gdk",
  "image",
  "md-5",
  "objc2",
