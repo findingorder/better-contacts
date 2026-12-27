@@ -237,6 +237,8 @@ button { cursor: pointer; }
 .contact-drawer .contact-view-link { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 0; border: 0; background: none; color: var(--fo-accent); font: inherit; text-align: start; overflow-wrap: anywhere; cursor: pointer; }
 .contact-view-favicon { flex: 0 0 auto; width: 16px; height: 16px; object-fit: contain; }
 .contact-drawer .contact-view-link:hover { text-decoration: underline; }
+/* A link within the notes' text, wrapping with it. */
+.contact-drawer .contact-view-inline-link { display: inline; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); }
 .contact-view-notes { margin-top: 10px; }
 .contact-view-notes span { color: var(--fo-muted); }
 .contact-view-notes p { margin: 4px 0 0; color: var(--fo-text-strong); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }

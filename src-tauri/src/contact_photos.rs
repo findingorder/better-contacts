@@ -581,8 +581,9 @@ fn source_page(candidate: &str) -> Option<url::Url> {
     let url = url::Url::parse(candidate).ok()?;
     let host = url.host_str()?;
     let allowed = url.scheme() == "https" && ["gravatar.com", "github.com"].contains(&host) && url.username().is_empty();
-    // A company logo's page is the company's own site, checked the same way the logo was fetched.
-    let allowed = allowed || url.scheme() == "https" && url.username().is_empty() && url.port().is_none()
+    // A company logo's page is the company's own site, checked the same way the logo was fetched. Links in a contact's
+    // details (its website, addresses in its notes) may be plain http.
+    let allowed = allowed || matches!(url.scheme(), "https" | "http") && url.username().is_empty() && url.port().is_none()
         && crate::company_logos::is_public_site(host);
     allowed.then_some(url)
 }
@@ -672,7 +673,9 @@ mod tests {
     fn opens_only_the_lookup_services_pages() {
         assert!(source_page("https://gravatar.com/84059b07").is_some());
         assert!(source_page("https://github.com/octocat").is_some());
-        assert!(source_page("http://github.com/octocat").is_none());
+        assert!(source_page("http://github.com/octocat").is_some());
+        assert!(source_page("javascript:alert(1)").is_none());
+        assert!(source_page("http://localhost/x").is_none());
         assert!(source_page("https://github.com.evil.example/x").is_none());
         assert!(source_page("https://user@github.com/x").is_none());
         assert!(source_page("file:///etc/passwd").is_none());

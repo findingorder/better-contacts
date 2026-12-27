@@ -789,7 +789,7 @@ function ContactView({ details, favoriteButton, websiteIconUrl }: { details: Con
     {addresses.length > 0 && <section className="contact-editor-group"><h3>Addresses</h3>{fields(addresses)}</section>}
     {(personal.length > 0 || notes) && <section className="contact-editor-group"><h3>Personal</h3>
       {personal.length > 0 && fields(personal)}
-      {notes && <div className="contact-view-notes"><span>Notes</span><p>{notes}</p></div>}
+      {notes && <div className="contact-view-notes"><span>Notes</span><p>{withLinks(notes)}</p></div>}
     </section>}
     {phonetic.length > 0 && <section className="contact-editor-group"><h3>Phonetic names</h3>{fields(phonetic)}</section>}
     {!anything && <p className="contact-view-empty">No other details. Click the pencil to add some.</p>}
@@ -916,4 +916,35 @@ function linkedInSearch(contact: ContactChanges) {
   const name = contact.displayName?.trim() || [contact.givenName, contact.surname].map((part) => part?.trim()).filter(Boolean).join(" ");
   const keywords = [name, contact.companyName?.trim()].filter(Boolean).join(" ");
   return `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(keywords)}`;
+}
+
+/** Web addresses in text: http(s)://… or www.…, up to a space or a character that cannot be part of one. */
+const webAddressPattern = /\b(?:https?:\/\/|www\.)[^\s<>"]+/gi;
+
+/**
+ * Text with each web address in it made a link that opens in the user's browser. Punctuation that ends a sentence
+ * after an address (a full stop, comma, or closing bracket without its opening one) is left out of the link.
+ */
+function withLinks(text: string): ReactNode[] {
+  const parts: ReactNode[] = [];
+  let shown = 0;
+  for (const match of text.matchAll(webAddressPattern)) {
+    let address = match[0];
+    for (;;) {
+      const last = address.at(-1) ?? "";
+      const unbalanced = (last === ")" && (address.match(/\(/g)?.length ?? 0) < (address.match(/\)/g)?.length ?? 0))
+        || (last === "]" && (address.match(/\[/g)?.length ?? 0) < (address.match(/\]/g)?.length ?? 0));
+      if (!/[.,;:!?'’”*_]/.test(last) && !unbalanced) break;
+      address = address.slice(0, -1);
+    }
+    if (address.length < 5) continue;
+    const start = match.index;
+    if (start > shown) parts.push(text.slice(shown, start));
+    const target = /^https?:\/\//i.test(address) ? address : `https://${address}`;
+    parts.push(<button key={start} type="button" className="contact-view-link contact-view-inline-link" title={target}
+      onClick={() => void openWebAddress(target)}>{address}</button>);
+    shown = start + address.length;
+  }
+  if (shown < text.length) parts.push(text.slice(shown));
+  return parts;
 }
