@@ -1,5 +1,8 @@
 // Better Contacts desktop app: serves the contacts API and client from a loopback HTTP server inside this process
 // and shows it in a WebKitGTK window.
+// Release builds on Windows are window programs, so Windows opens no console window beside the app. Debug builds
+// keep the console, for the server's messages.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use std::sync::Arc;
 
 use better_contacts::{auth, graph, llm, server, system_theme, zoom};
