@@ -2,9 +2,9 @@ import { createContext, useCallback, useContext, useEffect, useImperativeHandle,
 import { Check, ChevronDown, ClipboardCopy, Contact as ContactIcon, Copy, EllipsisVertical, Funnel, LayoutGrid, Link2, List, Palette, Plus, RotateCcw, IdCard, Search, Settings, Sparkles, SquarePen, Star, Sun, Moon, Trash2, UserRound, X } from "lucide-react";
 import { AllCommunityModule, ModuleRegistry, type ColDef, type GridApi } from "ag-grid-community";
 import { AgGridReact, type CustomCellRendererProps } from "ag-grid-react";
-import { Sidebar, StandardLayout, resolveTheme, themeForMode, useThemeFamilyPreference, useThemePreference, type ThemeFamily, type ThemeMode, type WorkbenchTab } from "@finding-order/standard-layout";
-import { AuthGate, AuthProvider, useAuth } from "@finding-order/standard-layout/auth/client";
-import "@finding-order/standard-layout/style.css";
+import { Sidebar, StandardLayout, resolveTheme, themeForMode, useThemeFamilyPreference, useThemePreference, type ThemeFamily, type ThemeMode, type WorkbenchTab } from "./standard-layout/lib";
+import { AuthGate, AuthProvider, useAuth } from "./standard-layout/auth/client";
+import "./standard-layout/lib/styles.css";
 import { cardScanThumbnailUrl, copyImageToClipboard, type PhotoSource, type UserSettings, deleteContact, duplicateContact, fetchAppInfo, fetchContact, fetchContacts, fetchFilePickerUpload, fetchLanguageModelSettings, fetchSettings, filePickerWindowUrl, openLocalFile, reportFilePicker, saveSettings, startFilePickerWindow, waitForFilePicker, updateContactFavorite, type CardFileDialog, type Contact, type ContactDetails } from "./api";
 import { assignAvatarColors, createAvatarPalette, requestAvatarPalette, type AvatarColor } from "./avatarPalette";
 import { cardRowGap, updateCardSnapPadding, useCardDrawerLayout } from "./cardDrawerLayout";

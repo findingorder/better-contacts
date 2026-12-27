@@ -17,19 +17,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The client depends on the private findingorder/fo-standard-layout repository, which the lockfile fetches over
-      # SSH. LAYOUT_DEPLOY_KEY is the private half of a read-only deploy key on that repository.
-      - name: Give git the shared layout package's deploy key
-        shell: bash
-        env:
-          LAYOUT_DEPLOY_KEY: ${{ secrets.LAYOUT_DEPLOY_KEY }}
-        run: |
-          if [ -z "$LAYOUT_DEPLOY_KEY" ]; then echo "::error::The LAYOUT_DEPLOY_KEY secret is not set."; exit 1; fi
-          mkdir -p "$HOME/.ssh"
-          printf '%s\n' "$LAYOUT_DEPLOY_KEY" > "$HOME/.ssh/layout_key"
-          chmod 600 "$HOME/.ssh/layout_key"
-          echo "GIT_SSH_COMMAND=ssh -i $HOME/.ssh/layout_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" >> "$GITHUB_ENV"
-
       - uses: actions/setup-node@v4
         with:
           node-version: lts/*

@@ -1,4 +1,4 @@
-import { foDarkTheme, foLightTheme, foThemeFamily, type ThemeFamily, type VSCodeColorTheme } from "@finding-order/standard-layout";
+import { foDarkTheme, foLightTheme, foThemeFamily, type ThemeFamily, type VSCodeColorTheme } from "./standard-layout/lib";
 import { blendHex, defaultTablePreferences, resolveTablePalette, tableThemeFamilies, type FOTablePreferences } from "./tableThemes";
 
 type ThemeColors = NonNullable<VSCodeColorTheme["colors"]>;

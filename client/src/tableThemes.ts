@@ -5,7 +5,7 @@ import {
   themeQuartz,
   type ThemeDefaultParams,
 } from "ag-grid-community";
-import type { ThemeMode } from "@finding-order/standard-layout";
+import type { ThemeMode } from "./standard-layout/lib";
 
 export type TableBaseThemeId = "quartz" | "balham" | "material" | "alpine";
 export type TableDensity = "compact" | "comfortable" | "spacious";

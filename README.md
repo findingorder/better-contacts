@@ -219,7 +219,7 @@ These sections are for people building or changing Better Contacts.
 
 ### How it is built
 
-- `client/` is the React interface. The application shell comes from the private `@finding-order/standard-layout` package. Better Contacts supplies its activity items, contact/filter sidebars, controlled editor tabs, settings content, and status items without maintaining a second workbench implementation.
+- `client/` is the React interface. The application shell (workbench layout, sidebars, tabs, themes and sign-in screens) is in `client/src/standard-layout/`, copied from Finding Order Software's shared layout package. Better Contacts supplies its activity items, contact/filter sidebars, controlled editor tabs, settings content, and status items without maintaining a second workbench implementation.
 - `src-tauri/` is the [Tauri](https://tauri.app) desktop app, written in Rust. It runs a small HTTP server on the loopback interface (`src-tauri/src/server.rs`) that handles Microsoft sign-in (`/auth/*`), proxies Microsoft Graph (`/api/*`), and serves the built client. The window, which uses the system WebKitGTK engine, loads the app from that server.
 
 ### Developer setup
@@ -250,8 +250,6 @@ npm run dev
 
 This starts the Vite dev server on port 5173 and opens the app window on it, with hot module replacement. Vite proxies `/api` and `/auth` to the Rust server on port 3001. Tauri rebuilds and restarts the app when Rust files change.
 
-When a sibling `../fo-standard-layout` checkout is present, development mode resolves the layout and browser-auth modules directly from that source tree. Changes to the shared component and its CSS then update through Vite HMR without reinstalling the Git dependency. Release builds use the Git-hosted package revision.
-
 ### Building
 
 ```sh
@@ -267,18 +265,15 @@ an AppImage's window to a launcher, so an AppImage's panel icon has no **Pin to 
 
 The Windows installer (an NSIS `.exe`) is built by GitHub Actions on a Windows machine
 (`.github/workflows/windows.yml`): run **Windows build** from the repository's Actions tab, or push a version tag such
-as `v0.2.0`. The installer is the run's artifact, `better-contacts-windows`. The client's shared layout package is in
-the private `findingorder/fo-standard-layout` repository, so the workflow needs the `LAYOUT_DEPLOY_KEY` secret: the
-private half of a read-only deploy key on that repository. The installer is not code-signed, so Windows SmartScreen
+as `v0.2.0`. The installer is the run's artifact, `better-contacts-windows`. The installer is not code-signed, so Windows SmartScreen
 warns before its first run. It needs Microsoft's WebView2 runtime, which Windows 10 and 11 include and the installer
 fetches when missing.
 
 The Mac disk image (a `.dmg`) is built the same way on a Mac machine (`.github/workflows/macos.yml`, **macOS build**,
-artifact `better-contacts-macos`), with the same secret. It holds one universal app for Apple Silicon and Intel Macs.
+artifact `better-contacts-macos`). It holds one universal app for Apple Silicon and Intel Macs.
 It is not signed or notarized, so macOS refuses it at first: right-click the app and choose **Open**, or allow it
 under **System Settings → Privacy & Security**. If macOS says the app is damaged, run
-`xattr -cr "/Applications/Better Contacts.app"` in Terminal. Mac build minutes count ten times against the GitHub
-Actions allowance of a private repository.
+`xattr -cr "/Applications/Better Contacts.app"` in Terminal.
 
 ### How the features work
 

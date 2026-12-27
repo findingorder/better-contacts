@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useAuth } from "@finding-order/standard-layout/auth/client";
+import { useAuth } from "./standard-layout/auth/client";
 
 export function AccountSettings() {
   const { user, loginUrl, signOut } = useAuth();

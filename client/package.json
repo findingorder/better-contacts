@@ -10,7 +10,6 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@finding-order/standard-layout": "github:findingorder/fo-standard-layout",
     "ag-grid-community": "^36.1.0",
     "ag-grid-react": "^36.1.0",
     "libphonenumber-js": "^1.13.19",
