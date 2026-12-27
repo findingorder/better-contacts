@@ -8,6 +8,7 @@ import { avatarInitial } from "./avatarInitial";
 import { cropOnThisStage, earlierStageMargin, initialPhoto, saveContactImage, stageMargin, wholeImageCrop, withExtendedBackground, withSuggestedCrop, withTransparentBackground } from "./contactPhoto";
 import { ConfirmDialog, ContextMenu, type ContextMenuItem } from "./ContactMenus";
 import { FindPhoto, NewContactPhoto } from "./PhotoFinder";
+import { findAvatarImageQuestion } from "./askPrompts";
 import { findImageEnabled } from "./features";
 import { emptyDetails, newContactId, type CardImport } from "./newContact";
 import { cardPages } from "./scanImages";
@@ -358,14 +359,6 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
     }
   }
 
-  /** What Ask Claude to Find Image asks, for the open contact. */
-  function findImageQuestion() {
-    const name = personName || contact?.companyName?.trim() || "this contact";
-    return `Please find a suitable avatar image for ${name}. If you can't find a picture of the person, find a picture of the company logo. `
-      + "If you are using the company logo, before you look anywhere else, look in this contacts database to see if there are other contacts "
-      + "with the same (or similar) company names, and offer those images.";
-  }
-
   /** Opens the website's icon to crop and save as the contact's image, redrawn larger by the AI agent if it is small. */
   async function applyWebsiteIcon() {
     if (!contact || !shownWebsiteIcon) return;
@@ -407,7 +400,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
     items.push({ id: "file", label: "Choose Image File…", icon: <ImageUp size={14} />, onSelect: () => photoFileInput?.click() });
     items.push({ id: "paste", label: "Paste Image", icon: <ClipboardPaste size={14} />, disabled: !clipboardImageReady, onSelect: () => void pasteImage() });
     items.push({ id: "favicon", label: "Use Website Favicon", icon: <Globe size={14} />, disabled: !shownWebsiteIcon, onSelect: () => void applyWebsiteIcon() });
-    items.push({ id: "ask", label: `Ask ${agentName} to Find Image`, icon: <Sparkles size={14} />, onSelect: () => onAskAgent(findImageQuestion()) });
+    items.push({ id: "ask", label: `Ask ${agentName} to Find Image`, icon: <Sparkles size={14} />, onSelect: () => { if (contact) onAskAgent(findAvatarImageQuestion(contact)); } });
     if (hasPhoto) {
       items.push("separator", { id: "delete", label: "Delete Avatar Image…", icon: <Trash2 size={14} />, danger: true,
         onSelect: () => setPhotoDelete({ key: photoKey, busy: false }) });

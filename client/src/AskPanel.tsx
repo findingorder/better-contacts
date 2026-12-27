@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ArrowUp, ClipboardPaste, ExternalLink, Eye, EyeOff, Image as ImageIcon, ImagePlus, RotateCcw, Search, Settings, Sparkles, Square, SquarePen, UserRound, X } from "lucide-react";
 import { base64, clipboardHasImage, fetchContact, openWebAddress, streamChat, type ChatTurn, type WebImage, type Contact, type ContactAddress, type ContactDetails } from "./api";
+import { avatarSearchName, findAvatarImageQuestion } from "./askPrompts";
 import { CopyButton, Markdown } from "./Markdown";
 
 /** An image attached to a message: shown from `url`, sent as `data`. */
@@ -217,9 +218,13 @@ export function AskPanel({ agentName, configured, contact, hidden, request, onCl
   }
 
   const firstName = contact ? (contact.givenName?.trim() || contactName(contact)) : undefined;
-  const suggestions = includeContact && firstName
-    ? [`Summarize what I know about ${firstName}`, `Draft a friendly follow-up email to ${firstName}`, `What’s missing from ${firstName}’s contact?`]
-    : ["How many contacts do I have, and at which companies?", "Which contacts have no email address?", "Write a short note to reconnect with an old colleague"];
+  const asked = (text: string) => ({ label: text, question: text });
+  const suggestions = [
+    ...(includeContact && contact ? [{ label: `Find Avatar Image for ${avatarSearchName(contact)}`, question: findAvatarImageQuestion(contact) }] : []),
+    ...(includeContact && firstName
+      ? [`Summarize what I know about ${firstName}`, `Draft a friendly follow-up email to ${firstName}`, `What’s missing from ${firstName}’s contact?`]
+      : ["How many contacts do I have, and at which companies?", "Which contacts have no email address?", "Write a short note to reconnect with an old colleague"]).map(asked),
+  ];
 
   return <aside className={dragging ? "ask-panel ask-dragging" : "ask-panel"} hidden={hidden} style={{ "--ask-width": `${width}px` } as CSSProperties} aria-label={`Ask ${agentName}`}
     onDragOver={(event) => { if (configured && event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDragging(true); } }}
@@ -251,7 +256,7 @@ export function AskPanel({ agentName, configured, contact, hidden, request, onCl
         <Sparkles size={26} aria-hidden="true" />
         <p>{includeContact && firstName ? `Ask ${agentName} about ${firstName}, or anything else.` : `Ask ${agentName} anything about your contacts.`}</p>
         <div className="ask-suggestions">
-          {suggestions.map((suggestion) => <button type="button" key={suggestion} className="ask-suggestion" onClick={() => void send(suggestion)}>{suggestion}</button>)}
+          {suggestions.map((suggestion) => <button type="button" key={suggestion.label} className="ask-suggestion" onClick={() => void send(suggestion.question)}>{suggestion.label}</button>)}
         </div>
       </div> : messages.map((message, index) => message.role === "user"
         ? <div className="ask-user" key={message.id}>
