@@ -18,6 +18,7 @@ import { findImageEnabled } from "./features";
 import { matchesContactSearch } from "./contactSearch";
 import { PhoneSettings } from "./PhoneSettings";
 import { DataSettings } from "./DataSettings";
+import { AboutSettings } from "./AboutSettings";
 import { FindImagePromptSettings } from "./FindImagePromptSettings";
 import { defaultPhoneFormats, formatPhone, internationalPhoneFormats, usPhoneFormats, type PhoneFormats } from "./phoneNumbers";
 import { ContactDrawer } from "./ContactDrawer";
@@ -31,7 +32,7 @@ import { blendHex, defaultTablePreferences, resolveTablePalette, resolveTableThe
 ModuleRegistry.registerModules([AllCommunityModule]);
 
 type View = "list" | "cards";
-type SettingsPage = "appearance" | "cards" | "phones" | "photos" | "ai" | "data" | "account";
+type SettingsPage = "appearance" | "cards" | "phones" | "photos" | "ai" | "data" | "account" | "about";
 type ContactIndexField = "firstName" | "lastName" | "company";
 type IndexedCard = { contact: Contact; letter: string };
 type ContactScrollAnchor = { firstContactId: string; visibleSelectedId?: string };
@@ -644,6 +645,8 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
             allPhotoSources.filter((name) => name === source ? on : current.includes(name)))} />
           : settingsPage === "cards"
           ? <CardSettings fileDialog={cardFileDialog} onFileDialogChange={setCardFileDialog} />
+          : settingsPage === "about"
+          ? <AboutSettings />
           : settingsPage === "data"
           ? <DataSettings />
           : settingsPage === "phones"
@@ -855,6 +858,7 @@ function SettingsNavigation({ page, onPageChange, onClose }: { page: SettingsPag
     <button className="settings-navigation-link" type="button" aria-current={page === "ai" ? "page" : undefined} onClick={() => onPageChange("ai")}>AI agent</button>
     <button className="settings-navigation-link" type="button" aria-current={page === "data" ? "page" : undefined} onClick={() => onPageChange("data")}>Where your data is kept</button>
     <button className="settings-navigation-link" type="button" aria-current={page === "account" ? "page" : undefined} onClick={() => onPageChange("account")}>Account</button>
+    <button className="settings-navigation-link" type="button" aria-current={page === "about" ? "page" : undefined} onClick={() => onPageChange("about")}>About Better Contacts</button>
   </nav></Sidebar>;
 }
 

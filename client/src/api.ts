@@ -877,7 +877,7 @@ export async function openLocalFile(entry: FolderEntry): Promise<File> {
 }
 
 /** Whether the page is shown in the desktop app, which can open windows of its own, or in a browser. */
-export async function fetchAppInfo(): Promise<{ desktop: boolean }> {
+export async function fetchAppInfo(): Promise<{ desktop: boolean; version: string }> {
   return languageModelResponse(await fetch("/api/app"), "Could not reach Better Contacts.");
 }
 

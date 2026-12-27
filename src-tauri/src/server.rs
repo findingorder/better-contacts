@@ -121,9 +121,9 @@ async fn client_files(State(state): State<AppState>, method: Method, uri: Uri) -
     }
 }
 
-/// Whether the page is shown in the desktop app, which can open windows of its own, or in a browser.
+/// Whether the page is shown in the desktop app, which can open windows of its own, or in a browser, and the app's version.
 async fn app_info(State(state): State<AppState>) -> Response {
-    no_store(json!({ "desktop": state.app.is_some() }))
+    no_store(json!({ "desktop": state.app.is_some(), "version": env!("CARGO_PKG_VERSION") }))
 }
 
 pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::io::Result<()> {
