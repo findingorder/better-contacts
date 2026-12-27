@@ -27,7 +27,9 @@ This is an opinionated app, designed for personal, private use: one person looki
 
 It is solely for people who store their contacts in Microsoft's cloud: Microsoft 365 (formerly Office 365), Exchange Online, or Outlook.com. It shows the contacts in your account's main Contacts folder. It does not support Google or iCloud contacts, contacts in a local Outlook data file (`.pst`), or mailboxes on a company's own Exchange server.
 
-## Installing Better Contacts
+## For users
+
+### Installing Better Contacts
 
 Download the installer for your computer from the [latest release](https://github.com/findingorder/better-contacts/releases/latest):
 
@@ -40,7 +42,7 @@ Download the installer for your computer from the [latest release](https://githu
 The app does not update itself yet. To update, download the newer installer from the latest release and install it
 the same way. It replaces the old version, and you stay signed in with your settings kept.
 
-### Linux
+#### Linux
 
 The `.deb` package works on Linux Mint, Ubuntu, Debian, and other distributions based on them.
 
@@ -60,7 +62,7 @@ The `.deb` package works on Linux Mint, Ubuntu, Debian, and other distributions 
 also forget your sign-in and AI agent key on this computer, delete the folder
 `~/.local/share/us.findingorder.BetterContacts`.
 
-### Windows
+#### Windows
 
 1. **Run** the downloaded installer. It is not code-signed yet, so Windows SmartScreen may warn that it "protected your
    PC": choose **More info**, then **Run anyway**.
@@ -75,7 +77,7 @@ The app uses Microsoft Edge WebView2, which Windows 10 and 11 include; the insta
 **Uninstalling:** in **Settings → Apps → Installed apps**, find **Better Contacts**, then choose **Uninstall**. To also
 forget your sign-in and AI agent key on this computer, delete the folder `%APPDATA%\us.findingorder.BetterContacts`.
 
-### Mac
+#### Mac
 
 1. **Open** the downloaded `.dmg`, and drag **Better Contacts** onto the **Applications** folder.
 2. **Start** Better Contacts from your Applications folder or Launchpad. The app is not signed by Apple yet, so the
@@ -94,14 +96,14 @@ forget your sign-in and AI agent key on this computer, delete the folder `%APPDA
 **Uninstalling:** drag **Better Contacts** from Applications to the Trash. To also forget your sign-in and AI agent key
 on this computer, delete the folder `~/Library/Application Support/us.findingorder.BetterContacts`.
 
-### The first time you start it
+#### The first time you start it
 
 The first time Better Contacts starts, sign in with your Microsoft 365, Outlook.com, or Exchange Online account.
 Microsoft's own sign-in page asks for your email address and password, and Microsoft may ask you to approve the app's
 access to your contacts. Your contacts and settings stay in your Microsoft account, so they are the same on every
 computer where you use Better Contacts.
 
-## Signing in
+### Signing in
 
 You sign in with **Sign in with Microsoft**. Microsoft's own page asks for your email address, password, and any multi-factor verification, so Better Contacts never handles your password and you never configure anything. **Settings → Account** shows who is signed in and offers **Use a different account** and **Sign out**.
 
@@ -121,7 +123,7 @@ The app ships with its own Microsoft Entra client ID, set in `src-tauri/src/auth
 
 To use a different app registration, or to restrict sign-in to one tenant, set the `AZURE_CLIENT_ID` and `AZURE_TENANT_ID` environment variables before starting the app.
 
-## AI agent
+### AI agent
 
 Features that need a large language model use your own Claude (Anthropic) or ChatGPT (OpenAI) account. In **Settings → AI agent** you pick a provider, pastes an API key, and chooses a model. Both providers require an API key for third-party apps, made in a developer account separate from any Claude or ChatGPT subscription. Claude Max, Ultra and Team, and ChatGPT Pro and Business, include monthly API credits for a developer account linked to the subscription; Claude Pro and ChatGPT Plus include none (as of December 2026). Keys come from console.anthropic.com (Settings → API keys) or platform.openai.com (API keys).
 
@@ -134,7 +136,7 @@ Keys are saved in `language-model.json` in the app's data folder, readable by th
 
 Claude requests use the Messages API with `claude-opus-5-5` by default, and turn on Anthropic's server-side refusal fallback for models that support it. ChatGPT requests use the Chat Completions API with the model you pick.
 
-## Ask Claude
+### Ask Claude
 
 **Ask Claude** (or **Ask ChatGPT**, after the AI agent chosen in Settings → AI agent) on the toolbar, beside the gear,
 opens a chat panel on the right of the window. The contact details panel moves to its left and stays open. The chat
@@ -199,7 +201,7 @@ image is on the clipboard. You right-click the image you want, chooses Copy Imag
 same cropping panel as Paste Image and Choose Image File, to crop and save to the open contact. The agent searches for
 the person's face first, and offers the company's logo only when asked or when no photo is likely.
 
-## Contact details
+### Contact details
 
 Clicking a contact opens its details in the drawer at the right, to read: only the fields filled in, grouped as in
 Outlook, with the website and any web addresses in the notes (with or without `https://`, such as `researchgate.net`) as links that open in the browser. The pencil beside the close button opens the form to edit them; **Save Changes**
@@ -244,7 +246,7 @@ removed keeps its initial, and each profile is asked about once a session. Nothi
 visitor to sign in, or the member has no picture or shows it only to members. Find Image's web search still never
 takes images from LinkedIn.
 
-## Search and phone numbers
+### Search and phone numbers
 
 The search box (`client/src/contactSearch.ts`) looks in each contact's name, company, job title, email addresses, phone
 numbers, postal addresses and notes, all of which come with the contact list. Every word typed must be found, in any
@@ -258,13 +260,13 @@ formats, the ones not edited too (`formattedPhones` in `ContactDrawer.tsx`); con
 as they are. The edit form shows the stored number. The U.S. format covers every +1 number, and ten-digit numbers without a country code. International numbers need
 their country code; anything that is not one complete phone number is shown as stored.
 
-## Business card scans
+### Business card scans
 
 The contact drawer's **Business card** section holds scans of a contact's card. Outlook contacts have nowhere to keep them, so each scan is saved as a file in your OneDrive app folder (`Apps/Better Contacts/Card scans`). Accounts without OneDrive keep them instead as attachments on messages in a **Better Contacts card scans** mail folder, one message per scan. An open extension on the contact (`com.bettercontacts.cardScans`) lists its scans and where each one is. The client shrinks each image to at most 2400 pixels and re-encodes it as a JPEG, which also removes camera metadata such as location. Deleting a contact deletes its scans; duplicating one does not copy them.
 
 If you signed in before scans were added, you are asked to sign in again once, to approve the new permissions.
 
-### New contact from a card
+#### New contact from a card
 
 The **From card** button next to **New contact** (also **New Contact from Card…** in the contact list's right-click menu) makes a contact from a scanned business card: a PDF, or a JPEG, PNG, or WebP image. The client renders the first two pages of a PDF (the card's front and back) with pdf.js, which is loaded only when needed. It sends smaller copies of the pages to `POST /api/llm/read-card` (`src-tauri/src/card_reader.rs`), which asks the chosen AI agent for the fields printed on the card through a JSON schema: a forced tool call for Claude, a strict structured response for ChatGPT. The new contact form opens with those fields filled in for you to check, and the pages are saved as the contact's card scans when it is created. Details with no field of their own, such as fax numbers or social media profiles, go in the notes. A ChatGPT model must accept images.
 
@@ -272,7 +274,7 @@ The button opens the app's own file picker rather than the system file dialog, s
 
 Thumbnails come from the operating system (`GET /api/files/thumbnail`, `src-tauri/src/thumbnails.rs`), so the picker doesn't download whole PDFs or full-size images. On Linux they come from the shared freedesktop thumbnail cache (`~/.cache/thumbnails`) that the file manager fills. A missing one is made with the system's thumbnailer for the file type (from `/usr/share/thumbnailers`) and saved back to that cache, so the file manager can use it too. On macOS, Quick Look (`qlmanage`) makes them, and they're kept in the app's cache folder. On Windows they come from the Shell, the same cache File Explorer uses. When the system has no thumbnail, the picker draws a PDF's first page with pdf.js, or shows the image file itself. Folders and places show the operating system's own folder icons (`GET /api/files/icon`, `src-tauri/src/folder_icons.rs`). On Linux they come from the desktop's icon theme, found as the freedesktop Icon Theme Specification describes, with special icons for Home, Downloads and the other standard folders and for drives. On macOS they come from Finder's icons (`NSWorkspace`), and on Windows from the Shell's.
 
-## Contact images
+### Contact images
 
 Avatars show the image stored on each Outlook contact, or the contact's initial when it has none. For a contact
 without an image, Better Contacts can look one up from its email addresses:
@@ -358,7 +360,7 @@ contact's menu. The client sends the image to `POST /api/clipboard/image` (`src-
 it on the system clipboard with arboard: browsers may not write images there. The server keeps its clipboard handle
 while it runs, since on Linux copied content is served by the app that copied it.
 
-## Zoom
+### Zoom
 
 **Ctrl** with **+** or **−** (on a Mac, **Command**) makes the whole app bigger or smaller, and **Ctrl+0** goes back to
 100%, in steps from 30% to 400% like a browser's. The page catches the keys (`client/src/zoom.ts`) and asks the
