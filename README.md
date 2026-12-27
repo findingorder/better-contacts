@@ -169,10 +169,6 @@ removed keeps its initial, and each profile is asked about once a session. Nothi
 visitor to sign in, or the member has no picture or shows it only to members. Find Image's web search still never
 takes images from LinkedIn.
 
-The avatar menu's **Use LinkedIn Image**, enabled only when the contact's LinkedIn address is a member's profile
-(`linkedin.com/in/…`), asks `GET /api/contacts/{id}/photo/linkedin` for the same picture without saving it, and opens
-it in the cropping panel; saving it there records its source as `linkedin`.
-
 ## Business card scans
 
 The contact drawer's **Business card** section holds scans of a contact's card. Outlook contacts have nowhere to keep them, so each scan is saved as a file in the user's OneDrive app folder (`Apps/Better Contacts/Card scans`). Accounts without OneDrive keep them instead as attachments on messages in a **Better Contacts card scans** mail folder, one message per scan. An open extension on the contact (`com.bettercontacts.cardScans`) lists its scans and where each one is. The client shrinks each image to at most 2400 pixels and re-encodes it as a JPEG, which also removes camera metadata such as location. Deleting a contact deletes its scans; duplicating one does not copy them.

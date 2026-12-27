@@ -315,20 +315,6 @@ pub async fn use_linkedin_picture(State(state): State<AppState>, Path(id): Path<
     Ok(no_store(json!({ "saved": true })))
 }
 
-/// `GET /api/contacts/{id}/photo/linkedin`: the picture on the contact's LinkedIn profile, not saved, for Use LinkedIn
-/// Image to open in the cropping panel. 404 when the contact has no profile address, or the profile shows no picture.
-pub async fn linkedin_picture_image(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
-    contact_path(&id)?;
-    let profile = crate::contacts::linked_in_of(&state.graph, &id).await.map_err(|error| error.graph_as("Could not load the LinkedIn profile."))?;
-    let none = || ApiError::Failed(StatusCode::NOT_FOUND, "LinkedIn shows no picture on this profile to visitors who are not signed in.");
-    if profile.is_empty() {
-        return Err(ApiError::Failed(StatusCode::NOT_FOUND, "The contact has no LinkedIn profile."));
-    }
-    let picture = linkedin_picture(&profile).await.ok_or_else(none)?;
-    let content_type = image_type(&picture).map(|(content_type, _)| content_type).ok_or_else(none)?;
-    Ok(([(header::CONTENT_TYPE, content_type), (header::CACHE_CONTROL, "no-store")], picture).into_response())
-}
-
 /// The member's own picture on a public LinkedIn profile page, as LinkedIn gives it for sharing the page. `None` when
 /// LinkedIn sends the visitor elsewhere (to sign in, say), or the member has no picture or shows it only to members.
 async fn linkedin_picture(profile: &str) -> Option<Vec<u8>> {

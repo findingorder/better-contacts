@@ -581,19 +581,6 @@ export async function websiteIconImage(contactId: string): Promise<Blob> {
   return response.blob();
 }
 
-/** The picture on the contact's LinkedIn profile, not saved, to open in the cropping panel. */
-export async function linkedInPictureImage(contactId: string): Promise<Blob> {
-  const response = await fetch(`/api/contacts/${encodeURIComponent(contactId)}/photo/linkedin`);
-  if (response.status === 401) throw new Error("UNAUTHENTICATED");
-  if (!response.ok) throw new Error(await serverMessage(response, "Could not get the LinkedIn profile's picture."));
-  return response.blob();
-}
-
-/** A LinkedIn member's profile address (linkedin.com/in/…), not a company page or another LinkedIn page. */
-export function isLinkedInProfile(address: string | null | undefined) {
-  return /^https:\/\/([a-z0-9-]+\.)?linkedin\.com\/in\/[^/?#]+/i.test(address?.trim() ?? "");
-}
-
 /** Fetches the icon of the contact's website as saved, and keeps it in OneDrive; whether the contact now has one. */
 export async function refreshWebsiteIcon(contactId: string): Promise<boolean> {
   const response = await fetch(`/api/contacts/${encodeURIComponent(contactId)}/website-icon`, { method: "POST" });

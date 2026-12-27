@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ClipboardPaste, Copy, Crop, ExternalLink, Globe, ImageUp, Pencil, Plus, Sparkles, Star, Trash2, UserRound, UserRoundSearch, X } from "lucide-react";
-import { addCardScan, canLookUpPhoto, clipboardHasImage, clipboardImage, createContact, deleteContactPhoto, fetchContactImage, fetchContactOriginal, fetchPhotoOrigin, type FoundPhoto, type PhotoOrigin, type PhotoSource, applyLinkedInPicture, isLinkedInProfile, linkedInPictureImage, fetchContact, fetchWebsiteIcon, openWebAddress, readBusinessCard, refreshWebsiteIcon, websiteIconImage, updateContact, updateContactFavorite, type Contact, type CardScan, type ContactAddress, type ContactChanges, type ContactDetails, type ContactEmailAddress } from "./api";
+import { ClipboardPaste, Copy, Crop, ExternalLink, Globe, ImageUp, Pencil, Plus, Sparkles, Star, Trash2, UserRoundSearch, X } from "lucide-react";
+import { addCardScan, canLookUpPhoto, clipboardHasImage, clipboardImage, createContact, deleteContactPhoto, fetchContactImage, fetchContactOriginal, fetchPhotoOrigin, type FoundPhoto, type PhotoOrigin, type PhotoSource, applyLinkedInPicture, fetchContact, fetchWebsiteIcon, openWebAddress, readBusinessCard, refreshWebsiteIcon, websiteIconImage, updateContact, updateContactFavorite, type Contact, type CardScan, type ContactAddress, type ContactChanges, type ContactDetails, type ContactEmailAddress } from "./api";
 import type { AvatarColor } from "./avatarPalette";
 import { CardScans, ScanViewer } from "./CardScans";
 import { ContactAvatar } from "./ContactAvatar";
@@ -405,24 +405,6 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
     }
   }
 
-  async function applyLinkedInImage() {
-    if (!contact || !isLinkedInProfile(openLinkedIn)) return;
-    const id = contact.id;
-    setNotice(undefined);
-    setPhotoSearch(undefined);
-    setPhotoOpening({ key: photoKey, message: "Getting the LinkedIn profile’s picture…" });
-    try {
-      const image = await linkedInPictureImage(id);
-      const photo = await withSuggestedCrop({ image, source: "linkedin", kind: "person", page: openLinkedIn, foundFor: searchName || "the contact" });
-      startPhotoSearch({ ...photo, crop: photo.crop ?? wholeImageCrop() });
-    } catch (error) {
-      if (isUnauthorized(error)) onUnauthenticated();
-      else setNotice({ id, message: errorMessage(error, "Could not get the LinkedIn profile’s picture.") });
-    } finally {
-      setPhotoOpening(undefined);
-    }
-  }
-
   /** Opens the avatar menu, and asks whether the clipboard holds an image, so Paste Image is enabled only then. */
   function openAvatarMenu(x: number, y: number) {
     setAvatarMenu({ x, y });
@@ -443,7 +425,6 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
     items.push({ id: "file", label: "Choose Image File…", icon: <ImageUp size={14} />, onSelect: () => photoFileInput?.click() });
     items.push({ id: "paste", label: "Paste Image", icon: <ClipboardPaste size={14} />, disabled: !clipboardImageReady, onSelect: () => void pasteImage() });
     items.push({ id: "favicon", label: "Use Website Favicon", icon: <Globe size={14} />, disabled: !shownWebsiteIcon, onSelect: () => void applyWebsiteIcon() });
-    items.push({ id: "linkedin", label: "Use LinkedIn Image", icon: <UserRound size={14} />, disabled: isNew || !isLinkedInProfile(openLinkedIn), onSelect: () => void applyLinkedInImage() });
     items.push({ id: "ask", label: `Ask ${agentName} to Find Image`, icon: <Sparkles size={14} />, onSelect: () => { if (contact) onAskAgent(findAvatarImageQuestion(contact)); } });
     if (hasPhoto) {
       items.push("separator", { id: "delete", label: "Delete Avatar Image…", icon: <Trash2 size={14} />, danger: true,
