@@ -44,6 +44,14 @@ npm run build            # the app binary only: src-tauri/target/release/better-
 
 Release builds embed the client and serve it from a free loopback port.
 
+The Windows installer (an NSIS `.exe`) is built by GitHub Actions on a Windows machine
+(`.github/workflows/windows.yml`): run **Windows build** from the repository's Actions tab, or push a version tag such
+as `v0.2.0`. The installer is the run's artifact, `better-contacts-windows`. The client's shared layout package is in
+the private `findingorder/fo-standard-layout` repository, so the workflow needs the `LAYOUT_DEPLOY_KEY` secret: the
+private half of a read-only deploy key on that repository. The installer is not code-signed, so Windows SmartScreen
+warns before its first run. It needs Microsoft's WebView2 runtime, which Windows 10 and 11 include and the installer
+fetches when missing.
+
 ## Signing in
 
 Users sign in with **Sign in with Microsoft**. Microsoft's own page asks for their email address, password, and any multi-factor verification, so Better Contacts never handles credentials and users never configure anything. **Settings → Account** shows who is signed in and offers **Use a different account** and **Sign out**.

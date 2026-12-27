@@ -1,0 +1,60 @@
+# Builds the Windows installer (NSIS .exe) on GitHub's Windows machines: by hand from the Actions tab, or when a
+# version tag such as v0.2.0 is pushed. The installer is kept as the run's artifact.
+name: Windows build
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      # The client depends on the private findingorder/fo-standard-layout repository, which the lockfile fetches over
+      # SSH. LAYOUT_DEPLOY_KEY is the private half of a read-only deploy key on that repository.
+      - name: Give git the shared layout package's deploy key
+        shell: bash
+        env:
+          LAYOUT_DEPLOY_KEY: ${{ secrets.LAYOUT_DEPLOY_KEY }}
+        run: |
+          if [ -z "$LAYOUT_DEPLOY_KEY" ]; then echo "::error::The LAYOUT_DEPLOY_KEY secret is not set."; exit 1; fi
+          mkdir -p "$HOME/.ssh"
+          printf '%s\n' "$LAYOUT_DEPLOY_KEY" > "$HOME/.ssh/layout_key"
+          chmod 600 "$HOME/.ssh/layout_key"
+          echo "GIT_SSH_COMMAND=ssh -i $HOME/.ssh/layout_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            client/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install packages
+        shell: bash
+        run: |
+          npm ci
+          npm --prefix client ci
+
+      - name: Build the installer
+        run: npx tauri build --bundles nsis
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: better-contacts-windows
+          path: src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
