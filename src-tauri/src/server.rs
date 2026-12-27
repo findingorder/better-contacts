@@ -149,7 +149,7 @@ pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::i
         )
         // Fetches from other services on the page's behalf, so only this app's own pages may ask.
         .route("/api/contacts/{id}/photo/source", get(contact_photos::source))
-        .route("/api/contacts/{id}/photo/linkedin", post(contact_photos::use_linkedin_picture))
+        .route("/api/contacts/{id}/photo/linkedin", get(contact_photos::linkedin_picture_image).post(contact_photos::use_linkedin_picture))
         .route(
             "/api/contacts/{id}/photo/original",
             get(contact_photos::original).put(contact_photos::save_original).layer(DefaultBodyLimit::max(contact_photos::MAX_ORIGINAL_BYTES + 1)),

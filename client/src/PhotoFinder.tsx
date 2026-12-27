@@ -33,6 +33,7 @@ function PhotoOrigin({ photo }: { photo: FoundPhoto }) {
   if (photo.source === "file") return <span className="photo-finder-origin">From {photo.foundFor}</span>;
   if (photo.drawn) return <span className="photo-finder-origin">Drawn by the AI agent ({photo.drawn.toLowerCase()}): check it against the real logo</span>;
   if (photo.fromContact) return <span className="photo-finder-origin">Company logo from {photo.fromContact}’s contact</span>;
+  if (photo.source === "linkedin") return <span className="photo-finder-origin">From {link("the LinkedIn profile")} of {photo.foundFor}</span>;
   if (photo.source === "web") {
     let site = photo.page;
     try { site = new URL(photo.page).hostname.replace(/^www\./, ""); } catch { /* shown as it is */ }
