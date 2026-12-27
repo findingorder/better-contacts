@@ -21,6 +21,8 @@
     "targets": [
       "deb"
     ],
+    "publisher": "Finding Order Software LLC",
+    "copyright": "Copyright © 2026 Finding Order Software LLC",
     "category": "Productivity",
     "shortDescription": "Browse and edit your Microsoft contacts",
     "longDescription": "Better Contacts is a fast, comfortable way to browse, search, and edit the contacts in your Microsoft 365, Outlook.com, or Exchange account.",
