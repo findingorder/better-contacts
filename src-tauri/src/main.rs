@@ -14,12 +14,6 @@ const SERVER_PORT: u16 = 3001;
 const SERVER_PORT: u16 = 0;
 
 fn main() {
-    // GTK names the window's X11 class after the program, capitalized: "Better-contacts". Launchers say
-    // StartupWMClass=better-contacts, and Cinnamon matches the class to it exactly, so without this its panel takes the
-    // window for an unknown app and offers no Pin to Panel. Set before GTK opens the display.
-    #[cfg(target_os = "linux")]
-    gdk::set_program_class("better-contacts");
-
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
@@ -56,6 +50,12 @@ fn main() {
             };
             // Opened in the system's light or dark mode, so it is not white while the page loads.
             let (theme, background) = system_theme::startup_look();
+            // GTK names a window's X11 class after the program, capitalized: "Better-contacts". Launchers say
+            // StartupWMClass=better-contacts, and Cinnamon's panel matches the two exactly to offer Pin to Panel. GTK
+            // sets its own as it starts (and the call panics before then: 0.1.1 crashed at launch), so this is set
+            // here, after GTK has started and before the window is made.
+            #[cfg(target_os = "linux")]
+            gdk::set_program_class("better-contacts");
             WebviewWindowBuilder::new(app, "main", url)
                 .title("Better Contacts")
                 .theme(Some(theme))
