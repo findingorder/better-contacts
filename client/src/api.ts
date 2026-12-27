@@ -677,7 +677,12 @@ export async function chatWithLanguageModel(messages: ChatTurn[], system?: strin
  * Sends the conversation so far and receives the reply as it is written: `onText` gets each piece. Resolves when the
  * reply is complete, with whether it was cut short by the length limit.
  */
-export async function streamChat(messages: ChatTurn[], system: string, signal: AbortSignal, onText: (text: string) => void): Promise<{ truncated: boolean }> {
+/**
+ * Sends a conversation to the AI agent and passes on its reply as it is written. `onActivity` is told of each lookup
+ * the agent makes in the user's contacts, such as "Searched contacts where givenName equals “mark”: 7 found".
+ */
+export async function streamChat(messages: ChatTurn[], system: string, signal: AbortSignal, onText: (text: string) => void,
+  onActivity?: (activity: string) => void): Promise<{ truncated: boolean }> {
   const response = await fetch("/api/llm/chat/stream", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -699,9 +704,10 @@ export async function streamChat(messages: ChatTurn[], system: string, signal: A
       const line = pending.slice(0, end).trim();
       pending = pending.slice(end + 1);
       if (!line) continue;
-      const event = JSON.parse(line) as { text?: string; done?: boolean; truncated?: boolean; error?: string };
+      const event = JSON.parse(line) as { text?: string; activity?: string; done?: boolean; truncated?: boolean; error?: string };
       if (event.error) throw new Error(event.error);
       if (event.text) onText(event.text);
+      if (event.activity) onActivity?.(event.activity);
       if (event.done) return { truncated: event.truncated === true };
     }
   }

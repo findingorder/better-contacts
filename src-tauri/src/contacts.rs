@@ -158,6 +158,11 @@ pub async fn set_favorite(State(state): State<AppState>, Path(id): Path<String>,
 }
 
 /// Graph's ID for the open extension named `name` on a contact.
+/// The id of the open extension that marks a contact as a favorite.
+pub(crate) fn favorite_extension_id() -> String {
+    extension_id(FAVORITE_EXTENSION)
+}
+
 pub(crate) fn extension_id(name: &str) -> String {
     format!("Microsoft.OutlookServices.OpenTypeExtension.{name}")
 }

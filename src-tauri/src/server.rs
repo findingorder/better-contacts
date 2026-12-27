@@ -50,7 +50,18 @@ impl ApiError {
         }
     }
 
-    pub fn is_graph_status(&self, expected: StatusCode) -> bool {
+    /// The error in words for the user, where it is reported inside a reply rather than as a response.
+    pub fn message(&self) -> String {
+        match self {
+            ApiError::NotSignedIn => "You are signed out. Sign in again.".into(),
+            ApiError::Graph { status, .. } if *status == StatusCode::UNAUTHORIZED => "You are signed out. Sign in again.".into(),
+            ApiError::Graph { status, .. } => format!("Outlook answered with an error ({status})."),
+            ApiError::BadRequest(message) | ApiError::Failed(_, message) => message.to_string(),
+            ApiError::Upstream(_, message) | ApiError::Internal(message) => message.clone(),
+        }
+    }
+
+        pub fn is_graph_status(&self, expected: StatusCode) -> bool {
         matches!(self, ApiError::Graph { status, .. } if *status == expected)
     }
 }

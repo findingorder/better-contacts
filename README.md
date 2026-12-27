@@ -86,6 +86,15 @@ it, so the conversation records which contact each question was about. The chat 
 **New chat** starts over. Replies stream from `POST /api/llm/chat/stream` (`src-tauri/src/llm.rs`) as
 newline-delimited JSON. Each question is billed to the user's AI account.
 
+The AI agent can look through all of the user's contacts, to answer questions such as "how many contacts are named
+Mark?" or "who works at Contoso?". It has two tools, defined in `src-tauri/src/contact_queries.rs`: `query_contacts`
+filters contacts on any field (address parts, emails, phones, categories, birthday, notes, favorite, and so on),
+counts them, sorts them, lists the fields it asks for, or groups them by a field with a count for each value; and
+`get_contact` gives one contact's every detail. The server reads every contact from Outlook the first time the agent
+asks in a question, runs each tool call, and sends back only the results, up to 200 contacts per answer. Each lookup
+shows in the reply as a line such as "Searched contacts where givenName equals “mark”: 7 found". The contact details
+that a lookup returns go to the AI provider chosen in Settings, like the rest of the chat.
+
 Asked for an image for a contact, the AI agent offers an image search in place of Find Image: it writes a fenced
 `image-search` block (`{"query": "…", "kind": "person" | "logo"}`), which the panel shows as a card with **Bing
 Images** and **Google Images** buttons that open the search in the browser, and **Paste Image to …**, enabled once an

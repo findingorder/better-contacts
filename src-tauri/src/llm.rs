@@ -4,6 +4,7 @@
 //! API access. Keys are kept in an owner-only file in the app's data folder, like the Microsoft sign-in token. They are
 //! never stored in the Microsoft account with the other settings, and never sent back to the client.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -26,7 +27,7 @@ const ANTHROPIC_FALLBACK_MODELS: &[&str] =
     &["claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1"];
 const DEFAULT_CLAUDE_MODEL: &str = "claude-opus-5-5";
 pub(crate) const OPENAI_API: &str = "https://api.openai.com/v1";
-/// Replies are not streamed, so allow for long answers.
+/// Allow for long answers: a reply to the Ask panel streams, but the other requests wait for the whole answer.
 const CHAT_TIMEOUT: Duration = Duration::from_secs(300);
 const LIST_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_TOKENS: u32 = 16000;
@@ -422,92 +423,39 @@ fn check_conversation(request: &ChatRequest) -> Result<(), ApiError> {
 /// The longest a conversation's text may be, in characters, system prompt included: well within every model's window.
 const MAX_CONVERSATION_CHARS: usize = 400_000;
 
-/// `POST /api/llm/chat/stream`: one turn of a conversation, the reply sent as it is written, for the Ask panel.
+/// `POST /api/llm/chat/stream`: one turn of a conversation for the Ask panel, the reply sent as it is written. The AI
+/// agent can look through the user's contacts with the tools in `contact_queries`; the server runs each tool call and
+/// sends the answer back, until the agent has replied.
 ///
-/// The answer is newline-delimited JSON: `{"text": "…"}` for each piece of the reply, then `{"done": true,
-/// "truncated": bool}`, or `{"error": "…"}` if the provider fails partway. A failure before the reply starts is an
-/// ordinary error response.
+/// The answer is newline-delimited JSON: `{"text": "…"}` for each piece of the reply, `{"activity": "…"}` for each
+/// lookup the agent makes, such as "Searched contacts where givenName equals “mark”: 7 found", then
+/// `{"done": true, "truncated": bool}`, or `{"error": "…"}` if it fails.
 pub async fn chat_stream(State(state): State<AppState>, Json(request): Json<ChatRequest>) -> ApiResult {
     check_conversation(&request)?;
     let length = request.system.as_deref().map_or(0, str::len) + request.messages.iter().map(|message| message.content.len()).sum::<usize>();
     if length > MAX_CONVERSATION_CHARS {
         return Err(ApiError::BadRequest("The conversation is too long. Start a new chat."));
     }
-    let system = request.system.as_deref().map(str::trim).filter(|system| !system.is_empty());
     let connection = state.llm.connection(None).await?;
     let model = connection
         .model
         .clone()
         .ok_or(ApiError::Failed(StatusCode::CONFLICT, "Choose a model in Settings → AI agent first."))?;
-    let http = &state.llm.http;
-    let provider = connection.provider;
-    let request = match provider {
-        Provider::Anthropic => {
-            let mut body = json!({
-                "model": model, "max_tokens": MAX_TOKENS, "messages": claude_messages(&request.messages), "stream": true,
-                "thinking": { "type": "adaptive" },
-            });
-            if !is_newer_claude(&model) {
-                body.as_object_mut().map(|body| body.remove("thinking"));
-            }
-            if let Some(system) = system {
-                body["system"] = json!(system);
-            }
-            let builder = anthropic_request(http, reqwest::Method::POST, "/messages", &connection.api_key).timeout(CHAT_TIMEOUT);
-            with_fallbacks(builder, &mut body, &model).json(&body)
-        }
-        Provider::Openai => {
-            let conversation = openai_messages(system, &request.messages);
-            http.post(format!("{OPENAI_API}/chat/completions")).bearer_auth(&connection.api_key).timeout(CHAT_TIMEOUT)
-                .json(&json!({ "model": model, "messages": conversation, "stream": true }))
-        }
-    };
-    let name = provider.name();
-    let mut response = request.send().await.map_err(|error| {
-        let reason = if error.is_timeout() { "it took too long to answer".to_string() } else { error.to_string() };
-        ApiError::Upstream(StatusCode::BAD_GATEWAY, format!("Could not reach {name}: {reason}"))
-    })?;
-    if !response.status().is_success() {
-        let status = response.status();
-        let body: Value = response.json().await.unwrap_or(Value::Null);
-        return Err(upstream_error(status, &body, provider));
-    }
 
     let (sender, receiver) = tokio::sync::mpsc::channel::<String>(64);
     tokio::spawn(async move {
-        let mut events = StreamEvents::default();
-        let mut truncated = false;
-        loop {
-            let chunk = match response.chunk().await {
-                Ok(Some(chunk)) => chunk,
-                Ok(None) => break,
-                Err(error) => {
-                    let _ = sender.send(event_line(json!({ "error": format!("{name} stopped answering: {error}") }))).await;
-                    return;
-                }
-            };
-            for data in events.push(&chunk) {
-                let Ok(event) = serde_json::from_str::<Value>(&data) else { continue };
-                match read_stream_event(provider, &event) {
-                    StreamEvent::Text(text) => {
-                        if sender.send(event_line(json!({ "text": text }))).await.is_err() {
-                            return; // The page stopped listening: Stop, or the panel closed.
-                        }
-                    }
-                    StreamEvent::Truncated => truncated = true,
-                    StreamEvent::Refused => {
-                        let _ = sender.send(event_line(json!({ "error": format!("{name} declined to answer this.") }))).await;
-                        return;
-                    }
-                    StreamEvent::Failed(message) => {
-                        let _ = sender.send(event_line(json!({ "error": format!("{name}: {message}") }))).await;
-                        return;
-                    }
-                    StreamEvent::Other => {}
-                }
-            }
-        }
-        let _ = sender.send(event_line(json!({ "done": true, "truncated": truncated }))).await;
+        let system = request.system.as_deref().map(str::trim).filter(|system| !system.is_empty()).map(str::to_string);
+        let mut agent = Agent { state: &state, sender: &sender, contacts: None, wrote: false };
+        let finished = match connection.provider {
+            Provider::Anthropic => agent.claude(&connection.api_key, &model, system.as_deref(), &request.messages).await,
+            Provider::Openai => agent.chatgpt(&connection.api_key, &model, system.as_deref(), &request.messages).await,
+        };
+        let event = match finished {
+            Ok(truncated) => json!({ "done": true, "truncated": truncated }),
+            Err(Stop::Listener) => return,
+            Err(Stop::Failed(message)) => json!({ "error": message }),
+        };
+        let _ = sender.send(event_line(event)).await;
     });
     let stream = futures_util::stream::unfold(receiver, |mut receiver| async move {
         receiver.recv().await.map(|line| (Ok::<_, std::convert::Infallible>(line), receiver))
@@ -516,6 +464,263 @@ pub async fn chat_stream(State(state): State<AppState>, Json(request): Json<Chat
         [(axum::http::header::CONTENT_TYPE, "application/x-ndjson"), (axum::http::header::CACHE_CONTROL, "no-store")],
         axum::body::Body::from_stream(stream),
     ).into_response())
+}
+
+/// Requests to the provider in one turn, at most: each tool call the agent makes takes one more.
+const MAX_AGENT_ROUNDS: usize = 12;
+
+/// Why a turn ended early: the page stopped listening (Stop, or the panel closed), or something failed.
+enum Stop {
+    Listener,
+    Failed(String),
+}
+
+/// One turn of the Ask panel's conversation: talks to the provider, runs the tools it calls, and streams the reply.
+struct Agent<'a> {
+    state: &'a AppState,
+    sender: &'a tokio::sync::mpsc::Sender<String>,
+    /// The user's contacts, read the first time the agent looks at them in this turn.
+    contacts: Option<Vec<Value>>,
+    /// Whether any of the reply has been sent, so text after a tool call starts a new paragraph.
+    wrote: bool,
+}
+
+impl Agent<'_> {
+    async fn send(&self, event: Value) -> Result<(), Stop> {
+        self.sender.send(event_line(event)).await.map_err(|_| Stop::Listener)
+    }
+
+    async fn write(&mut self, text: &str, round_started: &mut bool) -> Result<(), Stop> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        if !*round_started && self.wrote {
+            self.send(json!({ "text": "\n\n" })).await?;
+        }
+        *round_started = true;
+        self.wrote = true;
+        self.send(json!({ "text": text })).await
+    }
+
+    /// Runs a tool call and tells the user what it looked up; the answer goes back to the agent as text.
+    async fn run_tool(&mut self, name: &str, input: &Value) -> Result<String, Stop> {
+        if self.contacts.is_none() {
+            let loaded = crate::contact_queries::load_contacts(self.state).await
+                .map_err(|error| Stop::Failed(format!("Could not read your contacts for the AI agent: {}", error.message())))?;
+            self.contacts = Some(loaded);
+        }
+        let (answer, activity) = crate::contact_queries::run_tool(name, input, self.contacts.as_deref().unwrap_or_default());
+        self.send(json!({ "activity": activity })).await?;
+        Ok(answer.to_string())
+    }
+
+    async fn open(&self, request: reqwest::RequestBuilder, provider: Provider) -> Result<reqwest::Response, Stop> {
+        let name = provider.name();
+        let response = request.send().await.map_err(|error| {
+            let reason = if error.is_timeout() { "it took too long to answer".to_string() } else { error.to_string() };
+            Stop::Failed(format!("Could not reach {name}: {reason}"))
+        })?;
+        if response.status().is_success() {
+            return Ok(response);
+        }
+        let status = response.status();
+        let body: Value = response.json().await.unwrap_or(Value::Null);
+        Err(Stop::Failed(upstream_error(status, &body, provider).message()))
+    }
+
+    /// A turn with Claude. Its content blocks are gathered as they stream, thinking included, since a tool call's
+    /// reply must carry them back unchanged.
+    async fn claude(&mut self, api_key: &str, model: &str, system: Option<&str>, messages: &[ChatMessage]) -> Result<bool, Stop> {
+        let http = &self.state.llm.http;
+        let tools = crate::contact_queries::tool_definitions();
+        let mut conversation = match claude_messages(messages) { Value::Array(messages) => messages, _ => Vec::new() };
+        for _ in 0..MAX_AGENT_ROUNDS {
+            let mut body = json!({ "model": model, "max_tokens": MAX_TOKENS, "messages": conversation, "stream": true, "tools": tools });
+            if is_newer_claude(model) {
+                body["thinking"] = json!({ "type": "adaptive" });
+            }
+            if let Some(system) = system {
+                body["system"] = json!(system);
+            }
+            let request = anthropic_request(http, reqwest::Method::POST, "/messages", api_key).timeout(CHAT_TIMEOUT);
+            let request = with_fallbacks(request, &mut body, model).json(&body);
+            let mut response = self.open(request, Provider::Anthropic).await?;
+
+            let mut events = StreamEvents::default();
+            let mut round = ClaudeRound::default();
+            let mut round_started = false;
+            while let Some(chunk) = response.chunk().await.map_err(|error| Stop::Failed(format!("Claude stopped answering: {error}")))? {
+                for data in events.push(&chunk) {
+                    let Ok(event) = serde_json::from_str::<Value>(&data) else { continue };
+                    let text = round.read(&event).map_err(Stop::Failed)?;
+                    self.write(&text, &mut round_started).await?;
+                }
+            }
+            match round.stop_reason.as_str() {
+                "tool_use" => {
+                    let blocks = round.content();
+                    let mut results = Vec::new();
+                    for block in blocks.iter().filter(|block| block["type"] == "tool_use") {
+                        let answer = self.run_tool(block["name"].as_str().unwrap_or_default(), &block["input"]).await?;
+                        results.push(json!({ "type": "tool_result", "tool_use_id": block["id"], "content": answer }));
+                    }
+                    conversation.push(json!({ "role": "assistant", "content": blocks }));
+                    conversation.push(json!({ "role": "user", "content": results }));
+                }
+                "refusal" => return Err(Stop::Failed("Claude declined to answer this.".into())),
+                "max_tokens" => return Ok(true),
+                _ => return Ok(false),
+            }
+        }
+        Err(Stop::Failed("The AI agent took too many steps to answer. Try asking more simply.".into()))
+    }
+
+    /// A turn with ChatGPT, whose tool calls stream in pieces by their index.
+    async fn chatgpt(&mut self, api_key: &str, model: &str, system: Option<&str>, messages: &[ChatMessage]) -> Result<bool, Stop> {
+        let http = &self.state.llm.http;
+        let tools: Vec<Value> = crate::contact_queries::tool_definitions().into_iter().map(|tool| json!({
+            "type": "function",
+            "function": { "name": tool["name"], "description": tool["description"], "parameters": tool["input_schema"] },
+        })).collect();
+        let mut conversation = openai_messages(system, messages);
+        for _ in 0..MAX_AGENT_ROUNDS {
+            let body = json!({ "model": model, "messages": conversation, "stream": true, "tools": tools });
+            let request = http.post(format!("{OPENAI_API}/chat/completions")).bearer_auth(api_key).timeout(CHAT_TIMEOUT).json(&body);
+            let mut response = self.open(request, Provider::Openai).await?;
+
+            let mut events = StreamEvents::default();
+            let mut round = ChatgptRound::default();
+            let mut round_started = false;
+            while let Some(chunk) = response.chunk().await.map_err(|error| Stop::Failed(format!("ChatGPT stopped answering: {error}")))? {
+                for data in events.push(&chunk) {
+                    let Ok(event) = serde_json::from_str::<Value>(&data) else { continue };
+                    let text = round.read(&event).map_err(Stop::Failed)?;
+                    self.write(&text, &mut round_started).await?;
+                }
+            }
+            match round.finish.as_str() {
+                "tool_calls" => {
+                    conversation.push(round.assistant_message());
+                    for (id, name, arguments) in round.calls.values() {
+                        let input = serde_json::from_str(arguments).unwrap_or_else(|_| json!({}));
+                        let answer = self.run_tool(name, &input).await?;
+                        conversation.push(json!({ "role": "tool", "tool_call_id": id, "content": answer }));
+                    }
+                }
+                "length" => return Ok(true),
+                _ => return Ok(false),
+            }
+        }
+        Err(Stop::Failed("The AI agent took too many steps to answer. Try asking more simply.".into()))
+    }
+}
+
+/// One reply from Claude, gathered from its stream: every content block, thinking included, as a tool call's reply
+/// must carry them back unchanged.
+#[derive(Default)]
+struct ClaudeRound {
+    blocks: Vec<Value>,
+    /// A tool call's input, which streams as pieces of JSON, by its block's index.
+    inputs: BTreeMap<usize, String>,
+    stop_reason: String,
+}
+
+impl ClaudeRound {
+    /// Takes in one stream event, giving the reply's text that it adds, if any.
+    fn read(&mut self, event: &Value) -> Result<String, String> {
+        let index = event["index"].as_u64().unwrap_or(0) as usize;
+        match event["type"].as_str() {
+            Some("content_block_start") => {
+                if self.blocks.len() <= index {
+                    self.blocks.resize(index + 1, Value::Null);
+                }
+                self.blocks[index] = event["content_block"].clone();
+            }
+            Some("content_block_delta") => {
+                let delta = &event["delta"];
+                let Some(block) = self.blocks.get_mut(index) else { return Ok(String::new()) };
+                match delta["type"].as_str() {
+                    Some("text_delta") => {
+                        let text = delta["text"].as_str().unwrap_or_default();
+                        append(block, "text", text);
+                        return Ok(text.to_string());
+                    }
+                    Some("thinking_delta") => append(block, "thinking", delta["thinking"].as_str().unwrap_or_default()),
+                    Some("signature_delta") => block["signature"] = delta["signature"].clone(),
+                    Some("input_json_delta") => self.inputs.entry(index).or_default().push_str(delta["partial_json"].as_str().unwrap_or_default()),
+                    _ => {}
+                }
+            }
+            Some("content_block_stop") => {
+                if let (Some(block), Some(input)) = (self.blocks.get_mut(index), self.inputs.remove(&index)) {
+                    block["input"] = serde_json::from_str(&input).unwrap_or_else(|_| json!({}));
+                }
+            }
+            Some("message_delta") => {
+                if let Some(reason) = event["delta"]["stop_reason"].as_str() {
+                    self.stop_reason = reason.to_string();
+                }
+            }
+            Some("error") => return Err(format!("Claude: {}", event["error"]["message"].as_str().unwrap_or("it stopped answering"))),
+            _ => {}
+        }
+        Ok(String::new())
+    }
+
+    /// The reply's content as it is sent back with the tools' answers. Empty text blocks are refused there.
+    fn content(self) -> Vec<Value> {
+        self.blocks.into_iter()
+            .filter(|block| !block.is_null() && !(block["type"] == "text" && block["text"].as_str().is_none_or(str::is_empty)))
+            .collect()
+    }
+}
+
+/// One reply from ChatGPT, gathered from its stream; its tool calls stream in pieces by their index.
+#[derive(Default)]
+struct ChatgptRound {
+    text: String,
+    /// Each tool call's id, function name, and arguments (JSON text).
+    calls: BTreeMap<u64, (String, String, String)>,
+    finish: String,
+}
+
+impl ChatgptRound {
+    fn read(&mut self, event: &Value) -> Result<String, String> {
+        if let Some(message) = event["error"]["message"].as_str() {
+            return Err(format!("ChatGPT: {message}"));
+        }
+        let choice = &event["choices"][0];
+        let delta = &choice["delta"];
+        if delta["refusal"].is_string() {
+            return Err("ChatGPT declined to answer this.".into());
+        }
+        for call in delta["tool_calls"].as_array().into_iter().flatten() {
+            let entry = self.calls.entry(call["index"].as_u64().unwrap_or(0)).or_default();
+            if let Some(id) = call["id"].as_str() { entry.0 = id.to_string(); }
+            if let Some(name) = call["function"]["name"].as_str() { entry.1.push_str(name); }
+            if let Some(arguments) = call["function"]["arguments"].as_str() { entry.2.push_str(arguments); }
+        }
+        if let Some(reason) = choice["finish_reason"].as_str() {
+            self.finish = reason.to_string();
+        }
+        let text = delta["content"].as_str().unwrap_or_default();
+        self.text.push_str(text);
+        Ok(text.to_string())
+    }
+
+    /// The reply as it goes back into the conversation, ahead of the tools' answers.
+    fn assistant_message(&self) -> Value {
+        let tool_calls: Vec<Value> = self.calls.values().map(|(id, name, arguments)| json!({
+            "id": id, "type": "function", "function": { "name": name, "arguments": arguments },
+        })).collect();
+        json!({ "role": "assistant", "content": if self.text.is_empty() { Value::Null } else { json!(self.text) }, "tool_calls": tool_calls })
+    }
+}
+
+/// Adds streamed text to a field of a content block.
+fn append(block: &mut Value, field: &str, text: &str) {
+    let joined = format!("{}{text}", block[field].as_str().unwrap_or_default());
+    block[field] = json!(joined);
 }
 
 fn event_line(event: Value) -> String {
@@ -549,46 +754,6 @@ impl StreamEvents {
             }
         }
         found
-    }
-}
-
-enum StreamEvent {
-    Text(String),
-    Truncated,
-    Refused,
-    Failed(String),
-    Other,
-}
-
-/// What one streamed event from a provider says.
-fn read_stream_event(provider: Provider, event: &Value) -> StreamEvent {
-    match provider {
-        Provider::Anthropic => match event["type"].as_str() {
-            Some("content_block_delta") if event["delta"]["type"] == "text_delta" => {
-                StreamEvent::Text(event["delta"]["text"].as_str().unwrap_or_default().to_string())
-            }
-            Some("message_delta") => match event["delta"]["stop_reason"].as_str() {
-                Some("max_tokens") => StreamEvent::Truncated,
-                Some("refusal") => StreamEvent::Refused,
-                _ => StreamEvent::Other,
-            },
-            Some("error") => StreamEvent::Failed(event["error"]["message"].as_str().unwrap_or("it stopped answering").to_string()),
-            _ => StreamEvent::Other,
-        },
-        Provider::Openai => {
-            let choice = &event["choices"][0];
-            if let Some(text) = choice["delta"]["content"].as_str().filter(|text| !text.is_empty()) {
-                StreamEvent::Text(text.to_string())
-            } else if choice["delta"]["refusal"].is_string() {
-                StreamEvent::Refused
-            } else if choice["finish_reason"] == "length" {
-                StreamEvent::Truncated
-            } else if let Some(message) = event["error"]["message"].as_str() {
-                StreamEvent::Failed(message.to_string())
-            } else {
-                StreamEvent::Other
-            }
-        }
     }
 }
 
@@ -651,6 +816,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn gathers_claude_tool_calls_with_their_thinking() {
+        let events = [
+            json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "thinking", "thinking": "", "signature": "" } }),
+            json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "thinking_delta", "thinking": "" } }),
+            json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "signature_delta", "signature": "sig" } }),
+            json!({ "type": "content_block_stop", "index": 0 }),
+            json!({ "type": "content_block_start", "index": 1, "content_block": { "type": "text", "text": "" } }),
+            json!({ "type": "content_block_delta", "index": 1, "delta": { "type": "text_delta", "text": "Looking" } }),
+            json!({ "type": "content_block_stop", "index": 1 }),
+            json!({ "type": "content_block_start", "index": 2, "content_block": { "type": "tool_use", "id": "t1", "name": "query_contacts", "input": {} } }),
+            json!({ "type": "content_block_delta", "index": 2, "delta": { "type": "input_json_delta", "partial_json": "{\"group_by\": " } }),
+            json!({ "type": "content_block_delta", "index": 2, "delta": { "type": "input_json_delta", "partial_json": "\"company\"}" } }),
+            json!({ "type": "content_block_stop", "index": 2 }),
+            json!({ "type": "message_delta", "delta": { "stop_reason": "tool_use" } }),
+        ];
+        let mut round = ClaudeRound::default();
+        let text: String = events.iter().map(|event| round.read(event).unwrap()).collect();
+        assert_eq!(text, "Looking");
+        assert_eq!(round.stop_reason, "tool_use");
+        let content = round.content();
+        assert_eq!(content[0], json!({ "type": "thinking", "thinking": "", "signature": "sig" }));
+        assert_eq!(content[2]["input"], json!({ "group_by": "company" }));
+        assert!(ClaudeRound::default().read(&json!({ "type": "error", "error": { "message": "Overloaded" } })).is_err());
+    }
+
+    #[test]
+    fn gathers_chatgpt_tool_calls() {
+        let events = [
+            json!({ "choices": [{ "delta": { "tool_calls": [{ "index": 0, "id": "c1", "function": { "name": "get_contact", "arguments": "{\"id\":" } }] } }] }),
+            json!({ "choices": [{ "delta": { "tool_calls": [{ "index": 0, "function": { "arguments": "\"7\"}" } }] } }] }),
+            json!({ "choices": [{ "delta": {}, "finish_reason": "tool_calls" }] }),
+        ];
+        let mut round = ChatgptRound::default();
+        for event in &events {
+            assert_eq!(round.read(event).unwrap(), "");
+        }
+        assert_eq!(round.finish, "tool_calls");
+        let message = round.assistant_message();
+        assert_eq!(message["content"], Value::Null);
+        assert_eq!(message["tool_calls"][0]["function"], json!({ "name": "get_contact", "arguments": "{\"id\":\"7\"}" }));
+    }
+
+    #[test]
     fn puts_images_ahead_of_the_text() {
         let message = ChatMessage { role: "user".into(), content: "Who is this?".into(),
             images: vec![ChatImage { media_type: "image/png".into(), data: "AAAA".into() }] };
@@ -671,13 +879,4 @@ mod tests {
         assert_eq!(events.push(b"1}\n\ndata: [DONE]\n"), vec!["{\"a\":1}".to_string()]);
     }
 
-    #[test]
-    fn reads_claude_and_chatgpt_stream_events() {
-        let text = |provider, event: Value| match read_stream_event(provider, &event) { StreamEvent::Text(text) => text, _ => String::new() };
-        assert_eq!(text(Provider::Anthropic, json!({ "type": "content_block_delta", "delta": { "type": "text_delta", "text": "Hi" } })), "Hi");
-        assert_eq!(text(Provider::Anthropic, json!({ "type": "content_block_delta", "delta": { "type": "thinking_delta", "thinking": "x" } })), "");
-        assert!(matches!(read_stream_event(Provider::Anthropic, &json!({ "type": "message_delta", "delta": { "stop_reason": "max_tokens" } })), StreamEvent::Truncated));
-        assert_eq!(text(Provider::Openai, json!({ "choices": [{ "delta": { "content": "Yo" } }] })), "Yo");
-        assert!(matches!(read_stream_event(Provider::Openai, &json!({ "choices": [{ "delta": {}, "finish_reason": "length" }] })), StreamEvent::Truncated));
-    }
 }
