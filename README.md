@@ -107,34 +107,20 @@ computer where you use Better Contacts.
 
 You sign in with **Sign in with Microsoft**. Microsoft's own page asks for your email address, password, and any multi-factor verification, so Better Contacts never handles your password and you never configure anything. **Settings → Account** shows who is signed in and offers **Use a different account** and **Sign out**.
 
-The sign-in screen says that the app keeps card scans and original images in your OneDrive. **Settings → Where
-your data is kept** (`client/src/DataSettings.tsx`) lists everything the app keeps outside the contacts' own fields: the
-OneDrive app folder, the mailbox folder for accounts without OneDrive, the open extensions on contacts and on the
-account, and the sign-in and API key kept only on the computer.
-
-The app uses the authorization code flow with PKCE. The refresh token is stored in an owner-only file, `~/.local/share/us.findingorder.BetterContacts/microsoft-sign-in.json`.
-
-The app ships with its own Microsoft Entra client ID, set in `src-tauri/src/auth.rs`, and signs in through the `common` authority. That app registration must:
-
-- set **Supported account types** to accounts in any organizational directory and personal Microsoft accounts.
-- add a **Mobile and desktop applications** redirect URI on `localhost` with the path `/auth/callback`. Entra ignores the port on loopback redirect URIs, and the app sends `http://localhost:<port>/auth/callback`.
-- turn on **Allow public client flows**, with no client secret.
-- list the delegated Microsoft Graph permissions `Contacts.ReadWrite`, `Mail.ReadWrite`, `Files.ReadWrite.AppFolder`, and `User.ReadWrite`.
-
-To use a different app registration, or to restrict sign-in to one tenant, set the `AZURE_CLIENT_ID` and `AZURE_TENANT_ID` environment variables before starting the app.
+**Settings → Where your data is kept** lists everything the app keeps besides your contacts: card scans and original
+images in your OneDrive, a few hidden fields on your contacts and Microsoft account, and your sign-in and AI agent key,
+which stay on this computer.
 
 ### AI agent
 
-Features that need a large language model use your own Claude (Anthropic) or ChatGPT (OpenAI) account. In **Settings → AI agent** you pick a provider, pastes an API key, and chooses a model. Both providers require an API key for third-party apps, made in a developer account separate from any Claude or ChatGPT subscription. Claude Max, Ultra and Team, and ChatGPT Pro and Business, include monthly API credits for a developer account linked to the subscription; Claude Pro and ChatGPT Plus include none (as of December 2026). Keys come from console.anthropic.com (Settings → API keys) or platform.openai.com (API keys).
+The AI features use your own Claude (Anthropic) or ChatGPT (OpenAI) account. In **Settings → AI agent**, pick a
+provider, paste an API key, and choose a model. Your key is kept only on this computer and is sent only to the provider
+you chose.
 
-Keys are saved in `language-model.json` in the app's data folder, readable by the owner only. They are never stored in the Microsoft account and never returned to the client. The Rust server (`src-tauri/src/llm.rs`) calls the providers directly:
-
-- `GET /api/llm` and `PUT /api/llm`: the chosen provider, whether each provider has a key (with its last four characters), and the model
-- `GET /api/llm/models?provider=anthropic|openai`: the models the saved key can use
-- `POST /api/llm/chat` with `{ system?, messages: [{ role, content }] }`: one reply from the chosen provider. In the client, call `chatWithLanguageModel()` from `client/src/api.ts`.
-- `POST /api/llm/read-card` with `{ images: [base64] }`: the contact fields on a business card. See [New contact from a card](#new-contact-from-a-card).
-
-Claude requests use the Messages API with `claude-opus-5-5` by default, and turn on Anthropic's server-side refusal fallback for models that support it. ChatGPT requests use the Chat Completions API with the model you pick.
+You make the key in a developer account, separate from any Claude or ChatGPT subscription: console.anthropic.com
+(Settings → API keys) or platform.openai.com (API keys). Claude Max, Ultra and Team, and ChatGPT Pro and Business,
+include monthly API credits once you link that account to your subscription; Claude Pro and ChatGPT Plus don't (as of
+December 2026).
 
 ### Ask Claude
 
@@ -225,10 +211,7 @@ Automatic image lookup (Gravatar, GitHub, Wikipedia and company logos) is turned
 ### Zoom
 
 **Ctrl** with **+** or **−** (on a Mac, **Command**) makes the whole app bigger or smaller, and **Ctrl+0** goes back to
-100%, in steps from 30% to 400% like a browser's. The page catches the keys (`client/src/zoom.ts`) and asks the
-desktop app to zoom (`POST /api/zoom`, `src-tauri/src/zoom.rs`), which zooms every window, the file picker's too. The
-level is kept in `zoom.json` in the app's data folder, so the app opens at it next time. In a browser, the browser's
-own zoom works as usual.
+100%, in steps from 30% to 400%. Every window of the app zooms together, and the app opens at the same zoom next time.
 
 ## For developers
 
@@ -299,6 +282,32 @@ Actions allowance of a private repository.
 
 ### How the features work
 
+**Signing in** (`src-tauri/src/auth.rs`)
+
+The app uses the authorization code flow with PKCE. The refresh token is stored in an owner-only file, `~/.local/share/us.findingorder.BetterContacts/microsoft-sign-in.json`.
+
+The app ships with its own Microsoft Entra client ID, set in `src-tauri/src/auth.rs`, and signs in through the `common` authority. That app registration must:
+
+- set **Supported account types** to accounts in any organizational directory and personal Microsoft accounts.
+- add a **Mobile and desktop applications** redirect URI on `localhost` with the path `/auth/callback`. Entra ignores the port on loopback redirect URIs, and the app sends `http://localhost:<port>/auth/callback`.
+- turn on **Allow public client flows**, with no client secret.
+- list the delegated Microsoft Graph permissions `Contacts.ReadWrite`, `Mail.ReadWrite`, `Files.ReadWrite.AppFolder`, and `User.ReadWrite`.
+
+To use a different app registration, or to restrict sign-in to one tenant, set the `AZURE_CLIENT_ID` and `AZURE_TENANT_ID` environment variables before starting the app.
+
+The sign-in screen's note and **Settings → Where your data is kept** are in `client/src/DataSettings.tsx` and `App.tsx`.
+
+**AI agent** (`src-tauri/src/llm.rs`)
+
+Keys are saved in `language-model.json` in the app's data folder, readable by the owner only. They are never stored in the Microsoft account and never returned to the client. The Rust server (`src-tauri/src/llm.rs`) calls the providers directly:
+
+- `GET /api/llm` and `PUT /api/llm`: the chosen provider, whether each provider has a key (with its last four characters), and the model
+- `GET /api/llm/models?provider=anthropic|openai`: the models the saved key can use
+- `POST /api/llm/chat` with `{ system?, messages: [{ role, content }] }`: one reply from the chosen provider. In the client, call `chatWithLanguageModel()` from `client/src/api.ts`.
+- `POST /api/llm/read-card` with `{ images: [base64] }`: the contact fields on a business card. See [New contact from a card](#new-contact-from-a-card).
+
+Claude requests use the Messages API with `claude-opus-5-5` by default, and turn on Anthropic's server-side refusal fallback for models that support it. ChatGPT requests use the Chat Completions API with the model chosen in Settings.
+
 **Ask panel** (`client/src/AskPanel.tsx`, `src-tauri/src/llm.rs`)
 
 - Replies stream from `POST /api/llm/chat/stream` as newline-delimited JSON. Images are shrunk to at most 1568 pixels,
@@ -360,6 +369,10 @@ Actions allowance of a private repository.
   (`src-tauri/data/company-sites.tsv`, from `scripts/build-company-sites.py`) and Wikimedia Commons
   (`src-tauri/src/logo_images.rs`). A face always comes before a logo. Each source can be turned off under
   Settings → Contact images.
+
+**Zoom**: the page catches the keys (`client/src/zoom.ts`) and asks the desktop app to zoom (`POST /api/zoom`,
+`src-tauri/src/zoom.rs`), which zooms every window and keeps the level in `zoom.json` in the app's data folder. In
+browser mode the keys are left to the browser's own zoom.
 
 ### App icon
 
