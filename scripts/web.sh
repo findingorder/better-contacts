@@ -10,8 +10,8 @@ for port in 3001 5173; do
   fi
 done
 
-cargo build --quiet --manifest-path src-tauri/Cargo.toml --bin web
-src-tauri/target/debug/web &
+cargo build --quiet --manifest-path src-tauri/Cargo.toml --example web
+src-tauri/target/debug/examples/web &
 server=$!
 trap 'kill "$server" 2>/dev/null || true' EXIT
 

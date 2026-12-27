@@ -1,4 +1,5 @@
-//! Runs the Better Contacts server without the desktop window, for testing in a browser with `npm run web`.
+//! Runs the Better Contacts server without the desktop window, for testing in a browser with `npm run web`. An
+//! example rather than a binary, so that packages (AppImage, .deb, Windows installer) leave it out.
 //! The Vite dev server on http://localhost:5173 serves the client and proxies `/api` and `/auth` here. It uses the
 //! desktop app's data folder, so both share one Microsoft sign-in.
 
