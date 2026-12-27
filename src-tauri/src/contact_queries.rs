@@ -17,7 +17,7 @@ use crate::server::{ApiError, AppState};
 pub const FIELDS: &[&str] = &[
     "id", "name", "title", "givenName", "middleName", "surname", "nickname", "jobTitle", "department", "company",
     "profession", "officeLocation", "manager", "assistant", "emails", "mobilePhone", "businessPhones", "homePhones",
-    "businessAddress", "homeAddress", "otherAddress", "website", "birthday", "spouse", "children", "categories",
+    "businessAddress", "homeAddress", "otherAddress", "website", "linkedIn", "birthday", "spouse", "children", "categories",
     "imAddresses", "notes", "favorite", "hasImage", "lastModified",
 ];
 
@@ -160,7 +160,8 @@ pub fn forget_contacts() {
 async fn read_contacts(state: &AppState, with_picture_flag: bool) -> Result<Vec<Value>, ApiError> {
     let favorite = crate::contacts::favorite_extension_id();
     let source = crate::contacts::extension_id(crate::contact_photos::SOURCE_EXTENSION);
-    let mut expand = format!("extensions($filter=id eq '{favorite}' or id eq '{source}')");
+    let social = crate::contacts::extension_id(crate::contacts::SOCIAL_EXTENSION);
+    let mut expand = format!("extensions($filter=id eq '{favorite}' or id eq '{source}' or id eq '{social}')");
     if with_picture_flag {
         expand.push_str(&format!(",singleValueExtendedProperties($filter=id eq '{HAS_PICTURE}')"));
     }
@@ -209,6 +210,8 @@ fn record(contact: &Value) -> Value {
     let favorite = extensions.clone().any(|extension| extension["favorite"] == Value::Bool(true));
     // An image Outlook flags, or one saved in this app, unless it is the placeholder initial saved in place of a removed one.
     let source = extensions.clone().find_map(|extension| extension["source"].as_str());
+    let linked_in = extensions.clone().find_map(|extension| extension["linkedIn"].as_str()).map(str::trim)
+        .filter(|address| !address.is_empty()).map(|address| json!(address));
     let flagged = contact["singleValueExtendedProperties"].as_array().into_iter().flatten()
         .any(|property| property["value"].as_str().is_some_and(|value| value.eq_ignore_ascii_case("true")));
     let has_image = source != Some("placeholder") && (flagged || source.is_some_and(|source| !source.is_empty()));
@@ -216,7 +219,7 @@ fn record(contact: &Value) -> Value {
         let joined = [contact["givenName"].as_str(), contact["surname"].as_str()].into_iter().flatten().collect::<Vec<_>>().join(" ");
         (!joined.trim().is_empty()).then(|| json!(joined.trim()))
     });
-    let fields: [(&str, Option<Value>); 31] = [
+    let fields: [(&str, Option<Value>); 32] = [
         ("id", text("id")), ("name", name), ("title", text("title")), ("givenName", text("givenName")),
         ("middleName", text("middleName")), ("surname", text("surname")), ("nickname", text("nickName")),
         ("jobTitle", text("jobTitle")), ("department", text("department")), ("company", text("companyName")),
@@ -224,7 +227,7 @@ fn record(contact: &Value) -> Value {
         ("assistant", text("assistantName")), ("emails", (!emails.is_empty()).then_some(Value::Array(emails))),
         ("mobilePhone", text("mobilePhone")), ("businessPhones", list("businessPhones")), ("homePhones", list("homePhones")),
         ("businessAddress", address("businessAddress")), ("homeAddress", address("homeAddress")), ("otherAddress", address("otherAddress")),
-        ("website", text("businessHomePage")), ("birthday", contact["birthday"].as_str().map(|day| json!(&day[..day.len().min(10)]))),
+        ("website", text("businessHomePage")), ("linkedIn", linked_in), ("birthday", contact["birthday"].as_str().map(|day| json!(&day[..day.len().min(10)]))),
         ("spouse", text("spouseName")), ("children", list("children")), ("categories", list("categories")),
         ("imAddresses", list("imAddresses")), ("notes", text("personalNotes")), ("favorite", Some(json!(favorite))), ("hasImage", Some(json!(has_image))),
         ("lastModified", contact["lastModifiedDateTime"].as_str().map(|time| json!(&time[..time.len().min(10)]))),

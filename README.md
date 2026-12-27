@@ -150,6 +150,14 @@ fit 128 × 128 (Lanczos), centered on a transparent square.
 
 Clearing the website removes the icon, and deleting the contact deletes it. Accounts without OneDrive get no icons.
 
+The **LinkedIn profile** field, under Work, has no counterpart in Outlook, whose contacts have room for one website
+only. The app keeps it in an open extension on the contact (`com.bettercontacts.social`, field `linkedIn`), so Outlook
+and phones do not show it. The server accepts only an address on linkedin.com, typed with or without `https://`, and
+keeps it as `https://…` without its query string. `GET /api/contacts/{id}` reads it in the same request as the
+contact, and the AI agent sees it as each contact's `linkedIn`. **Search LinkedIn in Browser**, below the Work fields,
+opens LinkedIn's people search for the contact's name and company in the user's own browser, to copy the profile's
+address from; the app itself never reads LinkedIn.
+
 ## Business card scans
 
 The contact drawer's **Business card** section holds scans of a contact's card. Outlook contacts have nowhere to keep them, so each scan is saved as a file in the user's OneDrive app folder (`Apps/Better Contacts/Card scans`). Accounts without OneDrive keep them instead as attachments on messages in a **Better Contacts card scans** mail folder, one message per scan. An open extension on the contact (`com.bettercontacts.cardScans`) lists its scans and where each one is. The client shrinks each image to at most 2400 pixels and re-encodes it as a JPEG, which also removes camera metadata such as location. Deleting a contact deletes its scans; duplicating one does not copy them.

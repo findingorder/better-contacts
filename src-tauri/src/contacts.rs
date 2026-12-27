@@ -13,6 +13,8 @@ use crate::graph::{Graph, GRAPH_BASE};
 use crate::server::{json_body, no_store, ApiError, ApiResult, AppState};
 
 const FAVORITE_EXTENSION: &str = "com.bettercontacts.favorite";
+/// Details Outlook has no field for, kept in an open extension: `linkedIn`, the contact's LinkedIn profile address.
+pub(crate) const SOCIAL_EXTENSION: &str = "com.bettercontacts.social";
 const TEXT_FIELDS: &[&str] = &[
     "displayName", "title", "givenName", "middleName", "surname", "generation", "initials", "nickName", "fileAs",
     "yomiGivenName", "yomiSurname", "yomiCompanyName", "companyName", "jobTitle", "department", "profession",
@@ -78,13 +80,72 @@ fn new_contact(mut contact: Value) -> Value {
 
 pub async fn create(State(state): State<AppState>, body: Bytes) -> ApiResult {
     crate::contact_queries::forget_contacts();
-    let contact = contact_changes(json_body(&body)?).ok_or(ApiError::BadRequest("Invalid new contact."))?;
-    let created = state
+    let mut body = json_body(&body)?;
+    let linked_in = take_linked_in(&mut body)?;
+    let contact = match contact_changes(body) {
+        Some(contact) => contact,
+        None if linked_in.as_deref().is_some_and(|address| !address.is_empty()) => Map::new(),
+        None => return Err(ApiError::BadRequest("Invalid new contact.")),
+    };
+    let mut created = state
         .graph
         .send(Method::POST, "/me/contacts", Some(&Value::Object(contact)))
         .await
         .map_err(|error| error.graph_as("Could not create the contact."))?;
+    let linked_in = linked_in.unwrap_or_default();
+    if !linked_in.is_empty() {
+        if let Some(id) = created["id"].as_str().map(str::to_string) {
+            save_linked_in(&state.graph, &id, &linked_in).await
+                .map_err(|error| error.graph_as("The contact was created, but its LinkedIn profile could not be saved."))?;
+        }
+    }
+    created["linkedIn"] = json!(linked_in);
     Ok((StatusCode::CREATED, no_store(new_contact(created))).into_response())
+}
+
+/// Takes `linkedIn` out of a contact's fields: `Some("")` to clear it, the address made whole
+/// (`https://www.linkedin.com/…`) to set it, `None` when it is not among them.
+fn take_linked_in(body: &mut Value) -> Result<Option<String>, ApiError> {
+    let Some(value) = body.as_object_mut().and_then(|fields| fields.remove("linkedIn")) else { return Ok(None) };
+    match value {
+        Value::Null => Ok(Some(String::new())),
+        Value::String(typed) if typed.trim().is_empty() => Ok(Some(String::new())),
+        Value::String(typed) => linked_in_address(&typed)
+            .map(Some)
+            .ok_or(ApiError::BadRequest("Enter a LinkedIn address, such as linkedin.com/in/name.")),
+        _ => Err(ApiError::BadRequest("Invalid LinkedIn profile.")),
+    }
+}
+
+/// A LinkedIn address as typed ("linkedin.com/in/name", "https://uk.linkedin.com/in/name/?trk=x"), made whole: https,
+/// on linkedin.com, without its query or fragment. `None` for any other site.
+pub(crate) fn linked_in_address(typed: &str) -> Option<String> {
+    let typed = typed.trim();
+    let with_scheme = if typed.contains("://") { typed.to_string() } else { format!("https://{typed}") };
+    let mut url = url::Url::parse(&with_scheme).ok()?;
+    let host = url.host_str()?.to_ascii_lowercase();
+    if !matches!(url.scheme(), "http" | "https") || !(host == "linkedin.com" || host.ends_with(".linkedin.com")) || url.path().len() <= 1 {
+        return None;
+    }
+    url.set_scheme("https").ok()?;
+    url.set_query(None);
+    url.set_fragment(None);
+    Some(url.to_string())
+}
+
+async fn save_linked_in(graph: &Graph, id: &str, address: &str) -> Result<(), ApiError> {
+    let mut fields = Map::new();
+    fields.insert("linkedIn".into(), json!(address));
+    save_extension(graph, id, SOCIAL_EXTENSION, fields).await
+}
+
+/// The contact's LinkedIn profile address, or "" when it has none.
+async fn linked_in_of(graph: &Graph, id: &str) -> Result<String, ApiError> {
+    match graph.get(&extension_path(id, SOCIAL_EXTENSION)?).await {
+        Ok(record) => Ok(record["linkedIn"].as_str().unwrap_or_default().to_string()),
+        Err(error) if error.is_graph_status(StatusCode::NOT_FOUND) => Ok(String::new()),
+        Err(error) => Err(error),
+    }
 }
 
 pub async fn remove(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
@@ -131,20 +192,43 @@ fn is_writable(field: &str) -> bool {
         || field == "emailAddresses"
 }
 
+/// The contact's every field, with `linkedIn` from its extension, read in the same request.
 pub async fn details(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
-    let contact = state.graph.get(&contact_path(&id)?).await.map_err(|error| error.graph_as("Could not load the contact details."))?;
+    let expand = urlencoding::encode(&format!("extensions($filter=id eq '{}')", extension_id(SOCIAL_EXTENSION))).into_owned();
+    let mut contact = state.graph.get(&format!("{}?$expand={expand}", contact_path(&id)?)).await
+        .map_err(|error| error.graph_as("Could not load the contact details."))?;
+    let linked_in = contact["extensions"].as_array().into_iter().flatten()
+        .find_map(|extension| extension["linkedIn"].as_str()).unwrap_or_default().to_string();
+    if let Some(fields) = contact.as_object_mut() {
+        fields.remove("extensions");
+        fields.remove("extensions@odata.context");
+        fields.insert("linkedIn".into(), json!(linked_in));
+    }
     Ok(no_store(contact))
 }
 
 pub async fn update(State(state): State<AppState>, Path(id): Path<String>, body: Bytes) -> ApiResult {
     crate::contact_queries::forget_contacts();
     let path = contact_path(&id)?;
-    let changes = contact_changes(json_body(&body)?).ok_or(ApiError::BadRequest("Invalid contact update."))?;
-    let saved = state
-        .graph
-        .send(Method::PATCH, &path, Some(&Value::Object(changes)))
-        .await
-        .map_err(|error| error.graph_as("Could not save the contact."))?;
+    let mut body = json_body(&body)?;
+    let linked_in = take_linked_in(&mut body)?;
+    let changes = contact_changes(body);
+    if changes.is_none() && linked_in.is_none() {
+        return Err(ApiError::BadRequest("Invalid contact update."));
+    }
+    let mut saved = match changes {
+        Some(changes) => state.graph.send(Method::PATCH, &path, Some(&Value::Object(changes))).await,
+        None => state.graph.get(&path).await,
+    }
+    .map_err(|error| error.graph_as("Could not save the contact."))?;
+    let linked_in = match linked_in {
+        Some(address) => {
+            save_linked_in(&state.graph, &id, &address).await.map_err(|error| error.graph_as("Could not save the LinkedIn profile."))?;
+            address
+        }
+        None => linked_in_of(&state.graph, &id).await.map_err(|error| error.graph_as("Could not load the LinkedIn profile."))?,
+    };
+    saved["linkedIn"] = json!(linked_in);
     Ok(no_store(saved))
 }
 
@@ -252,4 +336,24 @@ fn email(value: Value) -> Option<Value> {
     let name = fields.get("name").filter(|name| name.is_string() || name.is_null())?.clone();
     let address = fields.get("address")?.as_str()?.trim();
     (!address.is_empty()).then(|| json!({ "name": name, "address": address }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn makes_linked_in_addresses_whole() {
+        assert_eq!(linked_in_address("linkedin.com/in/ada").as_deref(), Some("https://linkedin.com/in/ada"));
+        assert_eq!(linked_in_address(" http://uk.linkedin.com/in/ada/?trk=x#top ").as_deref(), Some("https://uk.linkedin.com/in/ada/"));
+        assert_eq!(linked_in_address("https://www.linkedin.com/company/contoso").as_deref(), Some("https://www.linkedin.com/company/contoso"));
+        assert!(linked_in_address("https://example.com/in/ada").is_none());
+        assert!(linked_in_address("https://notlinkedin.com/in/ada").is_none());
+        assert!(linked_in_address("linkedin.com").is_none());
+        let mut body = json!({ "jobTitle": "CTO", "linkedIn": "linkedin.com/in/ada" });
+        assert_eq!(take_linked_in(&mut body).unwrap().as_deref(), Some("https://linkedin.com/in/ada"));
+        assert_eq!(body, json!({ "jobTitle": "CTO" }));
+        assert_eq!(take_linked_in(&mut json!({ "linkedIn": null })).unwrap().as_deref(), Some(""));
+        assert!(take_linked_in(&mut json!({ "linkedIn": "example.com" })).is_err());
+    }
 }

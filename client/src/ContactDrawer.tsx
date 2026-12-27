@@ -23,7 +23,7 @@ const nameFields = [
 ] as const;
 const workFields = [
   ["companyName", "Company"], ["jobTitle", "Job title"], ["department", "Department"], ["profession", "Profession"],
-  ["officeLocation", "Office location"], ["businessHomePage", "Website"], ["assistantName", "Assistant"], ["manager", "Manager"],
+  ["officeLocation", "Office location"], ["businessHomePage", "Website"], ["linkedIn", "LinkedIn profile"], ["assistantName", "Assistant"], ["manager", "Manager"],
 ] as const;
 const addressFields = [["homeAddress", "Home address"], ["businessAddress", "Work address"], ["otherAddress", "Other address"]] as const;
 const postalFields = [["street", "Street"], ["city", "City"], ["state", "State or province"], ["postalCode", "Postal code"], ["countryOrRegion", "Country or region"]] as const;
@@ -633,7 +633,10 @@ function ContactEditor({ contact, websiteIconUrl, editing, onStopEditing, cardIm
       </section>
       <section className="contact-editor-group">
         <h3>Work</h3>
-        <div className="contact-editor-fields">{workFields.map(([key, label]) => textField(key, label, key === "businessHomePage" ? "url" : "text"))}</div>
+        <div className="contact-editor-fields">{workFields.map(([key, label]) => textField(key, label, key === "businessHomePage" || key === "linkedIn" ? "url" : "text"))}</div>
+        <button type="button" className="contact-editor-add" onClick={() => void openWebAddress(linkedInSearch(values))}>
+          <ExternalLink size={14} /> Search LinkedIn in Browser
+        </button>
       </section>
       <section className="contact-editor-group">
         <h3>Addresses</h3>
@@ -717,9 +720,13 @@ function ContactView({ details, favoriteButton, websiteIconUrl }: { details: Con
     ...lines(details.imAddresses).map((address): [string, string] => ["Instant messaging", address]),
   ]);
   const website = text(details.businessHomePage);
+  const linkedIn = text(details.linkedIn);
   const work = filled(workFields.map(([key, label]) => [label, key === "businessHomePage" && website
     ? <button key="website" type="button" className="contact-view-link" onClick={() => void openWebAddress(/^https?:\/\//i.test(website) ? website : `https://${website}`)}>
       {websiteIconUrl && <img className="contact-view-favicon" src={websiteIconUrl} alt="" />}{website}<ExternalLink size={11} aria-hidden="true" /></button>
+    : key === "linkedIn" && linkedIn
+    ? <button key="linkedIn" type="button" className="contact-view-link" onClick={() => void openWebAddress(linkedIn)}>
+      {linkedIn.replace(/^https:\/\/(www\.)?/i, "")}<ExternalLink size={11} aria-hidden="true" /></button>
     : text(details[key])]));
   const addresses = filled(addressFields.map(([key, label]) => {
     const address = details[key];
@@ -871,4 +878,11 @@ function ImportedCard({ state, onRemove }: { state: CardImportState; onRemove: (
       role={state.status === "failed" ? "alert" : "status"}>{state.message}</p>}
     {viewing && viewingIndex >= 0 && <ScanViewer src={viewing} label={label(viewingIndex)} onClose={() => setViewing(undefined)} />}
   </details>;
+}
+
+/** LinkedIn's people search for the contact's name and company, opened in the user's own browser. */
+function linkedInSearch(contact: ContactChanges) {
+  const name = contact.displayName?.trim() || [contact.givenName, contact.surname].map((part) => part?.trim()).filter(Boolean).join(" ");
+  const keywords = [name, contact.companyName?.trim()].filter(Boolean).join(" ");
+  return `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(keywords)}`;
 }

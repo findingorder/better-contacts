@@ -480,7 +480,7 @@ function contactContext(contact: Contact | ContactDetails): string {
     emailAddresses: contact.emailAddresses.map((email) => email.address).filter(Boolean),
     mobilePhone: contact.mobilePhone, businessPhones: contact.businessPhones, homePhones: contact.homePhones,
     businessAddress: address(contact.businessAddress), homeAddress: address(contact.homeAddress), otherAddress: address(contact.otherAddress),
-    website: contact.businessHomePage, imAddresses: details.imAddresses, birthday: details.birthday?.slice(0, 10),
+    website: contact.businessHomePage, linkedIn: details.linkedIn || undefined, imAddresses: details.imAddresses, birthday: details.birthday?.slice(0, 10),
     spouse: details.spouseName, children: details.children, categories: details.categories, favorite: contact.favorite || undefined,
     notes: details.personalNotes,
   };

@@ -50,6 +50,8 @@ export interface ContactDetails extends Contact {
   profession?: string | null;
   officeLocation?: string | null;
   businessHomePage?: string | null;
+  /** The contact's LinkedIn profile address, kept by this app (Outlook has no field for it); "" for none. */
+  linkedIn?: string | null;
   assistantName?: string | null;
   manager?: string | null;
   spouseName?: string | null;
