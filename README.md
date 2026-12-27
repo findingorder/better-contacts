@@ -27,68 +27,32 @@ This is an opinionated app, designed for personal, private use: one person looki
 
 It is solely for people who store their contacts in Microsoft's cloud: Microsoft 365 (formerly Office 365), Exchange Online, or Outlook.com. It shows the contacts in your account's main Contacts folder. It does not support Google or iCloud contacts, contacts in a local Outlook data file (`.pst`), or mailboxes on a company's own Exchange server.
 
-## How it is built
+## Installing Better Contacts
 
-- `client/` is the React interface. The application shell comes from the private `@finding-order/standard-layout` package. Better Contacts supplies its activity items, contact/filter sidebars, controlled editor tabs, settings content, and status items without maintaining a second workbench implementation.
-- `src-tauri/` is the [Tauri](https://tauri.app) desktop app, written in Rust. It runs a small HTTP server on the loopback interface (`src-tauri/src/server.rs`) that handles Microsoft sign-in (`/auth/*`), proxies Microsoft Graph (`/api/*`), and serves the built client. The window, which uses the system WebKitGTK engine, loads the app from that server.
+On Linux, Better Contacts comes as a `.deb` package for 64-bit PCs running Linux Mint, Ubuntu, Debian, or another
+distribution based on them.
 
-## Setup
+1. **Download** the file ending in `_amd64.deb` from the [latest release](https://github.com/findingorder/better-contacts/releases/latest).
+2. **Install** it by double-clicking it, which opens your system's package installer, and choosing **Install**. Or
+   install it from a terminal, in the folder you downloaded it to:
 
-One-time setup on Ubuntu or Linux Mint:
+   ```sh
+   sudo apt install ./Better.Contacts_*_amd64.deb
+   ```
 
-```sh
-sudo apt install build-essential curl file libwebkit2gtk-4.1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-npm install
-npm --prefix client install
-curl https://mise.run | sh   # optional: for `mise run dev` and `mise run build`
-```
+   Either way, you are asked for your password, and anything else the app needs is installed with it.
+3. **Start** Better Contacts from your applications menu, where it is listed under **Office**.
+4. **Sign in** with your Microsoft 365, Outlook.com, or Exchange Online account. Microsoft's own sign-in page asks for
+   your email address and password, and Microsoft may ask you to approve the app's access to your contacts.
+5. **Pin it to the panel** (optional): with the app open, right-click its icon in the panel and choose
+   **Pin to Panel** (on Linux Mint's Cinnamon desktop; other desktops have a similar choice).
 
-## Testing in a browser
+**Updating:** the app does not update itself yet. Download the newer `.deb` from the latest release and install it the
+same way. It replaces the old version, and you stay signed in with your settings kept.
 
-```sh
-mise run dev        # or: npm run web
-```
-
-This is the fastest way to try changes. Open <http://localhost:5173> in your browser. The Rust server runs without the app window on port 3001, and Vite serves the client with hot module replacement, so client changes appear immediately. After changing Rust code, stop the command with Ctrl+C and run it again. Browser mode uses the desktop app's data folder, so both share one Microsoft sign-in.
-
-## Development in the app window
-
-```sh
-npm run dev
-```
-
-This starts the Vite dev server on port 5173 and opens the app window on it, with hot module replacement. Vite proxies `/api` and `/auth` to the Rust server on port 3001. Tauri rebuilds and restarts the app when Rust files change.
-
-When a sibling `../fo-standard-layout` checkout is present, development mode resolves the layout and browser-auth modules directly from that source tree. Changes to the shared component and its CSS then update through Vite HMR without reinstalling the Git dependency. Release builds use the Git-hosted package revision.
-
-## Building
-
-```sh
-mise run build           # or: npm run dist:deb → src-tauri/target/release/bundle/deb/Better Contacts_<version>_amd64.deb
-npm run build            # the app binary only: src-tauri/target/release/better-contacts
-```
-
-Release builds embed the client and serve it from a free loopback port.
-
-Linux releases are a .deb package only. AppImages are no longer built, since Cinnamon (Linux Mint) 6.8 never matches
-an AppImage's window to a launcher, so an AppImage's panel icon has no **Pin to Panel**. The window's X11 class is
-`better-contacts`, the launcher's `StartupWMClass`, set in `main.rs` before the window is made.
-
-The Windows installer (an NSIS `.exe`) is built by GitHub Actions on a Windows machine
-(`.github/workflows/windows.yml`): run **Windows build** from the repository's Actions tab, or push a version tag such
-as `v0.2.0`. The installer is the run's artifact, `better-contacts-windows`. The client's shared layout package is in
-the private `findingorder/fo-standard-layout` repository, so the workflow needs the `LAYOUT_DEPLOY_KEY` secret: the
-private half of a read-only deploy key on that repository. The installer is not code-signed, so Windows SmartScreen
-warns before its first run. It needs Microsoft's WebView2 runtime, which Windows 10 and 11 include and the installer
-fetches when missing.
-
-The Mac disk image (a `.dmg`) is built the same way on a Mac machine (`.github/workflows/macos.yml`, **macOS build**,
-artifact `better-contacts-macos`), with the same secret. It holds one universal app for Apple Silicon and Intel Macs.
-It is not signed or notarized, so macOS refuses it at first: right-click the app and choose **Open**, or allow it
-under **System Settings → Privacy & Security**. If macOS says the app is damaged, run
-`xattr -cr "/Applications/Better Contacts.app"` in Terminal. Mac build minutes count ten times against the GitHub
-Actions allowance of a private repository.
+**Uninstalling:** remove **Better Contacts** in your software manager, or run `sudo apt remove better-contacts`.
+Your contacts and settings stay in your Microsoft account. To also forget your sign-in and AI agent key on this
+computer, delete the folder `~/.local/share/us.findingorder.BetterContacts`.
 
 ## Signing in
 
@@ -355,6 +319,73 @@ desktop app to zoom (`POST /api/zoom`, `src-tauri/src/zoom.rs`), which zooms eve
 level is kept in `zoom.json` in the app's data folder, so the app opens at it next time. In a browser, the browser's
 own zoom works as usual.
 
-## App icon
+## For developers
+
+These sections are for people building or changing Better Contacts.
+
+### How it is built
+
+- `client/` is the React interface. The application shell comes from the private `@finding-order/standard-layout` package. Better Contacts supplies its activity items, contact/filter sidebars, controlled editor tabs, settings content, and status items without maintaining a second workbench implementation.
+- `src-tauri/` is the [Tauri](https://tauri.app) desktop app, written in Rust. It runs a small HTTP server on the loopback interface (`src-tauri/src/server.rs`) that handles Microsoft sign-in (`/auth/*`), proxies Microsoft Graph (`/api/*`), and serves the built client. The window, which uses the system WebKitGTK engine, loads the app from that server.
+
+### Developer setup
+
+One-time setup on Ubuntu or Linux Mint:
+
+```sh
+sudo apt install build-essential curl file libwebkit2gtk-4.1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+npm install
+npm --prefix client install
+curl https://mise.run | sh   # optional: for `mise run dev` and `mise run build`
+```
+
+### Testing in a browser
+
+```sh
+mise run dev        # or: npm run web
+```
+
+This is the fastest way to try changes. Open <http://localhost:5173> in your browser. The Rust server runs without the app window on port 3001, and Vite serves the client with hot module replacement, so client changes appear immediately. After changing Rust code, stop the command with Ctrl+C and run it again. Browser mode uses the desktop app's data folder, so both share one Microsoft sign-in.
+
+### Development in the app window
+
+```sh
+npm run dev
+```
+
+This starts the Vite dev server on port 5173 and opens the app window on it, with hot module replacement. Vite proxies `/api` and `/auth` to the Rust server on port 3001. Tauri rebuilds and restarts the app when Rust files change.
+
+When a sibling `../fo-standard-layout` checkout is present, development mode resolves the layout and browser-auth modules directly from that source tree. Changes to the shared component and its CSS then update through Vite HMR without reinstalling the Git dependency. Release builds use the Git-hosted package revision.
+
+### Building
+
+```sh
+mise run build           # or: npm run dist:deb → src-tauri/target/release/bundle/deb/Better Contacts_<version>_amd64.deb
+npm run build            # the app binary only: src-tauri/target/release/better-contacts
+```
+
+Release builds embed the client and serve it from a free loopback port.
+
+Linux releases are a .deb package only. AppImages are no longer built, since Cinnamon (Linux Mint) 6.8 never matches
+an AppImage's window to a launcher, so an AppImage's panel icon has no **Pin to Panel**. The window's X11 class is
+`better-contacts`, the launcher's `StartupWMClass`, set in `main.rs` before the window is made.
+
+The Windows installer (an NSIS `.exe`) is built by GitHub Actions on a Windows machine
+(`.github/workflows/windows.yml`): run **Windows build** from the repository's Actions tab, or push a version tag such
+as `v0.2.0`. The installer is the run's artifact, `better-contacts-windows`. The client's shared layout package is in
+the private `findingorder/fo-standard-layout` repository, so the workflow needs the `LAYOUT_DEPLOY_KEY` secret: the
+private half of a read-only deploy key on that repository. The installer is not code-signed, so Windows SmartScreen
+warns before its first run. It needs Microsoft's WebView2 runtime, which Windows 10 and 11 include and the installer
+fetches when missing.
+
+The Mac disk image (a `.dmg`) is built the same way on a Mac machine (`.github/workflows/macos.yml`, **macOS build**,
+artifact `better-contacts-macos`), with the same secret. It holds one universal app for Apple Silicon and Intel Macs.
+It is not signed or notarized, so macOS refuses it at first: right-click the app and choose **Open**, or allow it
+under **System Settings → Privacy & Security**. If macOS says the app is damaged, run
+`xattr -cr "/Applications/Better Contacts.app"` in Terminal. Mac build minutes count ten times against the GitHub
+Actions allowance of a private repository.
+
+### App icon
 
 The desktop icon is the same lucide `Contact` icon used for the window logo and favicon, drawn in blue (`src-tauri/icons/app-icon.svg`). To regenerate the icon files after changing the SVG, run `npx tauri icon src-tauri/icons/app-icon.svg`, then delete the generated `android/`, `ios/`, `Square*.png`, and `StoreLogo.png`.
