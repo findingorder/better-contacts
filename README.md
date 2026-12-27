@@ -23,7 +23,9 @@ Other apps can scan business cards, look up profile pictures, or answer question
 
 ### Who it is for
 
-This is an opinionated app. It is solely for people who store their contacts in Microsoft's cloud: Microsoft 365 (formerly Office 365), Exchange Online, or Outlook.com. It shows the contacts in your account's main Contacts folder. It does not support Google or iCloud contacts, contacts in a local Outlook data file (`.pst`), or mailboxes on a company's own Exchange server.
+This is an opinionated app, designed for personal, private use: one person looking after their own contacts. It has none of Outlook's advanced enterprise features, such as the company directory and shared contact folders. Those features are part of what makes Outlook complicated to use, so leaving them out is a deliberate design choice, not a gap waiting to be filled.
+
+It is solely for people who store their contacts in Microsoft's cloud: Microsoft 365 (formerly Office 365), Exchange Online, or Outlook.com. It shows the contacts in your account's main Contacts folder. It does not support Google or iCloud contacts, contacts in a local Outlook data file (`.pst`), or mailboxes on a company's own Exchange server.
 
 ## How it is built
 
