@@ -5,7 +5,7 @@ import { AgGridReact, type CustomCellRendererProps } from "ag-grid-react";
 import { Sidebar, StandardLayout, resolveTheme, themeForMode, useThemeFamilyPreference, useThemePreference, type ThemeFamily, type ThemeMode, type WorkbenchTab } from "@finding-order/standard-layout";
 import { AuthGate, AuthProvider, useAuth } from "@finding-order/standard-layout/auth/client";
 import "@finding-order/standard-layout/style.css";
-import { cardScanThumbnailUrl, copyImageToClipboard, type PhotoSource, type UserSettings, deleteContact, duplicateContact, fetchAppInfo, fetchContacts, fetchFilePickerUpload, fetchLanguageModelSettings, fetchSettings, filePickerWindowUrl, openLocalFile, reportFilePicker, saveSettings, startFilePickerWindow, waitForFilePicker, updateContactFavorite, type CardFileDialog, type Contact, type ContactDetails } from "./api";
+import { cardScanThumbnailUrl, copyImageToClipboard, type PhotoSource, type UserSettings, deleteContact, duplicateContact, fetchAppInfo, fetchContact, fetchContacts, fetchFilePickerUpload, fetchLanguageModelSettings, fetchSettings, filePickerWindowUrl, openLocalFile, reportFilePicker, saveSettings, startFilePickerWindow, waitForFilePicker, updateContactFavorite, type CardFileDialog, type Contact, type ContactDetails } from "./api";
 import { assignAvatarColors, createAvatarPalette, requestAvatarPalette, type AvatarColor } from "./avatarPalette";
 import { cardRowGap, updateCardSnapPadding, useCardDrawerLayout } from "./cardDrawerLayout";
 import { ContactAvatar } from "./ContactAvatar";
@@ -477,6 +477,16 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
     ];
   }
 
+  /** Shows a contact the AI agent changed as it now is: in the list and cards, and in the drawer if it is open. */
+  async function showChangedContact(id: string) {
+    try {
+      const changed = await fetchContact(id, new AbortController().signal);
+      setContacts((current) => current.map((contact) => contact.id === id ? { ...contact, ...changed } : contact));
+    } catch (error) {
+      if (error instanceof Error && error.message === "UNAUTHENTICATED") markUnauthenticated();
+    }
+  }
+
   function changeSearch(value: string) {
     setSearch(value);
     if (value.trim().toLocaleLowerCase() !== query) {
@@ -663,7 +673,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
     {/* Beside the contacts, so the contact details panel stays open to its left. Kept when closed, with its chat. */}
     {askStarted && <AskPanel agentName={agent.name} configured={agent.configured} hidden={!askOpen} request={askRequest}
       contact={isSettings || creatingContact ? undefined : selectedContact ?? undefined}
-      onClose={() => setAskOpen(false)} onOpenSettings={openAiSettings}
+      onClose={() => setAskOpen(false)} onOpenSettings={openAiSettings} onContactChanged={(id) => void showChangedContact(id)}
       onPasteImage={(found) => { if (selectedContact) setPasteImageRequest((current) => ({ contactId: selectedContact.id, count: (current?.count ?? 0) + 1, found })); }} />}
     </div>,
   };

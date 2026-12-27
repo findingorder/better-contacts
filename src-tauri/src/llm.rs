@@ -552,10 +552,38 @@ impl Agent<'_> {
         if name == "find_company_logos" {
             return self.find_company_logos(input).await;
         }
+        if name == "update_contact" {
+            return self.update_contact(input).await;
+        }
         let contacts = self.contacts().await?;
         let (answer, activity) = crate::contact_queries::run_tool(name, input, &contacts);
         self.send(json!({ "activity": activity })).await?;
         Ok(json!(answer.to_string()))
+    }
+
+    /// Changes a contact's fields, as the user asked, through the same checks as the contact form. The page is told,
+    /// so it shows the contact as changed. The fields' earlier values go back to the agent, to undo if asked.
+    async fn update_contact(&mut self, input: &Value) -> Result<Value, Stop> {
+        let id = input["id"].as_str().unwrap_or_default().trim().to_string();
+        let form = match crate::contact_queries::contact_form_changes(&input["changes"]) {
+            Ok(form) => form,
+            Err(problem) => return Ok(json!(format!("Not saved: {problem}"))),
+        };
+        let contacts = self.contacts().await?;
+        let Some(before) = contacts.iter().find(|contact| contact["id"].as_str() == Some(id.as_str())).cloned() else {
+            return Ok(json!("Not saved: no contact has that id. Find it with query_contacts."));
+        };
+        let changed: Vec<String> = input["changes"].as_object().into_iter().flatten().map(|(field, _)| field.clone()).collect();
+        let earlier: serde_json::Map<String, Value> = changed.iter().map(|field| (field.clone(), before[field.as_str()].clone())).collect();
+        let name = before["name"].as_str().unwrap_or("the contact").to_string();
+        if let Err(error) = crate::contacts::save_changes(self.state, &id, form).await {
+            self.send(json!({ "activity": format!("Could not update {name}") })).await?;
+            return Ok(json!(format!("Not saved: {}", error.message())));
+        }
+        self.contacts = None;
+        self.send(json!({ "activity": format!("Updated {name}: {}", changed.join(", ")) })).await?;
+        self.send(json!({ "contactChanged": id })).await?;
+        Ok(json!(format!("Saved {name}'s {}. The earlier values, null where empty: {}", changed.join(", "), Value::Object(earlier))))
     }
 
     /// The user's contacts, read the first time the agent looks at them (and kept a little while across questions).

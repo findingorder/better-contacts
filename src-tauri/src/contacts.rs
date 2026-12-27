@@ -208,9 +208,14 @@ pub async fn details(State(state): State<AppState>, Path(id): Path<String>) -> A
 }
 
 pub async fn update(State(state): State<AppState>, Path(id): Path<String>, body: Bytes) -> ApiResult {
+    Ok(no_store(save_changes(&state, &id, json_body(&body)?).await?))
+}
+
+/// Saves changes to a contact's fields, as the contact form sends them (Graph's field names, and `linkedIn`); the
+/// contact as saved. The AI agent's update_contact saves through here too.
+pub(crate) async fn save_changes(state: &AppState, id: &str, mut body: Value) -> Result<Value, ApiError> {
     crate::contact_queries::forget_contacts();
-    let path = contact_path(&id)?;
-    let mut body = json_body(&body)?;
+    let path = contact_path(id)?;
     let linked_in = take_linked_in(&mut body)?;
     let changes = contact_changes(body);
     if changes.is_none() && linked_in.is_none() {
@@ -223,13 +228,13 @@ pub async fn update(State(state): State<AppState>, Path(id): Path<String>, body:
     .map_err(|error| error.graph_as("Could not save the contact."))?;
     let linked_in = match linked_in {
         Some(address) => {
-            save_linked_in(&state.graph, &id, &address).await.map_err(|error| error.graph_as("Could not save the LinkedIn profile."))?;
+            save_linked_in(&state.graph, id, &address).await.map_err(|error| error.graph_as("Could not save the LinkedIn profile."))?;
             address
         }
-        None => linked_in_of(&state.graph, &id).await.map_err(|error| error.graph_as("Could not load the LinkedIn profile."))?,
+        None => linked_in_of(&state.graph, id).await.map_err(|error| error.graph_as("Could not load the LinkedIn profile."))?,
     };
     saved["linkedIn"] = json!(linked_in);
-    Ok(no_store(saved))
+    Ok(saved)
 }
 
 pub async fn set_favorite(State(state): State<AppState>, Path(id): Path<String>, body: Bytes) -> ApiResult {
