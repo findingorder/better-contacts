@@ -361,6 +361,12 @@ export async function clipboardImage(): Promise<Blob> {
   return response.blob();
 }
 
+/** Puts an image on the system clipboard, through the server, as the browser may not write images there. */
+export async function copyImageToClipboard(image: Blob): Promise<void> {
+  const response = await fetch("/api/clipboard/image", { method: "POST", headers: { "Content-Type": image.type || "application/octet-stream" }, body: image });
+  if (!response.ok) throw new Error(await serverMessage(response, "Could not copy the image to the clipboard."));
+}
+
 /** A company's name reduced for comparing: case, punctuation, a leading "The" and legal forms such as "Inc." ignored. */
 export function companyKey(name: string | null | undefined) {
   const words = (name ?? "").toLowerCase().replace(/\./g, "").replace(/[^\p{L}\p{N}&]+/gu, " ").trim().split(" ").filter(Boolean);

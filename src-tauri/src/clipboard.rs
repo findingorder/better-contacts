@@ -4,7 +4,13 @@
 //! The server runs on the user's own computer, so the system clipboard is theirs. Browsers ask permission before a
 //! page may read the clipboard, and Firefox cannot be asked whether it holds an image at all, so the server reads it.
 //! Only this app's own pages may call it (see `files::only_this_app`).
+//!
+//! `POST /api/clipboard/image` puts an image (PNG, JPEG, WebP or GIF, as the body) on the system clipboard, for Copy
+//! Image on a contact's avatar.
 
+use std::sync::{LazyLock, Mutex};
+
+use axum::body::Bytes;
 use axum::extract::Query;
 use axum::http::{header, StatusCode};
 use axum::response::IntoResponse;
@@ -14,6 +20,35 @@ use crate::server::{ApiError, ApiResult};
 
 /// The largest clipboard image sent, in pixels: a full-screen capture on a large display is well within it.
 const MAX_PIXELS: usize = 60_000_000;
+/// The largest image copied: contact images are far smaller.
+pub const MAX_COPY_BYTES: usize = 10_000_000;
+
+/// The clipboard images are copied to, kept for as long as the app runs: on Linux, what an app copies is served from
+/// the app itself, and would be gone if its clipboard were dropped and no clipboard manager took it over.
+static WRITER: LazyLock<Mutex<Option<arboard::Clipboard>>> = LazyLock::new(|| Mutex::new(None));
+
+/// `POST /api/clipboard/image`: puts the image in the body on the system clipboard.
+pub async fn copy_image(body: Bytes) -> ApiResult {
+    let image = image::load_from_memory(&body).map_err(|_| ApiError::BadRequest("Only images can be copied."))?.to_rgba8();
+    let (width, height) = image.dimensions();
+    if width == 0 || height == 0 || (width as usize).saturating_mul(height as usize) > MAX_PIXELS {
+        return Err(ApiError::BadRequest("The image is too large to copy."));
+    }
+    let written = tokio::task::spawn_blocking(move || -> Result<(), String> {
+        let mut writer = WRITER.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if writer.is_none() {
+            *writer = Some(arboard::Clipboard::new().map_err(|error| error.to_string())?);
+        }
+        let clipboard = writer.as_mut().ok_or("no clipboard")?;
+        clipboard.set_image(arboard::ImageData { width: width as usize, height: height as usize, bytes: image.into_raw().into() })
+            .map_err(|error| error.to_string())
+    }).await.map_err(|_| ApiError::Failed(StatusCode::INTERNAL_SERVER_ERROR, "Could not copy the image."))?;
+    written.map_err(|reason| {
+        eprintln!("Could not copy an image to the clipboard: {reason}");
+        ApiError::Failed(StatusCode::INTERNAL_SERVER_ERROR, "Could not copy the image to the clipboard.")
+    })?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
 
 #[derive(Deserialize)]
 pub struct ClipboardQuery {

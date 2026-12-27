@@ -1,11 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type Ref, type RefObject } from "react";
-import { Check, ChevronDown, Contact as ContactIcon, Copy, EllipsisVertical, Funnel, LayoutGrid, Link2, List, Palette, Plus, RotateCcw, IdCard, Search, Settings, Sparkles, SquarePen, Star, Sun, Moon, Trash2, UserRound, X } from "lucide-react";
+import { Check, ChevronDown, ClipboardCopy, Contact as ContactIcon, Copy, EllipsisVertical, Funnel, LayoutGrid, Link2, List, Palette, Plus, RotateCcw, IdCard, Search, Settings, Sparkles, SquarePen, Star, Sun, Moon, Trash2, UserRound, X } from "lucide-react";
 import { AllCommunityModule, ModuleRegistry, type ColDef, type GridApi } from "ag-grid-community";
 import { AgGridReact, type CustomCellRendererProps } from "ag-grid-react";
 import { Sidebar, StandardLayout, resolveTheme, themeForMode, useThemeFamilyPreference, useThemePreference, type ThemeFamily, type ThemeMode, type WorkbenchTab } from "@finding-order/standard-layout";
 import { AuthGate, AuthProvider, useAuth } from "@finding-order/standard-layout/auth/client";
 import "@finding-order/standard-layout/style.css";
-import { cardScanThumbnailUrl, type PhotoSource, type UserSettings, deleteContact, duplicateContact, fetchAppInfo, fetchContacts, fetchFilePickerUpload, fetchLanguageModelSettings, fetchSettings, filePickerWindowUrl, openLocalFile, reportFilePicker, saveSettings, startFilePickerWindow, waitForFilePicker, updateContactFavorite, type CardFileDialog, type Contact, type ContactDetails } from "./api";
+import { cardScanThumbnailUrl, copyImageToClipboard, type PhotoSource, type UserSettings, deleteContact, duplicateContact, fetchAppInfo, fetchContacts, fetchFilePickerUpload, fetchLanguageModelSettings, fetchSettings, filePickerWindowUrl, openLocalFile, reportFilePicker, saveSettings, startFilePickerWindow, waitForFilePicker, updateContactFavorite, type CardFileDialog, type Contact, type ContactDetails } from "./api";
 import { assignAvatarColors, createAvatarPalette, requestAvatarPalette, type AvatarColor } from "./avatarPalette";
 import { cardRowGap, updateCardSnapPadding, useCardDrawerLayout } from "./cardDrawerLayout";
 import { ContactAvatar } from "./ContactAvatar";
@@ -32,7 +32,8 @@ type IndexedCard = { contact: Contact; letter: string };
 type ContactScrollAnchor = { firstContactId: string; visibleSelectedId?: string };
 /** Asks the contact view to select and scroll to a contact; a new object each time, even for the same contact. */
 type RevealRequest = { id: string };
-type ContactMenuRequest = { x: number; y: number; contactId: string | null };
+/** A right-click on a contact; `imageUrl` when it was on a card's avatar showing the contact's image. */
+type ContactMenuRequest = { x: number; y: number; contactId: string | null; imageUrl?: string };
 type ContactViewHandle = {
   getViewState: () => { selectedId: string | null; anchor?: ContactScrollAnchor };
   clearSelection: () => void;
@@ -196,7 +197,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
   const [photoSources, setPhotoSources] = useState<PhotoSource[]>(["gravatar", "github", "wikipedia", "logo", "ai"]);
   /** Whether this is the desktop app, which opens the file picker's window itself. Unknown until asked. */
   const desktop = useRef<boolean>(undefined);
-  const [contactMenu, setContactMenu] = useState<{ x: number; y: number; contact?: Contact }>();
+  const [contactMenu, setContactMenu] = useState<{ x: number; y: number; contact?: Contact; imageUrl?: string }>();
   const [pendingDelete, setPendingDelete] = useState<{ contact: Contact; busy: boolean; error?: string }>();
   const [actionError, setActionError] = useState<string>();
   const [revealRequest, setRevealRequest] = useState<RevealRequest>();
@@ -438,17 +439,29 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
     }
   }
 
-  function openContactMenu({ x, y, contactId }: ContactMenuRequest) {
+  function openContactMenu({ x, y, contactId, imageUrl }: ContactMenuRequest) {
     const contact = contactId == null ? undefined : contacts.find(({ id }) => id === contactId);
-    setContactMenu({ x, y, contact });
+    setContactMenu({ x, y, contact, imageUrl: contact ? imageUrl : undefined });
   }
 
-  function contactMenuItems(contact?: Contact): ContextMenuItem[] {
+  /** Copies the contact's image, as shown on its card, to the system clipboard. */
+  async function copyContactImage(imageUrl: string) {
+    setActionError(undefined);
+    try {
+      const image = await (await fetch(imageUrl)).blob();
+      await copyImageToClipboard(image);
+    } catch (error) {
+      reportActionError(error, "Could not copy the image to the clipboard.");
+    }
+  }
+
+  function contactMenuItems(contact?: Contact, imageUrl?: string): ContextMenuItem[] {
     if (!contact) return [
       { id: "new", label: "New Contact", icon: <Plus size={14} />, onSelect: openNewContact },
       { id: "new-from-card", label: "New Contact from Card…", icon: <IdCard size={14} />, onSelect: chooseCardFile },
     ];
     return [
+      ...(imageUrl ? [{ id: "copy-image", label: "Copy Image", icon: <ClipboardCopy size={14} />, onSelect: () => void copyContactImage(imageUrl) }, "separator" as const] : []),
       { id: "open", label: "Open", icon: <SquarePen size={14} />, onSelect: () => revealContact(contact.id) },
       { id: "favorite", label: contact.favorite ? "Remove from favorites" : "Add to favorites", icon: <Star size={14} />, onSelect: () => void toggleFavorite(contact) },
       "separator",
@@ -620,7 +633,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
         <span>{actionError}</span>
         <button type="button" aria-label="Dismiss" onClick={() => setActionError(undefined)}><X size={14} /></button>
       </div>}
-      {contactMenu && <ContextMenu x={contactMenu.x} y={contactMenu.y} items={contactMenuItems(contactMenu.contact)}
+      {contactMenu && <ContextMenu x={contactMenu.x} y={contactMenu.y} items={contactMenuItems(contactMenu.contact, contactMenu.imageUrl)}
         label={contactMenu.contact ? `Actions for ${contactName(contactMenu.contact)}` : "Contacts"} onClose={() => setContactMenu(undefined)} />}
       {pendingDelete && <ConfirmDialog title={`Delete ${contactName(pendingDelete.contact)}?`}
         message="This deletes the contact from your Microsoft account." confirmLabel="Delete" busyLabel="Deleting…"
@@ -1135,7 +1148,10 @@ function ContactView({ ref, view, contacts, loading, error, indexedCards, avatar
     // The keyboard's menu key reports no pointer position, so open the menu beside the focused contact.
     const bounds = target.getBoundingClientRect();
     const fromKeyboard = event.clientX === 0 && event.clientY === 0;
+    // On a card's avatar showing the contact's image, rather than its initial: the menu offers to copy the image.
+    const image = target.closest(".contact-card .contact-avatar.has-photo")?.querySelector("img");
     onContactMenu({
+      imageUrl: image?.currentSrc || image?.src || undefined,
       x: fromKeyboard ? bounds.left + Math.min(24, bounds.width / 2) : event.clientX,
       y: fromKeyboard ? bounds.top + Math.min(24, bounds.height / 2) : event.clientY,
       contactId,

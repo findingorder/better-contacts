@@ -242,6 +242,11 @@ A new contact is looked up as its email addresses are filled in. The image is sh
 Outlook and phones show it too. Placeholder addresses (`example.com`, `.test`, no-reply addresses) are never looked
 up. Each source can be turned off under Settings → Contact images.
 
+In the card view, right-clicking a contact's avatar when it shows an image (not the initial) adds **Copy Image** to the
+contact's menu. The client sends the image to `POST /api/clipboard/image` (`src-tauri/src/clipboard.rs`), which puts
+it on the system clipboard with arboard: browsers may not write images there. The server keeps its clipboard handle
+while it runs, since on Linux copied content is served by the app that copied it.
+
 ## App icon
 
 The desktop icon is the same lucide `Contact` icon used for the window logo and favicon, drawn in blue (`src-tauri/icons/app-icon.svg`). To regenerate the icon files after changing the SVG, run `npx tauri icon src-tauri/icons/app-icon.svg`, then delete the generated `android/`, `ios/`, `Square*.png`, and `StoreLogo.png`.
