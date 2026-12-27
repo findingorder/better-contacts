@@ -91,7 +91,20 @@ export function AskPanel({ agentName, configured, contact, hidden, request, onCl
     if (element && atBottom.current) element.scrollTop = element.scrollHeight;
   }, [messages]);
 
-  useEffect(() => { if (!hidden) input.current?.focus(); }, [hidden]);
+  /** Whether the chat so far is about another contact than the one open now. */
+  function aboutAnotherContact() {
+    const chatContact = [...messages].reverse().find((message) => message.role === "user" && message.contact)?.contact;
+    return Boolean(contact && chatContact && chatContact.id !== contact.id);
+  }
+
+  // Opened with a contact open that the chat so far is not about: a new chat starts, for this contact.
+  useEffect(() => {
+    if (hidden) return;
+    if (aboutAnotherContact()) newChat();
+    else input.current?.focus();
+    // Runs as the panel opens only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hidden]);
   useEffect(() => () => controller.current?.abort(), []);
 
   function growInput() {
@@ -159,16 +172,17 @@ export function AskPanel({ agentName, configured, contact, hidden, request, onCl
     }));
   }
 
-  async function send(text: string, withContact = includeContact) {
+  /** Sends a question; `history` is the conversation it follows, all of it unless a new chat is being started. */
+  async function send(text: string, withContact = includeContact, history = messages) {
     const question = text.trim();
-    if ((!question && attachments.length === 0) || busy || !configured) return;
+    if ((!question && attachments.length === 0) || (busy && history === messages) || !configured) return;
     setDraft("");
     setAttachError(undefined);
     const message: AskMessage = { id: nextId.current++, role: "user", text: question, images: attachments.length > 0 ? attachments : undefined };
     setAttachments([]);
     if (withContact && contact) {
       message.contact = { id: contact.id, name: contactName(contact) };
-      const lastContact = [...messages].reverse().find((earlier) => earlier.role === "user" && earlier.contact)?.contact;
+      const lastContact = [...history].reverse().find((earlier) => earlier.role === "user" && earlier.contact)?.contact;
       if (lastContact?.id !== contact.id) {
         try {
           message.context = contactContext(await detailsOf(contact.id));
@@ -177,7 +191,7 @@ export function AskPanel({ agentName, configured, contact, hidden, request, onCl
         }
       }
     }
-    await answer([...messages, message]);
+    await answer([...history, message]);
   }
 
   // A question asked from elsewhere: sent at once with the open contact, or left in the message box while a reply is
@@ -186,9 +200,11 @@ export function AskPanel({ agentName, configured, contact, hidden, request, onCl
   useEffect(() => {
     if (!request || request.count === handledRequest.current) return;
     handledRequest.current = request.count;
-    if (busy || !configured) { setDraft(request.text); return; }
+    // About another contact than the chat so far: asked in a new chat (the effect above has started it).
+    const fresh = aboutAnotherContact();
+    if ((busy && !fresh) || !configured) { setDraft(request.text); return; }
     setExcluded(undefined);
-    void send(request.text, true);
+    void send(request.text, true, fresh ? [] : messages);
     // Runs for each new request only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request]);

@@ -83,7 +83,7 @@ attached with the image button, pasted, or dropped on the panel (up to 20 a chat
 The contact open in the app goes with each question, shown as a chip under the message box that turns it off. Its
 details (only the fields filled in, notes included) are sent once per contact, ahead of the first question asked with
 it, so the conversation records which contact each question was about. The chat is kept while the panel is closed;
-**New chat** starts over. Replies stream from `POST /api/llm/chat/stream` (`src-tauri/src/llm.rs`) as
+**New chat** starts over, and so does opening the panel with a contact open that the chat so far is not about. Replies stream from `POST /api/llm/chat/stream` (`src-tauri/src/llm.rs`) as
 newline-delimited JSON. Each question is billed to the user's AI account.
 
 The AI agent can look through all of the user's contacts, to answer questions such as "how many contacts are named
