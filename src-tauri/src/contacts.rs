@@ -77,6 +77,7 @@ fn new_contact(mut contact: Value) -> Value {
 }
 
 pub async fn create(State(state): State<AppState>, body: Bytes) -> ApiResult {
+    crate::contact_queries::forget_contacts();
     let contact = contact_changes(json_body(&body)?).ok_or(ApiError::BadRequest("Invalid new contact."))?;
     let created = state
         .graph
@@ -87,6 +88,7 @@ pub async fn create(State(state): State<AppState>, body: Bytes) -> ApiResult {
 }
 
 pub async fn remove(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    crate::contact_queries::forget_contacts();
     let path = contact_path(&id)?;
     // The scans would be left behind in OneDrive or the mailbox if the contact went first.
     card_scans::delete_all(&state.graph, &id).await;
@@ -102,6 +104,7 @@ pub async fn remove(State(state): State<AppState>, Path(id): Path<String>) -> Ap
 
 /// Creates a copy of a contact from every field the editor can write. Favorites, images, and card scans are not copied.
 pub async fn duplicate(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    crate::contact_queries::forget_contacts();
     let original = state
         .graph
         .get(&contact_path(&id)?)
@@ -134,6 +137,7 @@ pub async fn details(State(state): State<AppState>, Path(id): Path<String>) -> A
 }
 
 pub async fn update(State(state): State<AppState>, Path(id): Path<String>, body: Bytes) -> ApiResult {
+    crate::contact_queries::forget_contacts();
     let path = contact_path(&id)?;
     let changes = contact_changes(json_body(&body)?).ok_or(ApiError::BadRequest("Invalid contact update."))?;
     let saved = state
@@ -145,6 +149,7 @@ pub async fn update(State(state): State<AppState>, Path(id): Path<String>, body:
 }
 
 pub async fn set_favorite(State(state): State<AppState>, Path(id): Path<String>, body: Bytes) -> ApiResult {
+    crate::contact_queries::forget_contacts();
     let favorite = match json_body(&body)? {
         Value::Object(fields) if fields.len() == 1 => fields.get("favorite").and_then(Value::as_bool),
         _ => None,

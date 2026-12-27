@@ -106,7 +106,12 @@ say which look like the right person. Each search and page opened shows in the r
 The avatar menu's **Ask Claude to Find Image** (after the agent's name) opens the panel and asks, with the open
 contact: "Please find a suitable avatar image for {name}. If you can't find a picture of the person, find a picture of
 the company logo. If you are using the company logo, before you look anywhere else, look in this contacts database to
-see if there are other contacts with the same (or similar) company names, and offer those images." For that the agent
+see if there are other contacts with the same (or similar) company names, and offer those images." For the logo the agent
+first calls `find_company_logos`, which does the search in one step on the server: it matches company names leaving
+out words such as "Inc." and "Ltd." (the same name, one inside the other, or the same distinctive first word), looks
+only at contacts that have an image, and loads their images at the same time. Which contacts have one comes with the
+contact list itself, from Outlook's picture flag (`PidLidHasPicture`) and the record of images saved in this app, so
+no request is made per contact; the list is kept for two minutes, and cleared by changes made in the app. The agent
 also has `show_contact_images`: given contact ids from `query_contacts`, the server loads the images saved on those
 contacts (leaving out the placeholder initial) and the panel shows them as thumbnails captioned with each contact's
 name, to click and use as with images from the web. It works with ChatGPT too, which is sent only the text of the

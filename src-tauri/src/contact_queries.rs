@@ -4,6 +4,8 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
@@ -16,7 +18,24 @@ pub const FIELDS: &[&str] = &[
     "id", "name", "title", "givenName", "middleName", "surname", "nickname", "jobTitle", "department", "company",
     "profession", "officeLocation", "manager", "assistant", "emails", "mobilePhone", "businessPhones", "homePhones",
     "businessAddress", "homeAddress", "otherAddress", "website", "birthday", "spouse", "children", "categories",
-    "imAddresses", "notes", "favorite", "lastModified",
+    "imAddresses", "notes", "favorite", "hasImage", "lastModified",
+];
+
+/// Outlook's own flag on a contact that has a picture (PidLidHasPicture), read with the contacts so that finding the
+/// ones with an image takes no request per contact.
+const HAS_PICTURE: &str = "Boolean {00062004-0000-0000-C000-000000000046} Id 0x8015";
+/// How long the contacts read for the AI agent are kept, so a conversation's questions do not each read them all
+/// again. Changes made in the app clear them.
+const KEPT_FOR: Duration = Duration::from_secs(120);
+/// The contacts last read, and when.
+type Kept = Option<(Instant, Arc<Vec<Value>>)>;
+static KEPT: LazyLock<Mutex<Kept>> = LazyLock::new(|| Mutex::new(None));
+/// Company logos shown at once, at most.
+const MAX_LOGOS: usize = 8;
+/// Words left out when comparing company names, so that "Contoso Ltd." matches "Contoso".
+const COMPANY_FILLER: &[&str] = &[
+    "the", "and", "inc", "incorporated", "llc", "llp", "ltd", "limited", "corp", "corporation", "co", "company", "gmbh", "ag",
+    "sa", "plc", "pty", "bv", "nv", "group", "holdings", "international", "intl",
 ];
 
 const ADDRESS_PARTS: &[&str] = &["street", "city", "state", "postalCode", "country"];
@@ -44,7 +63,7 @@ pub fn tool_definitions() -> Vec<Value> {
                  homeAddress.state, otherAddress.country, and so on (parts: street, city, state, postalCode, country). \
                  emails, phones, children, categories, and imAddresses hold several values: a filter matches if any value does. \
                  birthday and lastModified are dates as YYYY-MM-DD (birthday may lack a year: --MM-DD), so a birthday in March \
-                 is birthday contains \"-03-\". favorite is \"true\" or \"false\"."
+                 is birthday contains \"-03-\". favorite and hasImage (whether the contact has an image) are \"true\" or \"false\"."
             ),
             "input_schema": {
                 "type": "object",
@@ -70,6 +89,22 @@ pub fn tool_definitions() -> Vec<Value> {
                     "limit": { "type": "integer", "description": "How many contacts to list, 0 to give only the count. Defaults to 25, at most 200." },
                     "offset": { "type": "integer", "description": "How many matching contacts to skip, to page through a long list." }
                 }
+            }
+        }),
+        json!({
+            "name": "find_company_logos",
+            "description": "Find the images saved on other contacts at the same or a similarly named company (\"Contoso\", \"Contoso Ltd.\", \
+                \"Contoso Pharmaceuticals\"), usually its logo, and show them as thumbnails in your reply, which the user can click \
+                to crop and save as the image of the contact they have open. Fast: it looks only at contacts that have an \
+                image. Use it first whenever a company logo is wanted, before searching the web. The answer lists the contacts \
+                shown, numbered in order, and for Claude includes the images, so you can say which are the logo.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "company": { "type": "string", "description": "The company name to look for." },
+                    "exclude_id": { "type": "string", "description": "The id of the open contact, to leave it out." }
+                },
+                "required": ["company"]
             }
         }),
         json!({
@@ -100,10 +135,36 @@ pub fn tool_definitions() -> Vec<Value> {
     ]
 }
 
-/// The user's contacts, each as the record the tools work on.
-pub async fn load_contacts(state: &AppState) -> Result<Vec<Value>, ApiError> {
+/// The user's contacts, each as the record the tools work on: kept for `KEPT_FOR` once read.
+pub async fn load_contacts(state: &AppState) -> Result<Arc<Vec<Value>>, ApiError> {
+    if let Some((read, contacts)) = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref() {
+        if read.elapsed() < KEPT_FOR {
+            return Ok(contacts.clone());
+        }
+    }
+    let contacts = match read_contacts(state, true).await {
+        // Should Outlook refuse the picture flag, the contacts are read without it, and images are looked for one by one.
+        Err(error) if error.is_graph_status(axum::http::StatusCode::BAD_REQUEST) => read_contacts(state, false).await?,
+        other => other?,
+    };
+    let contacts = Arc::new(contacts);
+    *KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((Instant::now(), contacts.clone()));
+    Ok(contacts)
+}
+
+/// Clears the contacts kept for the AI agent, after a change made in the app.
+pub fn forget_contacts() {
+    *KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+}
+
+async fn read_contacts(state: &AppState, with_picture_flag: bool) -> Result<Vec<Value>, ApiError> {
     let favorite = crate::contacts::favorite_extension_id();
-    let expand = urlencoding::encode(&format!("extensions($filter=id eq '{favorite}')")).into_owned();
+    let source = crate::contacts::extension_id(crate::contact_photos::SOURCE_EXTENSION);
+    let mut expand = format!("extensions($filter=id eq '{favorite}' or id eq '{source}')");
+    if with_picture_flag {
+        expand.push_str(&format!(",singleValueExtendedProperties($filter=id eq '{HAS_PICTURE}')"));
+    }
+    let expand = urlencoding::encode(&expand).into_owned();
     let mut next = Some(format!(
         "/me/contacts?$top=200&$select=id,displayName,title,givenName,middleName,surname,nickName,jobTitle,department,\
          companyName,profession,officeLocation,manager,assistantName,emailAddresses,mobilePhone,businessPhones,homePhones,\
@@ -114,7 +175,12 @@ pub async fn load_contacts(state: &AppState) -> Result<Vec<Value>, ApiError> {
     while let Some(path) = next.take() {
         let page = state.graph.get(&path).await?;
         for contact in page["value"].as_array().into_iter().flatten() {
-            contacts.push(record(contact));
+            let mut record = record(contact);
+            if !with_picture_flag {
+                // Not known: the tools look.
+                record.as_object_mut().map(|fields| fields.remove("hasImage"));
+            }
+            contacts.push(record);
         }
         next = page["@odata.nextLink"].as_str().filter(|link| link.starts_with(GRAPH_BASE)).map(str::to_string);
     }
@@ -139,12 +205,18 @@ fn record(contact: &Value) -> Value {
     };
     let emails: Vec<Value> = contact["emailAddresses"].as_array().into_iter().flatten()
         .filter_map(|email| email["address"].as_str()).map(str::trim).filter(|value| !value.is_empty()).map(|value| json!(value)).collect();
-    let favorite = contact["extensions"].as_array().into_iter().flatten().any(|extension| extension["favorite"] == Value::Bool(true));
+    let extensions = contact["extensions"].as_array().into_iter().flatten();
+    let favorite = extensions.clone().any(|extension| extension["favorite"] == Value::Bool(true));
+    // An image Outlook flags, or one saved in this app, unless it is the placeholder initial saved in place of a removed one.
+    let source = extensions.clone().find_map(|extension| extension["source"].as_str());
+    let flagged = contact["singleValueExtendedProperties"].as_array().into_iter().flatten()
+        .any(|property| property["value"].as_str().is_some_and(|value| value.eq_ignore_ascii_case("true")));
+    let has_image = source != Some("placeholder") && (flagged || source.is_some_and(|source| !source.is_empty()));
     let name = text("displayName").or_else(|| {
         let joined = [contact["givenName"].as_str(), contact["surname"].as_str()].into_iter().flatten().collect::<Vec<_>>().join(" ");
         (!joined.trim().is_empty()).then(|| json!(joined.trim()))
     });
-    let fields: [(&str, Option<Value>); 30] = [
+    let fields: [(&str, Option<Value>); 31] = [
         ("id", text("id")), ("name", name), ("title", text("title")), ("givenName", text("givenName")),
         ("middleName", text("middleName")), ("surname", text("surname")), ("nickname", text("nickName")),
         ("jobTitle", text("jobTitle")), ("department", text("department")), ("company", text("companyName")),
@@ -154,10 +226,53 @@ fn record(contact: &Value) -> Value {
         ("businessAddress", address("businessAddress")), ("homeAddress", address("homeAddress")), ("otherAddress", address("otherAddress")),
         ("website", text("businessHomePage")), ("birthday", contact["birthday"].as_str().map(|day| json!(&day[..day.len().min(10)]))),
         ("spouse", text("spouseName")), ("children", list("children")), ("categories", list("categories")),
-        ("imAddresses", list("imAddresses")), ("notes", text("personalNotes")), ("favorite", Some(json!(favorite))),
+        ("imAddresses", list("imAddresses")), ("notes", text("personalNotes")), ("favorite", Some(json!(favorite))), ("hasImage", Some(json!(has_image))),
         ("lastModified", contact["lastModifiedDateTime"].as_str().map(|time| json!(&time[..time.len().min(10)]))),
     ];
     Value::Object(fields.into_iter().filter_map(|(key, value)| value.map(|value| (key.to_string(), value))).collect())
+}
+
+/// The contacts at the same or a similarly named company as `company`, best match first: those known to have an image,
+/// and those not known either way. The open contact is left out.
+pub fn company_matches<'a>(company: &str, exclude_id: &str, contacts: &'a [Value]) -> Vec<&'a Value> {
+    let wanted = company_words(company);
+    if wanted.is_empty() {
+        return Vec::new();
+    }
+    let mut found: Vec<(u8, &Value)> = contacts.iter().filter(|contact| {
+        contact["id"].as_str() != Some(exclude_id) && contact["hasImage"] != Value::Bool(false)
+    }).filter_map(|contact| {
+        let words = company_words(contact["company"].as_str()?);
+        company_likeness(&wanted, &words).map(|rank| (rank, contact))
+    }).collect();
+    found.sort_by_key(|(rank, contact)| (*rank, contact["hasImage"] != Value::Bool(true)));
+    found.into_iter().map(|(_, contact)| contact).collect()
+}
+
+/// A company name's words, lowercase, without punctuation or words such as "Inc." and "Ltd.".
+fn company_words(name: &str) -> Vec<String> {
+    name.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty() && !COMPANY_FILLER.contains(word))
+        .map(str::to_string).collect()
+}
+
+/// How alike two company names are, by their words: 0 the same, 1 one inside the other ("Contoso" in "Contoso
+/// Pharmaceuticals"), 2 the same distinctive first word; `None` otherwise.
+fn company_likeness(a: &[String], b: &[String]) -> Option<u8> {
+    if b.is_empty() {
+        return None;
+    }
+    if a == b {
+        return Some(0);
+    }
+    let (shorter, longer) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    if longer.windows(shorter.len()).any(|window| window == shorter) {
+        return Some(1);
+    }
+    (a[0] == b[0] && a[0].chars().count() >= 4).then_some(2)
+}
+
+pub fn max_logos() -> usize {
+    MAX_LOGOS
 }
 
 /// Runs one tool call: the answer for the agent, and a short line for the user saying what was looked up.
@@ -378,6 +493,35 @@ mod tests {
         let (answer, _) = run_tool("query_contacts", &json!({ "group_by": "company" }), &contacts());
         assert_eq!(answer["groups"][0], json!({ "value": "Mississippi Co", "count": 2 }));
         assert_eq!(answer["distinct_values"], 2);
+    }
+
+    #[test]
+    fn finds_similar_company_names_among_contacts_with_images() {
+        let contacts = vec![
+            json!({ "id": "open", "company": "Contoso Ltd.", "hasImage": true }),
+            json!({ "id": "a", "company": "Contoso Pharmaceuticals", "hasImage": true }),
+            json!({ "id": "b", "company": "contoso, inc.", "hasImage": true }),
+            json!({ "id": "c", "company": "Contoso", "hasImage": false }),
+            json!({ "id": "d", "company": "Contosoft", "hasImage": true }),
+            json!({ "id": "e", "company": "The Contoso Group", "hasImage": true }),
+            json!({ "id": "f", "company": "Fabrikam" }),
+            json!({ "id": "g", "company": "Contoso" }),
+        ];
+        let ids: Vec<&str> = company_matches("Contoso Ltd", "open", &contacts).iter().map(|contact| contact["id"].as_str().unwrap()).collect();
+        // Exact names first (known images ahead of unknown), then names containing it; no image, other companies and the open one left out.
+        assert_eq!(ids, ["b", "e", "g", "a"]);
+        assert!(company_matches("Inc.", "", &contacts).is_empty());
+    }
+
+    #[test]
+    fn reads_outlooks_picture_flag() {
+        let flagged = json!({ "id": "1", "singleValueExtendedProperties": [{ "id": HAS_PICTURE, "value": "true" }] });
+        assert_eq!(record(&flagged)["hasImage"], true);
+        assert_eq!(record(&json!({ "id": "2" }))["hasImage"], false);
+        let placeholder = json!({ "id": "3", "singleValueExtendedProperties": [{ "id": HAS_PICTURE, "value": "true" }],
+            "extensions": [{ "source": "placeholder" }] });
+        assert_eq!(record(&placeholder)["hasImage"], false);
+        assert_eq!(record(&json!({ "id": "4", "extensions": [{ "source": "logo" }] }))["hasImage"], true);
     }
 
     #[test]

@@ -518,7 +518,7 @@ struct Agent<'a> {
     state: &'a AppState,
     sender: &'a tokio::sync::mpsc::Sender<String>,
     /// The user's contacts, read the first time the agent looks at them in this turn.
-    contacts: Option<Vec<Value>>,
+    contacts: Option<std::sync::Arc<Vec<Value>>>,
     /// Whether any of the reply has been sent, so text after a tool call starts a new paragraph.
     wrote: bool,
 }
@@ -549,37 +549,75 @@ impl Agent<'_> {
         if name == "show_contact_images" {
             return self.show_contact_images(input).await;
         }
-        if self.contacts.is_none() {
-            let loaded = crate::contact_queries::load_contacts(self.state).await
-                .map_err(|error| Stop::Failed(format!("Could not read your contacts for the AI agent: {}", error.message())))?;
-            self.contacts = Some(loaded);
+        if name == "find_company_logos" {
+            return self.find_company_logos(input).await;
         }
-        let (answer, activity) = crate::contact_queries::run_tool(name, input, self.contacts.as_deref().unwrap_or_default());
+        let contacts = self.contacts().await?;
+        let (answer, activity) = crate::contact_queries::run_tool(name, input, &contacts);
         self.send(json!({ "activity": activity })).await?;
         Ok(json!(answer.to_string()))
     }
 
-    /// Shows the images saved on the contacts the agent names, as thumbnails the user can click to put on the open
-    /// contact. Contacts without one are left out.
-    async fn show_contact_images(&mut self, input: &Value) -> Result<Value, Stop> {
-        if self.contacts.is_none() {
-            let loaded = crate::contact_queries::load_contacts(self.state).await
-                .map_err(|error| Stop::Failed(format!("Could not read your contacts for the AI agent: {}", error.message())))?;
-            self.contacts = Some(loaded);
+    /// The user's contacts, read the first time the agent looks at them (and kept a little while across questions).
+    async fn contacts(&mut self) -> Result<std::sync::Arc<Vec<Value>>, Stop> {
+        if let Some(contacts) = &self.contacts {
+            return Ok(contacts.clone());
         }
-        let ids: Vec<String> = input["ids"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string)
-            .take(MAX_SHOWN_IMAGES).collect();
+        let loaded = crate::contact_queries::load_contacts(self.state).await
+            .map_err(|error| Stop::Failed(format!("Could not read your contacts for the AI agent: {}", error.message())))?;
+        self.contacts = Some(loaded.clone());
+        Ok(loaded)
+    }
+
+    /// Shows the images saved on other contacts at a similarly named company: the whole search in one step, looking
+    /// only at contacts that have an image.
+    async fn find_company_logos(&mut self, input: &Value) -> Result<Value, Stop> {
+        let company = input["company"].as_str().unwrap_or_default().trim().to_string();
+        let exclude = input["exclude_id"].as_str().unwrap_or_default();
+        let contacts = self.contacts().await?;
+        let matches: Vec<(String, String)> = crate::contact_queries::company_matches(&company, exclude, &contacts).into_iter()
+            .filter_map(|contact| Some((contact["id"].as_str()?.to_string(), contact["name"].as_str().unwrap_or("A contact").to_string())))
+            .collect();
+        let found = matches.len();
+        self.send(json!({ "activity": format!("Looked for contacts at “{company}” with an image: {found} found") })).await?;
+        if matches.is_empty() {
+            return Ok(json!(format!("No other contact at a company named like “{company}” has an image.")));
+        }
+        self.show_images_of(matches.into_iter().take(crate::contact_queries::max_logos()).collect()).await
+    }
+
+    /// Shows the images saved on the contacts the agent names, as thumbnails the user can click to put on the open
+    /// contact. Contacts known to have none are left out without asking Outlook.
+    async fn show_contact_images(&mut self, input: &Value) -> Result<Value, Stop> {
+        let contacts = self.contacts().await?;
+        let mut wanted = Vec::new();
+        let mut lines = Vec::new();
+        for id in input["ids"].as_array().into_iter().flatten().filter_map(Value::as_str).take(MAX_SHOWN_IMAGES) {
+            match contacts.iter().find(|contact| contact["id"].as_str() == Some(id)) {
+                None => lines.push(format!("No contact has the id {id}.")),
+                Some(contact) if contact["hasImage"] == Value::Bool(false) => lines.push(format!("{} has no image.", contact["name"].as_str().unwrap_or("A contact"))),
+                Some(contact) => wanted.push((id.to_string(), contact["name"].as_str().unwrap_or("A contact").to_string())),
+            }
+        }
+        let answer = self.show_images_of(wanted).await?;
+        if lines.is_empty() {
+            return Ok(answer);
+        }
+        let mut parts = answer.as_array().cloned().unwrap_or_default();
+        parts.push(json!({ "type": "text", "text": lines.join("\n") }));
+        Ok(Value::Array(parts))
+    }
+
+    /// Loads the images of these contacts (id, name) all at once and shows them as thumbnails, numbered in order.
+    async fn show_images_of(&mut self, contacts: Vec<(String, String)>) -> Result<Value, Stop> {
+        let state = self.state;
+        let loads = contacts.iter().map(|(id, _)| crate::contact_photos::contact_image(state, id));
+        let images = futures_util::future::join_all(loads).await;
         let mut shown = Vec::new();
         let mut for_agent = Vec::new();
         let mut lines = Vec::new();
-        for id in ids {
-            let name = self.contacts.as_deref().unwrap_or_default().iter().find(|contact| contact["id"].as_str() == Some(id.as_str()))
-                .map(|contact| contact["name"].as_str().unwrap_or("A contact").to_string());
-            let Some(name) = name else {
-                lines.push(format!("No contact has the id {id}."));
-                continue;
-            };
-            let bytes = match crate::contact_photos::contact_image(self.state, &id).await {
+        for ((_, name), image) in contacts.iter().zip(images) {
+            let bytes = match image {
                 Ok(Some(bytes)) => bytes,
                 Ok(None) => { lines.push(format!("{name} has no image.")); continue; }
                 Err(error) => { lines.push(format!("{name}'s image could not be loaded: {}", error.message())); continue; }

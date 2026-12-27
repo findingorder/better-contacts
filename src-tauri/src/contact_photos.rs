@@ -279,6 +279,7 @@ pub async fn delete_original(graph: &crate::graph::Graph, id: &str) {
 
 /// Removes the contact's image, so its avatar shows the initial again.
 pub async fn remove(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    crate::contact_queries::forget_contacts();
     let path = photo_path(&id)?;
     // Graph documents no way to remove a contact's image, only to replace it; this is tried in case it ever does. When
     // it refuses, the page saves the contact's initial in its place.
@@ -297,6 +298,7 @@ pub async fn remove(State(state): State<AppState>, Path(id): Path<String>) -> Ap
 }
 
 pub async fn save(State(state): State<AppState>, Path(id): Path<String>, Query(query): Query<SaveQuery>, body: Bytes) -> ApiResult {
+    crate::contact_queries::forget_contacts();
     let path = photo_path(&id)?;
     if body.len() > MAX_PHOTO_BYTES {
         return Err(ApiError::Failed(StatusCode::PAYLOAD_TOO_LARGE, "The image is too large."));
