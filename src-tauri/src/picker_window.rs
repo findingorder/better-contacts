@@ -151,6 +151,9 @@ fn open_window(app: &tauri::AppHandle, id: &str, theme: &Value) -> tauri::Result
     // Kept above the main window, and minimized with it, where the platform allows.
     let builder = make().parent(&main).unwrap_or_else(|_| make());
     let window = builder.build()?;
+    if let Ok(data_dir) = app.path().app_data_dir() {
+        let _ = window.set_zoom(crate::zoom::saved(&data_dir));
+    }
     let id = id.to_string();
     // Closing the window with its title bar button is the same as Cancel.
     window.on_window_event(move |event| {

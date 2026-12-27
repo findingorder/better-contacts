@@ -298,6 +298,14 @@ contact's menu. The client sends the image to `POST /api/clipboard/image` (`src-
 it on the system clipboard with arboard: browsers may not write images there. The server keeps its clipboard handle
 while it runs, since on Linux copied content is served by the app that copied it.
 
+## Zoom
+
+**Ctrl** with **+** or **−** (on a Mac, **Command**) makes the whole app bigger or smaller, and **Ctrl+0** goes back to
+100%, in steps from 30% to 400% like a browser's. The page catches the keys (`client/src/zoom.ts`) and asks the
+desktop app to zoom (`POST /api/zoom`, `src-tauri/src/zoom.rs`), which zooms every window, the file picker's too. The
+level is kept in `zoom.json` in the app's data folder, so the app opens at it next time. In a browser, the browser's
+own zoom works as usual.
+
 ## App icon
 
 The desktop icon is the same lucide `Contact` icon used for the window logo and favicon, drawn in blue (`src-tauri/icons/app-icon.svg`). To regenerate the icon files after changing the SVG, run `npx tauri icon src-tauri/icons/app-icon.svg`, then delete the generated `android/`, `ios/`, `Square*.png`, and `StoreLogo.png`.

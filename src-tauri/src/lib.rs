@@ -22,3 +22,4 @@ mod settings;
 mod storage;
 pub mod system_theme;
 mod thumbnails;
+pub mod zoom;

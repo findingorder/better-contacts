@@ -134,6 +134,7 @@ pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::i
         .route("/auth/logout", post(auth::logout))
         .route("/api/me", get(me))
         .route("/api/app", get(app_info))
+        .route("/api/zoom", post(crate::zoom::change).layer(middleware::from_fn(files::only_this_app)))
         .route("/api/contacts", get(contacts::list).post(contacts::create))
         .route("/api/contacts/{id}", get(contacts::details).patch(contacts::update).delete(contacts::remove))
         .route("/api/contacts/{id}/duplicate", post(contacts::duplicate))

@@ -2,7 +2,7 @@
 // and shows it in a WebKitGTK window.
 use std::sync::Arc;
 
-use better_contacts::{auth, graph, llm, server, system_theme};
+use better_contacts::{auth, graph, llm, server, system_theme, zoom};
 
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
@@ -29,6 +29,8 @@ fn main() {
             let http = reqwest::Client::builder().user_agent("BetterContacts").build()?;
             let data_dir = app.path().app_data_dir()?;
             let auth = Arc::new(auth::Auth::new(data_dir.clone(), port, http.clone()));
+            // The size the user last zoomed the app to (Ctrl or Command with plus and minus).
+            let zoom_level = zoom::saved(&data_dir);
             let llm = Arc::new(llm::Llm::new(data_dir, http.clone()));
             let state =
                 server::AppState { app: Some(app.handle().clone()), graph: graph::Graph::new(http, auth.clone()), auth, llm };
@@ -62,7 +64,8 @@ fn main() {
                 .background_color(background)
                 .inner_size(1280.0, 820.0)
                 .min_inner_size(720.0, 480.0)
-                .build()?;
+                .build()?
+                .set_zoom(zoom_level)?;
             Ok(())
         })
         .run(tauri::generate_context!())
