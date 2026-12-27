@@ -160,7 +160,14 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
 }) {
   const { markUnauthenticated } = useAuth();
   const [contacts, setContacts] = useState<Contact[]>([]);
-  const [search, setSearch] = useState("");
+  // Kept for the window's session, so a page refresh shows the same search.
+  const [search, setSearch] = useState(() => { try { return sessionStorage.getItem(searchStorageKey) ?? ""; } catch { return ""; } });
+  useEffect(() => {
+    try {
+      if (search) sessionStorage.setItem(searchStorageKey, search);
+      else sessionStorage.removeItem(searchStorageKey);
+    } catch { /* Not kept; the search still works. */ }
+  }, [search]);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const query = search.trim().toLocaleLowerCase();
   const [error, setError] = useState<string | null>(null);
@@ -1390,6 +1397,8 @@ function SettingsView({ mode, onModeChange, fontSize, onFontSizeChange, accentCo
   </section></div></section>;
 }
 
+/** Where the contact search is kept across page refreshes. */
+const searchStorageKey = "better-contacts.search";
 const allPhotoSources: readonly PhotoSource[] = ["gravatar", "github", "wikipedia", "logo", "ai"];
 /** The setting each image source is saved as. */
 const photoSourceSettings = {
