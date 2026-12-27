@@ -15,7 +15,7 @@ export function PhoneSettings({ formats, onChange }: { formats: PhoneFormats; on
           </select></label>
         </div>
         <p className="card-settings-note">
-          This changes how numbers are shown here, not how they are stored in Outlook. The U.S. format also applies to Canada and other countries that use +1, and to ten-digit numbers with no country code. International numbers need their country code, such as +44; other numbers are shown as stored.
+          Numbers are shown in these formats here, and stored in them in Outlook when you save a contact in Better Contacts. Contacts you don't save here keep their numbers as they are. The U.S. format also applies to Canada and other countries that use +1, and to ten-digit numbers with no country code. International numbers need their country code, such as +44; other numbers are left as they are.
         </p>
       </section>
     </div>
