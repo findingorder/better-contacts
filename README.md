@@ -57,6 +57,13 @@ private half of a read-only deploy key on that repository. The installer is not 
 warns before its first run. It needs Microsoft's WebView2 runtime, which Windows 10 and 11 include and the installer
 fetches when missing.
 
+The Mac disk image (a `.dmg`) is built the same way on a Mac machine (`.github/workflows/macos.yml`, **macOS build**,
+artifact `better-contacts-macos`), with the same secret. It holds one universal app for Apple Silicon and Intel Macs.
+It is not signed or notarized, so macOS refuses it at first: right-click the app and choose **Open**, or allow it
+under **System Settings → Privacy & Security**. If macOS says the app is damaged, run
+`xattr -cr "/Applications/Better Contacts.app"` in Terminal. Mac build minutes count ten times against the GitHub
+Actions allowance of a private repository.
+
 ## Signing in
 
 Users sign in with **Sign in with Microsoft**. Microsoft's own page asks for their email address, password, and any multi-factor verification, so Better Contacts never handles credentials and users never configure anything. **Settings → Account** shows who is signed in and offers **Use a different account** and **Sign out**.
