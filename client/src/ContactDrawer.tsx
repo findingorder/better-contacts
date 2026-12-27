@@ -404,10 +404,10 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
     } else if (canFindPhoto) {
       items.push({ id: "find", label: "Find Image", icon: <UserRoundSearch size={14} />, onSelect: () => startPhotoSearch() });
     }
-    items.push({ id: "ask", label: `Ask ${agentName} to Find Image`, icon: <Sparkles size={14} />, onSelect: () => onAskAgent(findImageQuestion()) });
     items.push({ id: "file", label: "Choose Image File…", icon: <ImageUp size={14} />, onSelect: () => photoFileInput?.click() });
     items.push({ id: "paste", label: "Paste Image", icon: <ClipboardPaste size={14} />, disabled: !clipboardImageReady, onSelect: () => void pasteImage() });
     items.push({ id: "favicon", label: "Use Website Favicon", icon: <Globe size={14} />, disabled: !shownWebsiteIcon, onSelect: () => void applyWebsiteIcon() });
+    items.push({ id: "ask", label: `Ask ${agentName} to Find Image`, icon: <Sparkles size={14} />, onSelect: () => onAskAgent(findImageQuestion()) });
     if (hasPhoto) {
       items.push("separator", { id: "delete", label: "Delete Avatar Image…", icon: <Trash2 size={14} />, danger: true,
         onSelect: () => setPhotoDelete({ key: photoKey, busy: false }) });
