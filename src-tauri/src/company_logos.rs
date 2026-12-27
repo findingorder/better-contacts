@@ -342,7 +342,7 @@ fn drawings_in_answer(answer: &str) -> Vec<(String, String)> {
     }).take(4).collect()
 }
 
-fn is_safe_svg(svg: &str) -> bool {
+pub(crate) fn is_safe_svg(svg: &str) -> bool {
     if svg.len() > MAX_SVG_BYTES || !svg.starts_with("<svg") || !svg.ends_with("</svg>") {
         return false;
     }

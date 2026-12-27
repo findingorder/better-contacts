@@ -119,7 +119,12 @@ or **Cancel** goes back to reading. A new contact opens in the form, and so does
 When a contact is saved with a new or changed website, the client asks `POST /api/contacts/{id}/website-icon`
 (`src-tauri/src/website_icons.rs`) to fetch the site's favicon: the icons its home page links to, the smallest at
 least 32 pixels first, then `/favicon.ico` (PNG, JPEG, WebP, GIF or ICO, no SVG). An icon smaller than 128 × 128
-pixels is enlarged to fit 128 × 128 (Lanczos), centered on a transparent square, and kept as a PNG. It is kept in the user's OneDrive app
+pixels is shown to the AI agent chosen in Settings, its pixels enlarged as blocks, and the agent redraws it as SVG:
+faithful to the icon, but with smooth curves and clean edges in place of the jagged pixels. The server checks the
+drawing as it does the drawn logos (no scripts, links, external images or styles), renders it at 128 × 128 with resvg,
+and keeps it as a PNG. This costs one request to the AI agent each time a website is saved; without an agent, or if
+its drawing cannot be used, the icon is instead enlarged to fit 128 × 128 (Lanczos), centered on a transparent square.
+It is kept in the user's OneDrive app
 folder beside the card scans (`Apps/Better Contacts/Website icons`), and an open extension on the contact
 (`com.bettercontacts.websiteIcon`) records the file and the site. The details show it to the left of the website, and
 the avatar menu's **Use Website Favicon** opens it in the cropping panel to use as the contact's image. Clearing the

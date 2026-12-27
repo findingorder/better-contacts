@@ -2,6 +2,10 @@
 //! contact's details are read. It is fetched when the website is saved and kept as a file in the app's own OneDrive
 //! folder (`Apps/Better Contacts/Website icons`), beside the card scans; an open extension on the contact records the
 //! file and the website it came from.
+//!
+//! An icon smaller than 128 × 128 pixels is redrawn by the AI agent as an SVG drawing, faithful to the icon but with
+//! smooth edges in place of its jagged pixels, and rendered at 128 × 128. Without an AI agent, or if its drawing
+//! cannot be used, the icon is enlarged smoothly instead.
 
 use axum::extract::{Path, State};
 use axum::http::{header, Method, StatusCode};
@@ -9,7 +13,7 @@ use axum::response::IntoResponse;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
-use crate::company_logos::{attribute_value, fetch, is_public_name, Limit, MAX_PAGE_BYTES};
+use crate::company_logos::{ask, attribute_value, fetch, is_public_name, is_safe_svg, Ask, Limit, Picture, MAX_PAGE_BYTES};
 use crate::contacts::{contact_path, extension_path, save_extension};
 use crate::graph::Graph;
 use crate::server::{no_store, ApiError, ApiResult, AppState};
@@ -24,6 +28,18 @@ const MAX_TRIES: usize = 5;
 const WANTED_PIXELS: u32 = 32;
 /// Icons smaller than this on either side are enlarged to it, square, so they can serve as a contact's image.
 const KEPT_PIXELS: u32 = 128;
+/// The size the icon is shown to the AI agent at, its pixels enlarged as blocks so each one can be seen.
+const SHOWN_PIXELS: u32 = 256;
+
+const REDRAW_INSTRUCTIONS: &str = "You redraw small website icons (favicons) as clean vector art for a contacts app, so \
+they can be shown at 128 pixels without jagged, pixelated edges. The image shows the icon enlarged with its pixels as \
+visible blocks. Redraw it faithfully as SVG: the same shapes, proportions, layout and colors, but with smooth curves and \
+clean straight edges where the pixels only approximate them, and with stray or blended edge pixels cleaned up. Do not \
+add, remove, restyle or modernize anything, and keep sharp corners where the icon has them. Draw any letters as paths \
+(outlines), never as text elements. Use a square viewBox, such as 0 0 128 128, with the icon placed and sized in it as \
+in the image, and leave transparent parts transparent: no background unless the icon has one. Use only shapes, paths \
+and gradients, with no scripts, styles, external images, links or fonts. Reply with only JSON: \
+{\"svg\": \"<svg ...>...</svg>\"}, or {\"svg\": \"\"} if the image is not an icon you can redraw.";
 
 /// `POST /api/contacts/{id}/website-icon`: fetches the icon of the contact's website, as saved in Outlook, and keeps
 /// it, replacing any kept before. With no website, or none whose icon can be found, the kept icon is removed.
@@ -39,7 +55,13 @@ pub async fn refresh(State(state): State<AppState>, Path(id): Path<String>) -> A
         Some(site) => site_icon(site).await,
         None => None,
     };
-    let found = found.map(|(bytes, content_type, extension)| enlarged(&bytes).unwrap_or((bytes, content_type, extension)));
+    let found = match found {
+        Some((bytes, content_type, extension)) => Some(match improved(&state, &bytes).await {
+            Some(png) => (png, "image/png", "png"),
+            None => (bytes, content_type, extension),
+        }),
+        None => None,
+    };
     let Some((bytes, content_type, extension)) = found else {
         if record.is_some() {
             save_record(graph, &id, None, None).await?;
@@ -192,6 +214,63 @@ fn favicon_links(page: &str, base: &url::Url) -> Vec<url::Url> {
     found.into_iter().map(|(_, url)| url).collect()
 }
 
+/// A small icon made `KEPT_PIXELS` square, as a PNG: redrawn by the AI agent, or else enlarged smoothly. `None` for an
+/// icon that is large enough, or that cannot be read.
+async fn improved(state: &AppState, bytes: &[u8]) -> Option<Vec<u8>> {
+    let icon = image::load_from_memory(bytes).ok()?;
+    if icon.width() == 0 || icon.height() == 0 || (icon.width() >= KEPT_PIXELS && icon.height() >= KEPT_PIXELS) {
+        return None;
+    }
+    match redrawn(state, &icon).await {
+        Ok(png) => Some(png),
+        Err(reason) => {
+            eprintln!("The website's icon was enlarged without redrawing: {reason}");
+            enlarged(bytes).map(|(png, _, _)| png)
+        }
+    }
+}
+
+/// The icon redrawn by the AI agent as SVG and rendered `KEPT_PIXELS` square, as a PNG.
+async fn redrawn(state: &AppState, icon: &image::DynamicImage) -> Result<Vec<u8>, String> {
+    let scale = (SHOWN_PIXELS / icon.width().max(icon.height())).max(1);
+    let shown = image::imageops::resize(&icon.to_rgba8(), icon.width() * scale, icon.height() * scale, image::imageops::FilterType::Nearest);
+    let mut png = std::io::Cursor::new(Vec::new());
+    shown.write_to(&mut png, image::ImageFormat::Png).map_err(|error| error.to_string())?;
+    let picture = Picture { bytes: png.into_inner(), media_type: "image/png" };
+    let question = format!("Redraw this {}×{} pixel icon as SVG.", icon.width(), icon.height());
+    let answer = ask(state, &Ask {
+        instructions: REDRAW_INSTRUCTIONS, question: &question, pictures: std::slice::from_ref(&picture), searches: 0, fetches: 0, max_tokens: 16000,
+    }).await.map_err(|error| error.message())?;
+    let svg = svg_in_answer(&answer).ok_or("the AI agent gave no drawing that could be used")?;
+    rendered(&svg).ok_or_else(|| "the AI agent's drawing could not be rendered".to_string())
+}
+
+/// The drawing in the AI agent's answer, if it is safe to render: nothing in it that could run code or load a file.
+fn svg_in_answer(answer: &str) -> Option<String> {
+    let (start, end) = (answer.find('{')?, answer.rfind('}')?);
+    let parsed: Value = serde_json::from_str(answer.get(start..=end)?).ok()?;
+    let svg = parsed["svg"].as_str()?.trim();
+    (!svg.is_empty() && is_safe_svg(svg)).then(|| svg.to_string())
+}
+
+/// An SVG drawing rendered `KEPT_PIXELS` square, fitted and centered, as a PNG; `None` if it cannot be read or draws
+/// nothing.
+fn rendered(svg: &str) -> Option<Vec<u8>> {
+    use resvg::{tiny_skia, usvg};
+    let tree = usvg::Tree::from_str(svg, &usvg::Options::default(), &usvg::Resolvers::default()).ok()?;
+    let size = tree.size();
+    let side = KEPT_PIXELS as f32;
+    let scale = (side / size.width()).min(side / size.height());
+    let transform = tiny_skia::Transform::from_scale(scale, scale)
+        .post_translate((side - size.width() * scale) / 2.0, (side - size.height() * scale) / 2.0);
+    let mut pixmap = tiny_skia::Pixmap::new(KEPT_PIXELS, KEPT_PIXELS)?;
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    if pixmap.pixels().iter().all(|pixel| pixel.alpha() == 0) {
+        return None;
+    }
+    pixmap.encode_png().ok()
+}
+
 /// An icon smaller than `KEPT_PIXELS` on either side, enlarged to fit a square of that size, centered on a
 /// transparent background, as a PNG. `None` for an icon that is large enough, or that cannot be read.
 fn enlarged(bytes: &[u8]) -> Option<(Vec<u8>, &'static str, &'static str)> {
@@ -275,6 +354,23 @@ mod tests {
 
         assert!(enlarged(&encoded(180, 180, image::ImageFormat::Png)).is_none());
         assert!(enlarged(b"not an image").is_none());
+    }
+
+    #[test]
+    fn renders_the_agents_drawing() {
+        let answer = r##"Here it is: {"svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 32\"><circle cx=\"32\" cy=\"16\" r=\"16\" fill=\"#d22\"/></svg>"}"##;
+        let svg = svg_in_answer(answer).unwrap();
+        let icon = image::load_from_memory(&rendered(&svg).unwrap()).unwrap().to_rgba8();
+        assert_eq!(icon.dimensions(), (128, 128));
+        // Fitted to the width and centered: the circle fills the middle, with transparent space above it.
+        assert_eq!(icon.get_pixel(64, 64).0, [221, 34, 34, 255]);
+        assert_eq!(icon.get_pixel(64, 10)[3], 0);
+        // Smooth edges: partly covered pixels at the circle's rim.
+        assert!(icon.pixels().any(|pixel| (1..255).contains(&pixel[3])));
+
+        assert!(svg_in_answer(r#"{"svg": "<svg viewBox=\"0 0 1 1\" onload=\"x()\"></svg>"}"#).is_none());
+        assert!(svg_in_answer(r#"{"svg": ""}"#).is_none());
+        assert!(rendered(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"></svg>"#).is_none());
     }
 
     #[test]
