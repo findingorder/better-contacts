@@ -9,6 +9,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use base64::Engine as _;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
@@ -468,6 +469,43 @@ pub async fn chat_stream(State(state): State<AppState>, Json(request): Json<Chat
 
 /// Requests to the provider in one turn, at most: each tool call the agent makes takes one more.
 const MAX_AGENT_ROUNDS: usize = 12;
+/// Web searches and pages Claude may open in one turn of the chat.
+const MAX_WEB_SEARCHES: u32 = 5;
+const MAX_WEB_FETCHES: u32 = 8;
+/// Images `show_images` shows at once, at most.
+const MAX_SHOWN_IMAGES: usize = 8;
+/// Images larger than this are shown to the user but not sent back to Claude, to keep the request small.
+const MAX_IMAGE_BYTES_FOR_AGENT: usize = 1_500_000;
+
+/// The tool with which Claude shows images it found on the web in the reply, as thumbnails the user can choose from.
+fn show_images_tool() -> Value {
+    json!({
+        "name": "show_images",
+        "description": "Show images you found on the web to the user, as thumbnails in your reply: they click one to crop it and save it \
+            as the image of the contact they have open. Give the direct address of each image file (JPEG, PNG or WebP, not SVG, \
+            and not a web page), found with web_search and web_fetch, best first, at most 8. The server downloads them; images \
+            from LinkedIn, Facebook, Instagram, X, TikTok and Pinterest are refused. The answer says which could be shown and \
+            includes them, numbered in the order shown, so you can check them and tell the user which look right.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "images": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "image": { "type": "string", "description": "The image file's https address." },
+                            "page": { "type": "string", "description": "The page it was found on." },
+                            "caption": { "type": "string", "description": "A few words on what it is, such as the site it is from." }
+                        },
+                        "required": ["image"]
+                    }
+                }
+            },
+            "required": ["images"]
+        }
+    })
+}
 
 /// Why a turn ended early: the page stopped listening (Stop, or the panel closed), or something failed.
 enum Stop {
@@ -502,8 +540,12 @@ impl Agent<'_> {
         self.send(json!({ "text": text })).await
     }
 
-    /// Runs a tool call and tells the user what it looked up; the answer goes back to the agent as text.
-    async fn run_tool(&mut self, name: &str, input: &Value) -> Result<String, Stop> {
+    /// Runs a tool call and tells the user what it did. The answer goes back to the agent: text, and for Claude, the
+    /// images that `show_images` showed, so it can say which are right.
+    async fn run_tool(&mut self, name: &str, input: &Value) -> Result<Value, Stop> {
+        if name == "show_images" {
+            return self.show_images(input).await;
+        }
         if self.contacts.is_none() {
             let loaded = crate::contact_queries::load_contacts(self.state).await
                 .map_err(|error| Stop::Failed(format!("Could not read your contacts for the AI agent: {}", error.message())))?;
@@ -511,7 +553,56 @@ impl Agent<'_> {
         }
         let (answer, activity) = crate::contact_queries::run_tool(name, input, self.contacts.as_deref().unwrap_or_default());
         self.send(json!({ "activity": activity })).await?;
-        Ok(answer.to_string())
+        Ok(json!(answer.to_string()))
+    }
+
+    /// Downloads the images the agent found on the web and shows them in the reply, as thumbnails the user can click
+    /// to put on the open contact. Images from refused sites, and ones that cannot be downloaded, are left out.
+    async fn show_images(&mut self, input: &Value) -> Result<Value, Stop> {
+        let wanted: Vec<(url::Url, String, String)> = input["images"].as_array().into_iter().flatten().filter_map(|entry| {
+            let image = crate::web_photos::allowed_image(entry["image"].as_str()?)?;
+            let page = crate::web_photos::image_page(entry["page"].as_str(), &image);
+            let caption = entry["caption"].as_str().unwrap_or_default().trim().chars().take(200).collect();
+            Some((image, page, caption))
+        }).take(MAX_SHOWN_IMAGES).collect();
+        let asked = input["images"].as_array().map_or(0, Vec::len);
+        let downloads: Vec<_> = wanted.into_iter().map(|(image, page, caption)| tokio::spawn(async move {
+            (crate::web_photos::download_image(&image).await, image, page, caption)
+        })).collect();
+        let mut shown = Vec::new();
+        let mut for_agent = Vec::new();
+        let mut lines = Vec::new();
+        for download in downloads {
+            let Ok((picture, image, page, caption)) = download.await else { continue };
+            let Some(picture) = picture else {
+                lines.push(format!("Could not be shown (not downloadable as a JPEG, PNG or WebP image): {image}"));
+                continue;
+            };
+            let data = base64::engine::general_purpose::STANDARD.encode(&picture.bytes);
+            lines.push(format!("Image {} shown, from {page}", shown.len() + 1));
+            if picture.bytes.len() <= MAX_IMAGE_BYTES_FOR_AGENT {
+                for_agent.push(json!({ "type": "text", "text": format!("Image {}:", shown.len() + 1) }));
+                for_agent.push(json!({ "type": "image", "source": { "type": "base64", "media_type": picture.media_type, "data": data } }));
+            }
+            shown.push(json!({ "type": picture.media_type, "data": data, "page": page, "caption": caption }));
+        }
+        let skipped = asked.saturating_sub(lines.len());
+        if skipped > 0 {
+            lines.push(format!("{skipped} were left out: images can be shown from public https sites only, not LinkedIn, Facebook, Instagram, X, TikTok or Pinterest, and at most {MAX_SHOWN_IMAGES}."));
+        }
+        let count = shown.len();
+        if count > 0 {
+            self.send(json!({ "images": shown })).await?;
+        }
+        self.send(json!({ "activity": match count {
+            0 => "Found no images that could be shown".to_string(),
+            1 => "Showed 1 image".to_string(),
+            _ => format!("Showed {count} images"),
+        } })).await?;
+        lines.insert(0, format!("{count} of the images are shown to the user as thumbnails, numbered in this order; clicking one opens it to crop and save on the open contact."));
+        let mut content = vec![json!({ "type": "text", "text": lines.join("\n") })];
+        content.extend(for_agent);
+        Ok(Value::Array(content))
     }
 
     async fn open(&self, request: reqwest::RequestBuilder, provider: Provider) -> Result<reqwest::Response, Stop> {
@@ -532,7 +623,12 @@ impl Agent<'_> {
     /// reply must carry them back unchanged.
     async fn claude(&mut self, api_key: &str, model: &str, system: Option<&str>, messages: &[ChatMessage]) -> Result<bool, Stop> {
         let http = &self.state.llm.http;
-        let tools = crate::contact_queries::tool_definitions();
+        let mut tools = crate::contact_queries::tool_definitions();
+        tools.push(show_images_tool());
+        tools.push(json!({ "type": crate::company_logos::web_search_tool(model), "name": "web_search", "max_uses": MAX_WEB_SEARCHES }));
+        if let Some(fetch) = crate::company_logos::web_fetch_tool(model) {
+            tools.push(json!({ "type": fetch, "name": "web_fetch", "max_uses": MAX_WEB_FETCHES }));
+        }
         let mut conversation = match claude_messages(messages) { Value::Array(messages) => messages, _ => Vec::new() };
         for _ in 0..MAX_AGENT_ROUNDS {
             let mut body = json!({ "model": model, "max_tokens": MAX_TOKENS, "messages": conversation, "stream": true, "tools": tools });
@@ -554,6 +650,9 @@ impl Agent<'_> {
                     let Ok(event) = serde_json::from_str::<Value>(&data) else { continue };
                     let text = round.read(&event).map_err(Stop::Failed)?;
                     self.write(&text, &mut round_started).await?;
+                    for activity in std::mem::take(&mut round.activities) {
+                        self.send(json!({ "activity": activity })).await?;
+                    }
                 }
             }
             match round.stop_reason.as_str() {
@@ -567,6 +666,8 @@ impl Agent<'_> {
                     conversation.push(json!({ "role": "assistant", "content": blocks }));
                     conversation.push(json!({ "role": "user", "content": results }));
                 }
+                // A long web search pauses the reply: sending it back lets Claude carry on.
+                "pause_turn" => conversation.push(json!({ "role": "assistant", "content": round.content() })),
                 "refusal" => return Err(Stop::Failed("Claude declined to answer this.".into())),
                 "max_tokens" => return Ok(true),
                 _ => return Ok(false),
@@ -604,6 +705,7 @@ impl Agent<'_> {
                     for (id, name, arguments) in round.calls.values() {
                         let input = serde_json::from_str(arguments).unwrap_or_else(|_| json!({}));
                         let answer = self.run_tool(name, &input).await?;
+                        let answer = answer.as_str().map_or_else(|| answer.to_string(), str::to_string);
                         conversation.push(json!({ "role": "tool", "tool_call_id": id, "content": answer }));
                     }
                 }
@@ -623,6 +725,8 @@ struct ClaudeRound {
     /// A tool call's input, which streams as pieces of JSON, by its block's index.
     inputs: BTreeMap<usize, String>,
     stop_reason: String,
+    /// What Claude did on the web, for the user to see, such as "Searched the web for “Ada Lovelace”".
+    activities: Vec<String>,
 }
 
 impl ClaudeRound {
@@ -647,6 +751,14 @@ impl ClaudeRound {
                     }
                     Some("thinking_delta") => append(block, "thinking", delta["thinking"].as_str().unwrap_or_default()),
                     Some("signature_delta") => block["signature"] = delta["signature"].clone(),
+                    Some("citations_delta") => {
+                        if !block["citations"].is_array() {
+                            block["citations"] = json!([]);
+                        }
+                        if let Some(citations) = block["citations"].as_array_mut() {
+                            citations.push(delta["citation"].clone());
+                        }
+                    }
                     Some("input_json_delta") => self.inputs.entry(index).or_default().push_str(delta["partial_json"].as_str().unwrap_or_default()),
                     _ => {}
                 }
@@ -654,6 +766,18 @@ impl ClaudeRound {
             Some("content_block_stop") => {
                 if let (Some(block), Some(input)) = (self.blocks.get_mut(index), self.inputs.remove(&index)) {
                     block["input"] = serde_json::from_str(&input).unwrap_or_else(|_| json!({}));
+                }
+                if let Some(block) = self.blocks.get(index).filter(|block| block["type"] == "server_tool_use") {
+                    let input = &block["input"];
+                    match block["name"].as_str() {
+                        Some("web_search") => self.activities.push(format!("Searched the web for “{}”", input["query"].as_str().unwrap_or_default())),
+                        Some("web_fetch") => {
+                            let address = input["url"].as_str().unwrap_or_default();
+                            let site = url::Url::parse(address).ok().and_then(|url| url.host_str().map(str::to_string)).unwrap_or_else(|| address.to_string());
+                            self.activities.push(format!("Opened a page on {site}"));
+                        }
+                        _ => {}
+                    }
                 }
             }
             Some("message_delta") => {
@@ -839,6 +963,30 @@ mod tests {
         assert_eq!(content[0], json!({ "type": "thinking", "thinking": "", "signature": "sig" }));
         assert_eq!(content[2]["input"], json!({ "group_by": "company" }));
         assert!(ClaudeRound::default().read(&json!({ "type": "error", "error": { "message": "Overloaded" } })).is_err());
+    }
+
+    #[test]
+    fn reports_web_searches_and_keeps_citations() {
+        let events = [
+            json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "server_tool_use", "id": "s1", "name": "web_search", "input": {} } }),
+            json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "input_json_delta", "partial_json": "{\"query\": \"Ada Lovelace\"}" } }),
+            json!({ "type": "content_block_stop", "index": 0 }),
+            json!({ "type": "content_block_start", "index": 1, "content_block": { "type": "web_search_tool_result", "tool_use_id": "s1", "content": [] } }),
+            json!({ "type": "content_block_stop", "index": 1 }),
+            json!({ "type": "content_block_start", "index": 2, "content_block": { "type": "text", "text": "" } }),
+            json!({ "type": "content_block_delta", "index": 2, "delta": { "type": "citations_delta", "citation": { "type": "web_search_result_location", "url": "https://example.org/" } } }),
+            json!({ "type": "content_block_delta", "index": 2, "delta": { "type": "text_delta", "text": "Found her." } }),
+            json!({ "type": "content_block_stop", "index": 2 }),
+            json!({ "type": "message_delta", "delta": { "stop_reason": "pause_turn" } }),
+        ];
+        let mut round = ClaudeRound::default();
+        for event in &events {
+            round.read(event).unwrap();
+        }
+        assert_eq!(round.activities, vec!["Searched the web for “Ada Lovelace”"]);
+        let content = round.content();
+        assert_eq!(content.len(), 3);
+        assert_eq!(content[2]["citations"][0]["url"], "https://example.org/");
     }
 
     #[test]

@@ -527,12 +527,12 @@ fn is_claude_5(model: &str) -> bool {
 }
 
 /// The web search tool version the model takes: the newer one from the Claude 4.6 models on.
-fn web_search_tool(model: &str) -> &'static str {
+pub(crate) fn web_search_tool(model: &str) -> &'static str {
     if is_newer_claude(model) { "web_search_20260318" } else { "web_search_20250305" }
 }
 
 /// The web fetch tool for the model, from the Claude 4.6 models on; older models search without opening pages.
-fn web_fetch_tool(model: &str) -> Option<&'static str> {
+pub(crate) fn web_fetch_tool(model: &str) -> Option<&'static str> {
     is_newer_claude(model).then_some("web_fetch_20260318")
 }
 

@@ -83,7 +83,7 @@ function errorMessage(error: unknown, fallback: string) {
 export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, pasteImageRequest, onClose, onSaved, onCreated, onFavoriteSaved, onCardScanChange, onPhotoSaved, onDuplicate, onDelete, onUnauthenticated }: {
   contact?: Contact;
   /** Raised to paste the clipboard's image onto the contact, as Paste Image does: from an image search in Ask Claude. */
-  pasteImageRequest?: { contactId: string; count: number };
+  pasteImageRequest?: { contactId: string; count: number; found?: { image: Blob; page: string } };
   /** With a new contact: the scanned card to fill it in from. */
   cardImport?: CardImport;
   avatarColor?: AvatarColor;
@@ -206,7 +206,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
   useEffect(() => {
     if (!pasteImageRequest || pasteImageRequest.count === handledPaste.current) return;
     handledPaste.current = pasteImageRequest.count;
-    if (contact?.id === pasteImageRequest.contactId) void pasteImage();
+    if (contact?.id === pasteImageRequest.contactId) void pasteImage(pasteImageRequest.found);
     // Runs for each new request only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pasteImageRequest]);
@@ -297,14 +297,17 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
   }
 
   /** Paste Image: the image on the clipboard, such as one copied from a web page with Copy Image, opened to crop. */
-  async function pasteImage() {
+  /** Opens the image on the clipboard, or one the AI agent found on the web, to crop and save. */
+  async function pasteImage(found?: { image: Blob; page: string }) {
     if (!contact) return;
     const id = contact.id;
     setNotice(undefined);
     setPhotoSearch(undefined);
-    setPhotoOpening({ key: photoKey, message: "Pasting the image…" });
+    setPhotoOpening({ key: photoKey, message: found ? "Opening the image…" : "Pasting the image…" });
     try {
-      const photo = await withSuggestedCrop({ image: await clipboardImage(), source: "file", page: "", foundFor: "a pasted image" });
+      const photo = await withSuggestedCrop(found
+        ? { image: found.image, source: "web", kind: "person", page: found.page, foundFor: "an image the AI agent found" }
+        : { image: await clipboardImage(), source: "file", page: "", foundFor: "a pasted image" });
       startPhotoSearch({ ...photo, crop: photo.crop ?? wholeImageCrop() });
     } catch (error) {
       setNotice({ id, message: errorMessage(error, "Could not use the image on the clipboard. Copy the image again and try again.") });

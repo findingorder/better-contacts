@@ -170,7 +170,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
   const [askOpen, setAskOpen] = useState(false);
   const [askStarted, setAskStarted] = useState(false);
   // Paste Image from an image search in the Ask panel, passed to the contact details panel to crop and save.
-  const [pasteImageRequest, setPasteImageRequest] = useState<{ contactId: string; count: number }>();
+  const [pasteImageRequest, setPasteImageRequest] = useState<{ contactId: string; count: number; found?: { image: Blob; page: string } }>();
   const [agent, setAgent] = useState<{ name: string; configured: boolean }>({ name: "AI Agent", configured: false });
   const lastContactView = useRef<View>("list");
   const logoRef = useRef<SVGSVGElement>(null);
@@ -641,7 +641,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
     {askStarted && <AskPanel agentName={agent.name} configured={agent.configured} hidden={!askOpen}
       contact={isSettings || creatingContact ? undefined : selectedContact ?? undefined}
       onClose={() => setAskOpen(false)} onOpenSettings={openAiSettings}
-      onPasteImage={() => { if (selectedContact) setPasteImageRequest((current) => ({ contactId: selectedContact.id, count: (current?.count ?? 0) + 1 })); }} />}
+      onPasteImage={(found) => { if (selectedContact) setPasteImageRequest((current) => ({ contactId: selectedContact.id, count: (current?.count ?? 0) + 1, found })); }} />}
     </div>,
   };
 

@@ -95,7 +95,15 @@ asks in a question, runs each tool call, and sends back only the results, up to 
 shows in the reply as a line such as "Searched contacts where givenName equals “mark”: 7 found". The contact details
 that a lookup returns go to the AI provider chosen in Settings, like the rest of the chat.
 
-Asked for an image for a contact, the AI agent offers an image search in place of Find Image: it writes a fenced
+Asked for an image of a person or company, Claude finds it itself: it searches the web with Claude's web search and
+web fetch tools (up to 5 searches and 8 pages a question, billed to the user's Claude account), then calls the app's
+`show_images` tool with the addresses of the best images. The server downloads them, from public https sites only and
+never LinkedIn, Facebook, Instagram, X, TikTok or Pinterest (the checks in `src-tauri/src/web_photos.rs`), and the
+panel shows them as numbered thumbnails in the reply, each with the site it came from. Clicking one opens it in the
+same cropping panel as Paste Image, to crop and save to the open contact. The images also go back to Claude, so it can
+say which look like the right person. Each search and page opened shows in the reply as a line.
+
+ChatGPT cannot search the web here, so it (or Claude, when searching finds nothing) offers an image search instead: it writes a fenced
 `image-search` block (`{"query": "…", "kind": "person" | "logo"}`), which the panel shows as a card with **Bing
 Images** and **Google Images** buttons that open the search in the browser, and **Paste Image to …**, enabled once an
 image is on the clipboard. The user right-clicks the image they want, chooses Copy Image, and pastes it: it opens in the

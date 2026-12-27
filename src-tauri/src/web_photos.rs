@@ -175,18 +175,39 @@ fn refused(host: &str) -> bool {
     REFUSED_SITES.iter().any(|site| host == *site || host.ends_with(&format!(".{site}")))
 }
 
+/// An image's address, if it may be downloaded: https, on a public site, and not one of the refused sites.
+pub(crate) fn allowed_image(address: &str) -> Option<url::Url> {
+    let image = url::Url::parse(address.trim()).ok()?;
+    let host = image.host_str()?.to_ascii_lowercase();
+    if image.scheme() != "https" || !is_public_name(&host) || refused(&host) || !image.username().is_empty() {
+        return None;
+    }
+    Some(image)
+}
+
+/// The page an image was found on, to show with it: https and not a refused site, else the image's own address.
+pub(crate) fn image_page(page: Option<&str>, image: &url::Url) -> String {
+    page.and_then(|page| url::Url::parse(page.trim()).ok())
+        .filter(|page| page.scheme() == "https" && page.host_str().is_some_and(|host| !refused(&host.to_ascii_lowercase())))
+        .map_or_else(|| image.to_string(), |page| page.to_string())
+}
+
+/// Downloads an image found on the web: none that is not a JPEG, PNG or WebP, too large, or a tiny PNG icon.
+pub(crate) async fn download_image(image: &url::Url) -> Option<Picture> {
+    let (bytes, _) = fetch(image, Limit::Refuse(MAX_ICON_BYTES)).await.ok()??;
+    let (media_type, _) = image_type(&bytes)?;
+    if png_side(&bytes).is_some_and(|side| side < 64) {
+        return None;
+    }
+    Some(Picture { bytes, media_type })
+}
+
 /// The candidate images in the model's answer: https addresses on public sites, none from a refused site.
 fn candidates_in_answer(answer: &str) -> Vec<Candidate> {
     let Some(parsed) = json_in(answer) else { return Vec::new() };
     parsed["candidates"].as_array().into_iter().flatten().filter_map(|candidate| {
-        let image = url::Url::parse(candidate["image"].as_str()?.trim()).ok()?;
-        let host = image.host_str()?.to_ascii_lowercase();
-        if image.scheme() != "https" || !is_public_name(&host) || refused(&host) || !image.username().is_empty() {
-            return None;
-        }
-        let page = candidate["page"].as_str().and_then(|page| url::Url::parse(page.trim()).ok())
-            .filter(|page| page.scheme() == "https" && page.host_str().is_some_and(|host| !refused(&host.to_ascii_lowercase())))
-            .map_or_else(|| image.to_string(), |page| page.to_string());
+        let image = allowed_image(candidate["image"].as_str()?)?;
+        let page = image_page(candidate["page"].as_str(), &image);
         Some(Candidate { image, page })
     }).take(MAX_CANDIDATES).collect()
 }
