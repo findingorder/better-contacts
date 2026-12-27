@@ -1207,8 +1207,8 @@ function ContactView({ ref, view, contacts, loading, error, indexedCards, avatar
                   <span className="contact-card-name">{name}</span>
                   {contact.favorite && <Star className="contact-favorite-icon" size={13} aria-hidden="true" />}
                 </span>
-                <span className="contact-card-title">{contact.jobTitle ?? "No title"}</span>
-                <span className="contact-card-company">{contact.companyName ?? "No company"}</span>
+                {contact.jobTitle?.trim() && <span className="contact-card-title">{contact.jobTitle}</span>}
+                {contact.companyName?.trim() && <span className="contact-card-company">{contact.companyName}</span>}
                 <span className="contact-card-details"><span>{contactEmail(contact)}</span><span>{contactPhone(contact)}</span></span>
                 {contactAddressLines(contact).length > 0 && <span className="contact-card-address">
                   {contactAddressLines(contact).map((line, index) => <span key={index}>{line}</span>)}
