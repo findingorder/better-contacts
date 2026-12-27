@@ -67,6 +67,11 @@ button { cursor: pointer; }
 .contacts-search-label svg { flex: 0 0 auto; }
 .contacts-search input { width: 100%; min-width: 0; padding: 0; border: 0; outline: 0; color: var(--fo-text-strong); background: transparent; font: inherit; }
 .contacts-search input::placeholder { color: var(--fo-muted); opacity: 1; }
+/* The browser's own clear button shows only on hover or focus; the search box has its own, always shown. */
+.contacts-search input::-webkit-search-cancel-button { display: none; -webkit-appearance: none; appearance: none; }
+.contacts-search-clear { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; align-self: center; width: 22px; height: 22px; margin-right: 6px; padding: 0; border: 0; border-radius: 4px; color: var(--fo-text); background: transparent; }
+.contacts-search-clear:not(:disabled):hover { background: var(--fo-hover); color: var(--fo-text-strong); }
+.contacts-search-clear:disabled { opacity: .4; cursor: default; }
 .contacts-search-resizer { position: absolute; z-index: 2; top: -1px; right: -4px; bottom: -1px; width: 8px; cursor: ew-resize; touch-action: none; }
 .contacts-search-resizer:hover, .contacts-search-resizer:focus-visible { outline: 0; background: var(--fo-accent); }
 .fo-workbench .contacts-new-button { display: inline-flex; height: 32px; flex: 0 0 auto; align-items: center; gap: 8px; padding: 0 10px; border: 0; border-radius: 6px; color: var(--fo-tab-hover-foreground); background: var(--fo-tab-hover-background); font-size: calc(13px * var(--contacts-font-scale)); }

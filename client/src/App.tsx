@@ -794,6 +794,11 @@ function ContactsSearch({ value, onChange }: { value: string; onChange: (value: 
           }
         }} />
     </label>
+    {/* Always shown, so how to clear the search is plain to see; dimmed while there is nothing to clear. */}
+    <button type="button" className="contacts-search-clear" aria-label="Clear search" title="Clear search" disabled={!value}
+      onClick={() => { onChange(""); inputRef.current?.focus(); }}>
+      <X size={14} aria-hidden="true" />
+    </button>
     <span className="contacts-search-resizer" role="separator" aria-label="Resize contact search" aria-orientation="vertical" aria-valuemin={minimumWidth} aria-valuemax={maximumWidth} aria-valuenow={width} tabIndex={0}
       onPointerDown={(event) => { drag.current = { pointerId: event.pointerId, startX: event.clientX, startWidth: width }; event.currentTarget.setPointerCapture(event.pointerId); }}
       onPointerMove={(event) => { if (drag.current?.pointerId === event.pointerId) setWidth(Math.max(minimumWidth, Math.min(maximumWidth, drag.current.startWidth + (event.clientX - drag.current.startX)))); }}
