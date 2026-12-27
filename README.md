@@ -4,7 +4,7 @@
 > **This is the initial alpha release of Better Contacts.** You are likely to encounter bugs. Obvious and widely requested refinements are likely to be added in later releases.
 
 > [!IMPORTANT]
-> **Better Contacts is a BYOAI ("Bring Your Own AI") app.** It does not include any AI service. To use the AI features, you supply your own API key, and the provider bills you for what you use. Only Anthropic Claude and OpenAI ChatGPT are supported. A Claude or ChatGPT subscription does not include an API key. Everything else in the app works without AI.
+> **Better Contacts is a BYOAI ("Bring Your Own AI") app.** It does not include any AI service. To use the AI features, you supply your own API key, and the provider bills you for what you use. Only Anthropic Claude and OpenAI ChatGPT are supported. A Claude or ChatGPT subscription doesn't come with an API key: you create one in a separate developer account (the Claude Console or the OpenAI platform). Some plans (Claude Max, Ultra and Team; ChatGPT Pro and Business) include monthly API credits once you link that account to your subscription; Claude Pro and ChatGPT Plus do not. Everything else in the app works without AI.
 
 A desktop app for Linux, Windows, and macOS for browsing and editing the contacts in a Microsoft 365, Outlook.com, or Exchange Online account.
 
@@ -76,7 +76,7 @@ To use a different app registration, or to restrict sign-in to one tenant, set t
 
 ## AI agent
 
-Features that need a large language model use the user's own Claude (Anthropic) or ChatGPT (OpenAI) account. In **Settings → AI agent** the user picks a provider, pastes an API key, and chooses a model. Both providers require an API key for third-party apps: a Claude Pro/Max or ChatGPT Plus/Pro subscription does not include API access. Keys come from console.anthropic.com (Settings → API keys) or platform.openai.com (API keys).
+Features that need a large language model use the user's own Claude (Anthropic) or ChatGPT (OpenAI) account. In **Settings → AI agent** the user picks a provider, pastes an API key, and chooses a model. Both providers require an API key for third-party apps, made in a developer account separate from any Claude or ChatGPT subscription. Claude Max, Ultra and Team, and ChatGPT Pro and Business, include monthly API credits for a developer account linked to the subscription; Claude Pro and ChatGPT Plus include none (as of December 2026). Keys come from console.anthropic.com (Settings → API keys) or platform.openai.com (API keys).
 
 Keys are saved in `language-model.json` in the app's data folder, readable by the owner only. They are never stored in the Microsoft account and never returned to the client. The Rust server (`src-tauri/src/llm.rs`) calls the providers directly:
 

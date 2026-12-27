@@ -8,12 +8,12 @@ const providers: { id: LanguageModelProvider; name: string; company: string; key
   {
     id: "anthropic", name: "Claude", company: "Anthropic", keyPrefix: "sk-ant-",
     keyPage: "console.anthropic.com → Settings → API keys",
-    signUp: "A Claude Console account is separate from a claude.ai Pro or Max subscription, and API use is billed separately.",
+    signUp: "A Claude Console account is separate from a claude.ai subscription, and API use is billed there. Claude Max, Ultra and Team plans include monthly API credits once you link a Console account under Settings → Billing on claude.ai; Claude Pro does not.",
   },
   {
     id: "openai", name: "ChatGPT", company: "OpenAI", keyPrefix: "sk-",
     keyPage: "platform.openai.com → API keys",
-    signUp: "An OpenAI platform account is separate from a ChatGPT Plus or Pro subscription, and API use is billed separately.",
+    signUp: "An OpenAI platform account is separate from a ChatGPT subscription, and API use is billed there. ChatGPT Pro and Business plans include monthly API credits once you link an API organization under Settings → Billing in ChatGPT; ChatGPT Plus does not.",
   },
 ];
 
