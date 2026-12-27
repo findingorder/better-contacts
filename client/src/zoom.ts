@@ -9,7 +9,8 @@ function stepFor(event: KeyboardEvent): "in" | "out" | "reset" | undefined {
   if (!modifier || event.altKey) return undefined;
   if (event.key === "+" || event.key === "=" || event.code === "NumpadAdd") return "in";
   if (event.key === "-" || event.key === "_" || event.code === "NumpadSubtract") return "out";
-  if (!event.shiftKey && (event.key === "0" || event.code === "Numpad0")) return "reset";
+  // The key marked 0, wherever the layout puts the digit (French keyboards need Shift for it).
+  if (event.key === "0" || event.code === "Digit0" || event.code === "Numpad0") return "reset";
   return undefined;
 }
 
