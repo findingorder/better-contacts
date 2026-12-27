@@ -918,8 +918,13 @@ function linkedInSearch(contact: ContactChanges) {
   return `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(keywords)}`;
 }
 
-/** Web addresses in text: http(s)://… or www.…, up to a space or a character that cannot be part of one. */
-const webAddressPattern = /\b(?:https?:\/\/|www\.)[^\s<>"]+/gi;
+/** Domain endings a bare web address in text may have ("researchgate.net", "lau.edu.lb"): common ones only, so that
+ * file names such as report.pdf or node.js are not taken for web addresses. */
+const webDomainEndings = "com|net|org|edu|gov|mil|int|info|biz|name|pro|io|co|ai|app|dev|me|tv|us|uk|ca|au|nz|ie|de|fr|es|it|nl|be|ch|at|se|no|dk|fi|is|pt|pl|cz|sk|hu|ro|bg|gr|ru|ua|tr|il|lb|ae|sa|qa|kw|eg|ma|ng|ke|za|in|pk|cn|jp|kr|tw|hk|sg|my|th|vn|ph|id|br|mx|ar|cl|pe|eu|asia|xyz|online|site|tech|store|shop|blog|news|cloud|email|live|page|art|law|health|bank|global|world|agency|studio|media|digital|network|solutions|company|group|ventures|capital|partners|consulting|finance|foundation|institute|academy|university|events|travel|aero|museum|coop|jobs";
+
+/** Web addresses in text: http(s)://… or www.…, up to a space or a character that cannot be part of one; or a bare
+ * domain name with one of those endings, with any path after it. Not the domain of an email address. */
+const webAddressPattern = new RegExp(String.raw`(?<![@\w./-])(?:(?:https?:\/\/|www\.)[^\s<>"]+|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:${webDomainEndings})(?![a-z0-9-])(?:\/[^\s<>"]*)?)`, "gi");
 
 /**
  * Text with each web address in it made a link that opens in the user's browser. Punctuation that ends a sentence

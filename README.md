@@ -136,7 +136,7 @@ the person's face first, and offers the company's logo only when asked or when n
 ## Contact details
 
 Clicking a contact opens its details in the drawer at the right, to read: only the fields filled in, grouped as in
-Outlook, with the website and any web addresses in the notes as links that open in the browser. The pencil beside the close button opens the form to edit them; **Save Changes**
+Outlook, with the website and any web addresses in the notes (with or without `https://`, such as `researchgate.net`) as links that open in the browser. The pencil beside the close button opens the form to edit them; **Save Changes**
 or **Cancel** goes back to reading. A new contact opens in the form, and so does a contact with changes not yet saved.
 
 When a contact is saved with a new or changed website, the client asks `POST /api/contacts/{id}/website-icon`
