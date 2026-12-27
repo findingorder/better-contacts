@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ClipboardPaste, Copy, Crop, ImageUp, Plus, Star, Trash2, UserRoundSearch, X } from "lucide-react";
-import { addCardScan, canLookUpPhoto, clipboardHasImage, clipboardImage, createContact, deleteContactPhoto, fetchContactImage, fetchContactOriginal, fetchPhotoOrigin, type FoundPhoto, type PhotoOrigin, type PhotoSource, fetchContact, readBusinessCard, updateContact, updateContactFavorite, type Contact, type CardScan, type ContactAddress, type ContactChanges, type ContactDetails, type ContactEmailAddress } from "./api";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ClipboardPaste, Copy, Crop, ExternalLink, ImageUp, Pencil, Plus, Star, Trash2, UserRoundSearch, X } from "lucide-react";
+import { addCardScan, canLookUpPhoto, clipboardHasImage, clipboardImage, createContact, deleteContactPhoto, fetchContactImage, fetchContactOriginal, fetchPhotoOrigin, type FoundPhoto, type PhotoOrigin, type PhotoSource, fetchContact, openWebAddress, readBusinessCard, updateContact, updateContactFavorite, type Contact, type CardScan, type ContactAddress, type ContactChanges, type ContactDetails, type ContactEmailAddress } from "./api";
 import type { AvatarColor } from "./avatarPalette";
 import { CardScans, ScanViewer } from "./CardScans";
 import { ContactAvatar } from "./ContactAvatar";
@@ -103,6 +103,8 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
   onUnauthenticated: () => void;
 }) {
   const [drafts, setDrafts] = useState(() => new Map<string, ContactChanges>());
+  // The contact being edited; the others open in view mode, with a pencil to edit them.
+  const [editingKey, setEditingKey] = useState<string>();
   const [savingId, setSavingId] = useState<string>();
   const saving = useRef(false);
   const savingFavorite = useRef(false);
@@ -181,6 +183,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
         ...draft,
       });
       changeDraft(draftKey, emptyChanges);
+      setEditingKey((current) => current === draftKey ? undefined : current);
       onSaved(updated);
       return updated;
     } finally {
@@ -230,6 +233,9 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
   const favorite = pendingFavorite?.id === contact.id ? pendingFavorite.favorite : contact.favorite === true;
   // Each card import gets its own form and draft, so a second card never mixes with the first.
   const editorKey = isNew && cardImport ? `${newContactId}:${cardImport.id}` : contact.id;
+  // A new contact is always being edited, and so is one with unsaved changes, so they are not hidden.
+  const hasDraft = drafts.has(editorKey);
+  const editing = isNew || editingKey === editorKey || hasDraft;
 
   function startPhotoSearch(initial?: FoundPhoto, skip?: Partial<PhotoOrigin>) {
     setNotice(undefined);
@@ -385,7 +391,12 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
         </button>}
         <h2 id="contact-drawer-title" tabIndex={-1} ref={headingRef}>{drawerTitle}</h2>
       </div>
-      <button type="button" className="contact-drawer-close" aria-label="Close contact details" onClick={closeDrawer}><X size={19} /></button>
+      <div className="contact-drawer-header-actions">
+        {!isNew && <button type="button" className="contact-drawer-edit" aria-label="Edit contact" aria-pressed={editing}
+          disabled={editing && hasDraft} title={!editing ? "Edit" : hasDraft ? "Save or cancel your changes first" : "Stop editing"}
+          onClick={() => setEditingKey(editing ? undefined : editorKey)}><Pencil size={17} /></button>}
+        <button type="button" className="contact-drawer-close" aria-label="Close contact details" onClick={closeDrawer}><X size={19} /></button>
+      </div>
     </div>
     {notice?.id === contact.id && <div className="contact-editor-save-status" role="alert">{notice.message}</div>}
     {photoOpening?.key === photoKey && <div className="photo-picker" role="status">
@@ -403,7 +414,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
       event.target.value = "";
       if (file) void applyPhotoFile(file);
     }} />
-    <ContactEditor key={editorKey} contact={contact} cardImport={isNew ? cardImport : undefined} changes={drafts.get(editorKey) ?? emptyChanges}
+    <ContactEditor key={editorKey} contact={contact} editing={editing} onStopEditing={() => setEditingKey(undefined)} cardImport={isNew ? cardImport : undefined} changes={drafts.get(editorKey) ?? emptyChanges}
       saving={savingId === contact.id} canSave={savingId == null} onChange={(draft) => changeDraft(editorKey, draft)}
       photoSources={photoSources} onSave={(details, draft, scans, photo) => save(editorKey, details, draft, scans, photo)} onDuplicate={() => onDuplicate(contact)}
       favorite={isNew ? undefined : { on: favorite, pending: pendingFavorite != null, toggle: () => void toggleFavorite(contact.id, !favorite) }}
@@ -412,8 +423,11 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
   </aside>;
 }
 
-function ContactEditor({ contact, cardImport, changes, saving, canSave, favorite, photoSources, onChange, onSave, onDuplicate, onDelete, onCardScansChange, onUnauthenticated }: {
+function ContactEditor({ contact, editing, onStopEditing, cardImport, changes, saving, canSave, favorite, photoSources, onChange, onSave, onDuplicate, onDelete, onCardScansChange, onUnauthenticated }: {
   contact: Contact;
+  /** Whether the form is shown, or the contact's details to read. */
+  editing: boolean;
+  onStopEditing: () => void;
   cardImport?: CardImport;
   changes: ContactChanges;
   saving: boolean;
@@ -500,6 +514,27 @@ function ContactEditor({ contact, cardImport, changes, saving, canSave, favorite
     }
   }
 
+  const manage = !isNew && <div className="contact-editor-group contact-editor-manage">
+    {/* A duplicate copies the saved contact, so unsaved changes would be left out of it. */}
+    <button type="button" disabled={dirty} title={dirty ? "Save or undo your changes first" : undefined} onClick={onDuplicate}>
+      <Copy size={14} aria-hidden="true" /> Duplicate
+    </button>
+    <button type="button" className="danger" onClick={onDelete}><Trash2 size={14} aria-hidden="true" /> Delete…</button>
+  </div>;
+  const favoriteButton = favorite && <button type="button" className="contact-drawer-favorite" aria-label="Favorite contact" aria-pressed={favorite.on}
+    title={favorite.on ? "Remove from favorites" : "Add to favorites"} aria-disabled={favorite.pending}
+    onClick={() => { if (!favorite.pending) favorite.toggle(); }}><Star size={17} aria-hidden="true" /></button>;
+
+  if (!editing) return <div className="contact-editor contact-view">
+    <div className="contact-editor-body">
+      <CardScans contactId={contact.id} contactName={details.displayName?.trim() || "this contact"} hasScans={Boolean(contact.cardScanId)} onScansChange={onCardScansChange}
+        onUnauthenticated={onUnauthenticated} />
+      <ContactView details={details} favoriteButton={favoriteButton} />
+      {manage}
+    </div>
+    <span className="contact-editor-save-status" role="status">{saved ? "Saved" : ""}</span>
+  </div>;
+
   return <form className="contact-editor" onSubmit={submit}>
     <fieldset className="contact-editor-body" disabled={saving || card.busy} tabIndex={-1} ref={fieldsRef}>
       <legend className="contact-editor-legend">Contact details</legend>
@@ -512,9 +547,7 @@ function ContactEditor({ contact, cardImport, changes, saving, canSave, favorite
       <section className="contact-editor-group">
         <div className="contact-editor-heading">
           <h3>Name</h3>
-          {favorite && <button type="button" className="contact-drawer-favorite" aria-label="Favorite contact" aria-pressed={favorite.on}
-            title={favorite.on ? "Remove from favorites" : "Add to favorites"} aria-disabled={favorite.pending}
-            onClick={() => { if (!favorite.pending) favorite.toggle(); }}><Star size={17} aria-hidden="true" /></button>}
+          {favoriteButton}
         </div>
         <div className="contact-editor-fields">{nameFields.map(([key, label]) => textField(key, label))}</div>
       </section>
@@ -576,29 +609,91 @@ function ContactEditor({ contact, cardImport, changes, saving, canSave, favorite
           {textField("yomiGivenName", "Phonetic first name")}{textField("yomiSurname", "Phonetic last name")}{textField("yomiCompanyName", "Phonetic company name")}
         </div>
       </details>
-      {!isNew && <div className="contact-editor-group contact-editor-manage">
-        {/* A duplicate copies the saved contact, so unsaved changes would be left out of it. */}
-        <button type="button" disabled={dirty} title={dirty ? "Save or undo your changes first" : undefined} onClick={onDuplicate}>
-          <Copy size={14} aria-hidden="true" /> Duplicate
-        </button>
-        <button type="button" className="danger" onClick={onDelete}><Trash2 size={14} aria-hidden="true" /> Delete…</button>
-      </div>}
+      {manage}
     </fieldset>
     <span className="contact-editor-save-status" role="status">{saved ? "Saved" : ""}</span>
-    {dirty && <div className="contact-editor-actions">
+    {(dirty || !isNew) && <div className="contact-editor-actions">
       <div className="contact-editor-actions-clip">
         <footer className="contact-editor-footer">
           {saveError && <p role="alert" className="contact-editor-error">{saveError}</p>}
           <button type="button" disabled={saving} onClick={() => {
             onChange(emptyChanges);
             setSaveError(undefined);
-            fieldsRef.current?.focus({ preventScroll: true });
-          }}>Undo Changes</button>
-          <button type="submit" disabled={!canSave}>{saving ? "Saving…" : isNew ? "Create contact" : "Save changes"}</button>
+            if (isNew) fieldsRef.current?.focus({ preventScroll: true });
+            else onStopEditing();
+          }}>{isNew ? "Undo Changes" : "Cancel"}</button>
+          <button type="submit" disabled={!canSave || !dirty}>{saving ? "Saving…" : isNew ? "Create Contact" : "Save Changes"}</button>
         </footer>
       </div>
     </div>}
   </form>;
+}
+
+/** A contact's details to read: only the fields filled in, grouped as in the form. */
+function ContactView({ details, favoriteButton }: { details: ContactDetails; favoriteButton: ReactNode }) {
+  type Row = [label: string, value: ReactNode];
+  const text = (value?: string | null) => value?.trim() || undefined;
+  const filled = (rows: Array<[string, ReactNode | undefined]>) => rows.filter((row): row is Row => row[1] !== undefined && row[1] !== "");
+  const lines = (values?: string[] | null) => values?.map((value) => value.trim()).filter(Boolean) ?? [];
+
+  const emailText = (email?: ContactEmailAddress | null) => {
+    const address = email?.address?.trim();
+    if (!address) return undefined;
+    const name = email?.name?.trim();
+    return name && name !== address ? `${name} <${address}>` : address;
+  };
+  const listed = details.emailAddresses ?? [];
+  const emails: Row[] = [
+    ...listed.map((email, index): [string, string | undefined] => [listed.length > 1 ? `Email ${index + 1}` : "Email", emailText(email)]),
+    ...emailSlots.filter(([key]) => !listed.some((email) => email.address === details[key]?.address))
+      .map(([key, label]): [string, string | undefined] => [label, emailText(details[key])]),
+  ].filter((row): row is [string, string] => row[1] !== undefined);
+  const phones = filled([
+    ["Mobile phone", text(details.mobilePhone)],
+    ...lines(details.businessPhones).map((phone): [string, string] => ["Work phone", phone]),
+    ...lines(details.homePhones).map((phone): [string, string] => ["Home phone", phone]),
+    ...lines(details.imAddresses).map((address): [string, string] => ["Instant messaging", address]),
+  ]);
+  const website = text(details.businessHomePage);
+  const work = filled(workFields.map(([key, label]) => [label, key === "businessHomePage" && website
+    ? <button type="button" className="contact-view-link" onClick={() => void openWebAddress(/^https?:\/\//i.test(website) ? website : `https://${website}`)}>
+      {website}<ExternalLink size={11} aria-hidden="true" /></button>
+    : text(details[key])]));
+  const addresses = filled(addressFields.map(([key, label]) => {
+    const address = details[key];
+    const cityLine = [[address?.city, address?.state].map(text).filter(Boolean).join(", "), text(address?.postalCode)].filter(Boolean).join(" ");
+    const parts = [text(address?.street), cityLine, text(address?.countryOrRegion)].filter(Boolean);
+    return [label, parts.length ? parts.join("\n") : undefined];
+  }));
+  const birthday = details.birthday ? new Date(`${details.birthday.slice(0, 10)}T00:00:00Z`) : undefined;
+  const personal = filled([
+    ["Birthday", birthday && !Number.isNaN(birthday.getTime()) ? birthday.toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }) : undefined],
+    ["Partner or spouse", text(details.spouseName)],
+    ["Children", lines(details.children).join(", ") || undefined],
+    ["Categories", lines(details.categories).join(", ") || undefined],
+  ]);
+  const notes = text(details.personalNotes);
+  const names = filled(nameFields.filter(([key]) => key !== "displayName").map(([key, label]) => [label, text(details[key])]));
+  const phonetic = filled([["Phonetic first name", text(details.yomiGivenName)], ["Phonetic last name", text(details.yomiSurname)], ["Phonetic company name", text(details.yomiCompanyName)]]);
+  const anything = [names, emails, phones, work, addresses, personal, phonetic].some((rows) => rows.length > 0) || Boolean(notes);
+
+  const fields = (rows: Row[]) => <dl className="contact-view-fields">{rows.map(([label, value], index) =>
+    <div key={`${label}-${index}`}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>;
+  return <>
+    <section className="contact-editor-group">
+      <div className="contact-editor-heading"><h3>Name</h3>{favoriteButton}</div>
+      {names.length > 0 ? fields(names) : <p className="contact-view-empty">{details.displayName?.trim() || "No name"}</p>}
+    </section>
+    {(emails.length > 0 || phones.length > 0) && <section className="contact-editor-group"><h3>Email and phone</h3>{fields([...emails, ...phones])}</section>}
+    {work.length > 0 && <section className="contact-editor-group"><h3>Work</h3>{fields(work)}</section>}
+    {addresses.length > 0 && <section className="contact-editor-group"><h3>Addresses</h3>{fields(addresses)}</section>}
+    {(personal.length > 0 || notes) && <section className="contact-editor-group"><h3>Personal</h3>
+      {personal.length > 0 && fields(personal)}
+      {notes && <div className="contact-view-notes"><span>Notes</span><p>{notes}</p></div>}
+    </section>}
+    {phonetic.length > 0 && <section className="contact-editor-group"><h3>Phonetic names</h3>{fields(phonetic)}</section>}
+    {!anything && <p className="contact-view-empty">No other details. Click the pencil to add some.</p>}
+  </>;
 }
 
 function EmailFields({ label, email, onChange, onRemove }: {
