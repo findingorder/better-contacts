@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ClipboardPaste, Copy, Crop, ExternalLink, Globe, ImageUp, Pencil, Plus, Star, Trash2, UserRoundSearch, X } from "lucide-react";
-import { addCardScan, canLookUpPhoto, clipboardHasImage, clipboardImage, createContact, deleteContactPhoto, fetchContactImage, fetchContactOriginal, fetchPhotoOrigin, type FoundPhoto, type PhotoOrigin, type PhotoSource, fetchContact, fetchWebsiteIcon, openWebAddress, readBusinessCard, refreshWebsiteIcon, updateContact, updateContactFavorite, type Contact, type CardScan, type ContactAddress, type ContactChanges, type ContactDetails, type ContactEmailAddress } from "./api";
+import { addCardScan, canLookUpPhoto, clipboardHasImage, clipboardImage, createContact, deleteContactPhoto, fetchContactImage, fetchContactOriginal, fetchPhotoOrigin, type FoundPhoto, type PhotoOrigin, type PhotoSource, fetchContact, fetchWebsiteIcon, openWebAddress, readBusinessCard, refreshWebsiteIcon, websiteIconImage, updateContact, updateContactFavorite, type Contact, type CardScan, type ContactAddress, type ContactChanges, type ContactDetails, type ContactEmailAddress } from "./api";
 import type { AvatarColor } from "./avatarPalette";
 import { CardScans, ScanViewer } from "./CardScans";
 import { ContactAvatar } from "./ContactAvatar";
@@ -354,7 +354,7 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
     }
   }
 
-  /** Opens the website's icon to crop and save as the contact's image. */
+  /** Opens the website's icon to crop and save as the contact's image, redrawn larger by the AI agent if it is small. */
   async function applyWebsiteIcon() {
     if (!contact || !shownWebsiteIcon) return;
     const id = contact.id;
@@ -362,12 +362,14 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
     const page = /^https?:\/\//i.test(website) ? website : website ? `https://${website}` : "";
     setNotice(undefined);
     setPhotoSearch(undefined);
-    setPhotoOpening({ key: photoKey, message: "Opening the website’s icon…" });
+    setPhotoOpening({ key: photoKey, message: "Redrawing the website’s icon…" });
     try {
-      const photo = await withSuggestedCrop({ image: shownWebsiteIcon.blob, source: "logo", kind: "logo", page, foundFor: website || "the website’s icon" });
+      const image = await websiteIconImage(id);
+      const photo = await withSuggestedCrop({ image, source: "logo", kind: "logo", page, foundFor: website || "the website’s icon" });
       startPhotoSearch({ ...photo, crop: photo.crop ?? wholeImageCrop() });
     } catch (error) {
-      setNotice({ id, message: errorMessage(error, "Could not open the website’s icon.") });
+      if (isUnauthorized(error)) onUnauthenticated();
+      else setNotice({ id, message: errorMessage(error, "Could not open the website’s icon.") });
     } finally {
       setPhotoOpening(undefined);
     }

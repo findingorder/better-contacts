@@ -3,9 +3,10 @@
 //! folder (`Apps/Better Contacts/Website icons`), beside the card scans; an open extension on the contact records the
 //! file and the website it came from.
 //!
-//! An icon smaller than 128 × 128 pixels is redrawn by the AI agent as an SVG drawing, faithful to the icon but with
-//! smooth edges in place of its jagged pixels, and rendered at 128 × 128. Without an AI agent, or if its drawing
-//! cannot be used, the icon is enlarged smoothly instead.
+//! The file is kept exactly as the website serves it. Only when the user chooses to use it as the contact's image is an
+//! icon smaller than 128 × 128 pixels redrawn by the AI agent as an SVG drawing, faithful to the icon but with smooth
+//! edges in place of its jagged pixels, and rendered at 128 × 128. Without an AI agent, or if its drawing cannot be
+//! used, the icon is enlarged smoothly instead.
 
 use axum::extract::{Path, State};
 use axum::http::{header, Method, StatusCode};
@@ -55,13 +56,6 @@ pub async fn refresh(State(state): State<AppState>, Path(id): Path<String>) -> A
         Some(site) => site_icon(site).await,
         None => None,
     };
-    let found = match found {
-        Some((bytes, content_type, extension)) => Some(match improved(&state, &bytes).await {
-            Some(png) => (png, "image/png", "png"),
-            None => (bytes, content_type, extension),
-        }),
-        None => None,
-    };
     let Some((bytes, content_type, extension)) = found else {
         if record.is_some() {
             save_record(graph, &id, None, None).await?;
@@ -91,6 +85,25 @@ pub async fn icon(State(state): State<AppState>, Path(id): Path<String>) -> ApiR
     let content_type = icon_type(&bytes).map_or("application/octet-stream", |(content_type, _)| content_type);
     // The page asks again, with a new address, after the icon changes.
     Ok(([(header::CONTENT_TYPE, content_type), (header::CACHE_CONTROL, "private, max-age=3600")], bytes).into_response())
+}
+
+/// `POST /api/contacts/{id}/website-icon/image`: the kept icon made ready to use as the contact's image. One smaller
+/// than 128 × 128 is redrawn by the AI agent and rendered at that size (or, failing that, enlarged), as a PNG; a
+/// larger one is sent as it is. A POST, since it may cost a request to the AI agent.
+pub async fn as_image(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
+    let record = icon_record(&state.graph, &id).await?;
+    let file = record.as_ref().and_then(|record| record["file"].as_str()).filter(|file| !file.is_empty())
+        .ok_or(ApiError::Failed(StatusCode::NOT_FOUND, "No icon is kept for this contact's website."))?;
+    let bytes = state.graph.get_bytes(&format!("{}/content", icon_path(file))).await
+        .map_err(|error| error.graph_as("Could not load the website's icon from OneDrive."))?;
+    let (bytes, content_type) = match improved(&state, &bytes).await {
+        Some(png) => (png, "image/png"),
+        None => {
+            let content_type = icon_type(&bytes).map_or("application/octet-stream", |(content_type, _)| content_type);
+            (bytes, content_type)
+        }
+    };
+    Ok(([(header::CONTENT_TYPE, content_type), (header::CACHE_CONTROL, "no-store")], bytes).into_response())
 }
 
 /// Deletes the icon kept for a contact, as the contact itself is deleted.

@@ -552,6 +552,17 @@ export async function fetchWebsiteIcon(contactId: string, signal?: AbortSignal):
   return response.blob();
 }
 
+/**
+ * The kept website icon made ready to use as the contact's image: one smaller than 128 × 128 is redrawn by the AI
+ * agent at that size, with smooth edges. May take a while, and costs a request to the AI agent.
+ */
+export async function websiteIconImage(contactId: string): Promise<Blob> {
+  const response = await fetch(`/api/contacts/${encodeURIComponent(contactId)}/website-icon/image`, { method: "POST" });
+  if (response.status === 401) throw new Error("UNAUTHENTICATED");
+  if (!response.ok) throw new Error(await serverMessage(response, "Could not prepare the website's icon."));
+  return response.blob();
+}
+
 /** Fetches the icon of the contact's website as saved, and keeps it in OneDrive; whether the contact now has one. */
 export async function refreshWebsiteIcon(contactId: string): Promise<boolean> {
   const response = await fetch(`/api/contacts/${encodeURIComponent(contactId)}/website-icon`, { method: "POST" });
