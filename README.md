@@ -39,10 +39,15 @@ When a sibling `../fo-standard-layout` checkout is present, development mode res
 
 ```sh
 mise run build           # or: npm run dist:appimage → src-tauri/target/release/bundle/appimage/Better Contacts_<version>_amd64.AppImage
+npm run dist:deb         # Debian/Ubuntu/Mint package → src-tauri/target/release/bundle/deb/Better Contacts_<version>_amd64.deb
 npm run build            # the app binary only: src-tauri/target/release/better-contacts
 ```
 
 Release builds embed the client and serve it from a free loopback port.
+
+On Cinnamon (Linux Mint) only the .deb can be pinned to the panel: Cinnamon 6.8 never matches an AppImage's window to
+a launcher, so an AppImage's panel icon has no **Pin to Panel**. The window's X11 class is `better-contacts`, the
+launcher's `StartupWMClass`, set in `main.rs` before the window is made.
 
 The Windows installer (an NSIS `.exe`) is built by GitHub Actions on a Windows machine
 (`.github/workflows/windows.yml`): run **Windows build** from the repository's Actions tab, or push a version tag such
