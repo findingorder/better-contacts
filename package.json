@@ -2,7 +2,7 @@
   "name": "better-contacts",
   "productName": "Better Contacts",
   "private": true,
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "A better way to browse and edit your Microsoft 365 and Outlook.com contacts.",
   "author": "Finding Order Software LLC",
   "license": "AGPL-3.0-or-later",
@@ -10,7 +10,6 @@
     "web": "scripts/web.sh",
     "dev": "tauri dev",
     "build": "tauri build --no-bundle",
-    "dist:appimage": "tauri build --bundles appimage",
     "tauri": "tauri",
     "dist:deb": "tauri build --bundles deb"
   },

@@ -3,5 +3,5 @@ description = "Run Better Contacts in a browser at http://localhost:5173 (Ctrl+C
 run = "npm run web"
 
 [tasks.build]
-description = "Build the AppImage into src-tauri/target/release/bundle/appimage/"
-run = "npm run dist:appimage"
+description = "Build the .deb package into src-tauri/target/release/bundle/deb/"
+run = "npm run dist:deb"
