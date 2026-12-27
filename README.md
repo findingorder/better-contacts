@@ -29,11 +29,22 @@ It is solely for people who store their contacts in Microsoft's cloud: Microsoft
 
 ## Installing Better Contacts
 
-On Linux, Better Contacts comes as a `.deb` package for 64-bit PCs running Linux Mint, Ubuntu, Debian, or another
-distribution based on them.
+Download the installer for your computer from the [latest release](https://github.com/findingorder/better-contacts/releases/latest):
 
-1. **Download** the file ending in `_amd64.deb` from the [latest release](https://github.com/findingorder/better-contacts/releases/latest).
-2. **Install** it by double-clicking it, which opens your system's package installer, and choosing **Install**. Or
+| Computer | File |
+| --- | --- |
+| Linux Mint, Ubuntu, Debian (64-bit PC) | ends in `_amd64.deb` |
+| Windows 10 or 11 (64-bit) | ends in `_x64-setup.exe` |
+| Mac (Apple Silicon or Intel) | ends in `_universal.dmg` |
+
+The app does not update itself yet. To update, download the newer installer from the latest release and install it
+the same way. It replaces the old version, and you stay signed in with your settings kept.
+
+### Linux
+
+The `.deb` package works on Linux Mint, Ubuntu, Debian, and other distributions based on them.
+
+1. **Install** it by double-clicking it, which opens your system's package installer, and choosing **Install**. Or
    install it from a terminal, in the folder you downloaded it to:
 
    ```sh
@@ -41,18 +52,54 @@ distribution based on them.
    ```
 
    Either way, you are asked for your password, and anything else the app needs is installed with it.
-3. **Start** Better Contacts from your applications menu, where it is listed under **Office**.
-4. **Sign in** with your Microsoft 365, Outlook.com, or Exchange Online account. Microsoft's own sign-in page asks for
-   your email address and password, and Microsoft may ask you to approve the app's access to your contacts.
-5. **Pin it to the panel** (optional): with the app open, right-click its icon in the panel and choose
+2. **Start** Better Contacts from your applications menu, where it is listed under **Office**.
+3. **Pin it to the panel** (optional): with the app open, right-click its icon in the panel and choose
    **Pin to Panel** (on Linux Mint's Cinnamon desktop; other desktops have a similar choice).
 
-**Updating:** the app does not update itself yet. Download the newer `.deb` from the latest release and install it the
-same way. It replaces the old version, and you stay signed in with your settings kept.
+**Uninstalling:** remove **Better Contacts** in your software manager, or run `sudo apt remove better-contacts`. To
+also forget your sign-in and AI agent key on this computer, delete the folder
+`~/.local/share/us.findingorder.BetterContacts`.
 
-**Uninstalling:** remove **Better Contacts** in your software manager, or run `sudo apt remove better-contacts`.
-Your contacts and settings stay in your Microsoft account. To also forget your sign-in and AI agent key on this
-computer, delete the folder `~/.local/share/us.findingorder.BetterContacts`.
+### Windows
+
+1. **Run** the downloaded installer. It is not code-signed yet, so Windows SmartScreen may warn that it "protected your
+   PC": choose **More info**, then **Run anyway**.
+2. **Follow** the installer's steps. It installs Better Contacts for your Windows user account and adds it to the
+   Start menu.
+3. **Start** Better Contacts from the Start menu.
+4. **Pin it to the taskbar** (optional): with the app open, right-click its icon in the taskbar and choose
+   **Pin to taskbar**.
+
+The app uses Microsoft Edge WebView2, which Windows 10 and 11 include; the installer downloads it if it is missing.
+
+**Uninstalling:** in **Settings → Apps → Installed apps**, find **Better Contacts**, then choose **Uninstall**. To also
+forget your sign-in and AI agent key on this computer, delete the folder `%APPDATA%\us.findingorder.BetterContacts`.
+
+### Mac
+
+1. **Open** the downloaded `.dmg`, and drag **Better Contacts** onto the **Applications** folder.
+2. **Start** Better Contacts from your Applications folder or Launchpad. The app is not signed by Apple yet, so the
+   first time, macOS refuses to open it:
+   - On recent macOS versions, open **System Settings → Privacy & Security**, scroll down to the message about
+     Better Contacts, and choose **Open Anyway**.
+   - On older versions, right-click (or Control-click) the app in Applications, choose **Open**, then **Open** again.
+   - If macOS says the app "is damaged and can't be opened", run this in Terminal, then open it again:
+
+     ```sh
+     xattr -cr "/Applications/Better Contacts.app"
+     ```
+3. **Keep it in the Dock** (optional): with the app open, right-click its icon in the Dock and choose
+   **Options → Keep in Dock**.
+
+**Uninstalling:** drag **Better Contacts** from Applications to the Trash. To also forget your sign-in and AI agent key
+on this computer, delete the folder `~/Library/Application Support/us.findingorder.BetterContacts`.
+
+### The first time you start it
+
+The first time Better Contacts starts, sign in with your Microsoft 365, Outlook.com, or Exchange Online account.
+Microsoft's own sign-in page asks for your email address and password, and Microsoft may ask you to approve the app's
+access to your contacts. Your contacts and settings stay in your Microsoft account, so they are the same on every
+computer where you use Better Contacts.
 
 ## Signing in
 
