@@ -79,7 +79,8 @@ button { cursor: pointer; }
 .contacts-favorites-button { --favorites-button-background: var(--contacts-toolbar-background); width: 32px; height: 32px; flex: 0 0 auto; }
 .contacts-favorites-button:hover { --favorites-button-background: var(--fo-hover); }
 .contacts-favorites-button[aria-pressed="true"] { --favorites-button-background: color-mix(in srgb, var(--fo-accent) 16%, var(--contacts-toolbar-background)); border-color: var(--fo-accent); background: var(--favorites-button-background); }
-.contacts-settings-button { margin-inline-start: auto; }
+/* The Ask button and the gear together at the right end. */
+.contacts-ask-button { margin-inline-start: auto; }
 .fo-workbench .contacts-labeled-button { display: inline-flex; width: auto; flex: 0 0 auto; align-items: center; gap: 6px; padding: 0 9px 0 7px; white-space: nowrap; font-size: calc(13px * var(--contacts-font-scale)); }
 /* Labels hidden a group at a time as the toolbar narrows (see useToolbarLabelFitting): the buttons become square icons. */
 .contacts-toolbar[data-collapse="1"] .toolbar-collapse-1, .contacts-toolbar[data-collapse="2"] .toolbar-collapse-1, .contacts-toolbar[data-collapse="3"] .toolbar-collapse-1, .contacts-toolbar[data-collapse="4"] .toolbar-collapse-1,
