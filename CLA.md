@@ -2,17 +2,17 @@
 
 ## Introduction and definitions
 
-Thank you for contributing to Better Contacts. This Contributor License Agreement (the “Agreement”) is between you and **Finding Order Software LLC**, a Texas limited liability company (the “Company”), which owns and maintains Better Contacts. You keep the copyright in your contributions. This Agreement gives the Company a broad license to them, so it can publish them under the project’s open-source license and also include them in commercial editions.
+Thank you for contributing to Better Contacts. This Contributor License Agreement (the “Agreement”) is between you and **Finding Order Software LLC**, a Texas limited liability company (the “Company”), which owns and maintains Better Contacts. You keep the copyright in your contributions. This Agreement gives the Company a license to publish them as part of the Project, under open-source licenses only.
 
 1. **“You”** means the individual, or the legal entity on whose behalf an individual accepts this Agreement, that submits a Contribution.
 2. **“Contribution”** means any original work of authorship, including changes or additions to existing work, that you intentionally submit to the Company for inclusion in the Project. “Submit” means any form of communication sent to the Company or its representatives, including pull requests, patches, issue comments containing code, and email. It excludes anything you clearly mark in writing as “Not a Contribution”.
-3. **“Project”** means Better Contacts and any other software the Company owns or manages that you contribute to, in every edition, including free, open-source and paid editions.
+3. **“Project”** means Better Contacts and any other open-source software the Company owns or manages that you contribute to.
 
 ## Copyright license
 
 4. **Grant.** You grant the Company, and recipients of software the Company distributes, a perpetual, worldwide, non-exclusive, royalty-free, irrevocable copyright license to reproduce, prepare derivative works of, publicly display, publicly perform, sublicense and distribute your Contributions and derivative works of them.
-5. **Any license, including commercial.** The Company may license your Contributions under any terms it chooses, including the GNU Affero General Public License version 3 or later, any other open-source license, and proprietary or commercial licenses, such as a paid edition that requires a license key. The Company may change the license of the Project in the future.
-6. **Open-source promise.** In return, the Company agrees that, as long as it distributes any version of the Project that includes your Contribution, it will also make that Contribution available under the license of the Project’s public open-source edition at the time, or another license approved by the Open Source Initiative.
+5. **Open-source licenses only.** The Company will distribute your Contributions only under the GNU Affero General Public License version 3 or later, or another license approved by the Open Source Initiative. It may move the Project to such a license in the future.
+6. **No proprietary editions.** The Company will not include your Contributions in any proprietary, commercially licensed or paid edition, and will not license them under any terms other than those in Section 5.
 7. **Your own use.** You keep the copyright in your Contributions. Apart from the license granted here, you may use your Contributions for any purpose.
 
 ## Patents, promises and warranty
