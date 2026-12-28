@@ -197,6 +197,8 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
   const [photoSources, setPhotoSources] = useState<PhotoSource[]>(["gravatar", "github", "wikipedia", "logo", "ai"]);
   /** Whether this is the desktop app, which opens the file picker's window itself. Unknown until asked. */
   const desktop = useRef<boolean>(undefined);
+  /** The app's version, shown at the right of the status bar once known. */
+  const [appVersion, setAppVersion] = useState<string>();
   const [contactMenu, setContactMenu] = useState<{ x: number; y: number; contact?: Contact; imageUrl?: string }>();
   const [pendingDelete, setPendingDelete] = useState<{ contact: Contact; busy: boolean; error?: string }>();
   const [actionError, setActionError] = useState<string>();
@@ -559,7 +561,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
   }, [markUnauthenticated]);
 
   useEffect(() => {
-    fetchAppInfo().then((info) => { desktop.current = info.desktop; }).catch(() => undefined);
+    fetchAppInfo().then((info) => { desktop.current = info.desktop; setAppVersion(info.version); }).catch(() => undefined);
   }, []);
 
   useEffect(() => {
@@ -706,6 +708,7 @@ function ContactsApp({ mode, themeFamily, onModeChange, onThemeFamilyChange }: {
       statusLeft={[
         { id: "contacts", content: loading ? <span className="contacts-status-spinner" role="status" aria-label="Loading contacts" /> : `${contacts.length} contacts` },
       ]}
+      statusRight={appVersion ? [{ id: "version", content: `Version ${appVersion}` }] : []}
     />
   );
 }
