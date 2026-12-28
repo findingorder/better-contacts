@@ -36,6 +36,7 @@ Download the installer for your computer from the [latest release](https://githu
 | Computer | File |
 | --- | --- |
 | Linux Mint, Ubuntu, Debian (64-bit PC) | ends in `_amd64.deb` |
+| Raspberry Pi (64-bit Raspberry Pi OS 12 or 13) | ends in `_arm64.deb` |
 | Windows 10 or 11 (64-bit) | ends in `_x64-setup.exe` |
 | Mac (Apple Silicon or Intel) | ends in `_universal.dmg` |
 
@@ -53,10 +54,14 @@ The `.deb` package works on Linux Mint, Ubuntu, Debian, and other distributions 
    sudo apt install ./Better.Contacts_*_amd64.deb
    ```
 
+   On a Raspberry Pi, the file name ends in `_arm64.deb` instead.
+
    Either way, you are asked for your password, and anything else the app needs is installed with it.
 2. **Start** Better Contacts from your applications menu, where it is listed under **Office**.
 3. **Pin it to the panel** (optional): with the app open, right-click its icon in the panel and choose
    **Pin to Panel** (on Linux Mint's Cinnamon desktop; other desktops have a similar choice).
+
+On a Raspberry Pi, a Pi 4 or 5 is recommended. The 32-bit Raspberry Pi OS is not supported.
 
 **Uninstalling:** remove **Better Contacts** in your software manager, or run `sudo apt remove better-contacts`. To
 also forget your sign-in and AI agent key on this computer, delete the folder
@@ -284,6 +289,10 @@ slug is `better-contacts`, its signing policy `release-signing`, and it has two 
 signs `better-contacts.exe`, and `installer`, which signs the NSIS installer. The workflow builds the app with
 `tauri build --no-bundle`, has it signed, builds the installer around it with `tauri bundle`, and has that signed too.
 Each request waits up to an hour for approval in SignPath. Without the variable, both are left unsigned.
+
+The Raspberry Pi package (a 64-bit ARM `.deb`) is built the same way (`.github/workflows/raspberry-pi.yml`,
+**Raspberry Pi build**, artifact `better-contacts-raspberry-pi`), on Debian 12 so that it also runs on Debian 13. The
+workflow then installs and starts it on both.
 
 The Mac disk image (a `.dmg`) is built the same way on a Mac machine (`.github/workflows/macos.yml`, **macOS build**,
 artifact `better-contacts-macos`). It holds one universal app for Apple Silicon and Intel Macs.

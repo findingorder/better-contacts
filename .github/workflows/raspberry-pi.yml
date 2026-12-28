@@ -1,0 +1,89 @@
+# Builds the Raspberry Pi package (a 64-bit ARM .deb) on GitHub's ARM Linux machines: by hand from the Actions tab, or
+# when a version tag such as v0.2.0 is pushed. The package is kept as the run's artifact.
+#
+# Raspberry Pi OS is based on Debian. The package is built on Debian 12 (bookworm), the older of the two supported, since
+# a program built on a newer system may not start on an older one. It is then installed and started on both.
+name: Raspberry Pi build
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    container: debian:bookworm
+    timeout-minutes: 60
+    steps:
+      - name: Install build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates curl file git pkg-config xdg-utils \
+            libwebkit2gtk-4.1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install packages
+        run: |
+          npm ci
+          npm --prefix client ci
+
+      - name: Build the package
+        run: npx tauri build --bundles deb
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: better-contacts-raspberry-pi
+          path: src-tauri/target/release/bundle/deb/*.deb
+          if-no-files-found: error
+
+  # The package installs with its dependencies, and the app starts, stays open and serves its page.
+  check:
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        debian: [bookworm, trixie]
+    container: debian:${{ matrix.debian }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: better-contacts-raspberry-pi
+
+      - name: Install the package
+        run: |
+          apt-get update
+          apt-get install -y ./*.deb
+          apt-get install -y --no-install-recommends curl dbus dbus-x11 iproute2 procps xauth xvfb
+
+      - name: Start the app
+        shell: bash
+        run: |
+          dbus-run-session -- xvfb-run -a better-contacts > app.log 2>&1 &
+          for _ in $(seq 30); do
+            sleep 1
+            port=$(ss -Hltnp | grep better-contacts | grep -oP '127\.0\.0\.1:\K[0-9]+' | head -1 || true)
+            [ -n "$port" ] && break
+          done
+          sleep 5
+          cat app.log
+          [ -n "$port" ]
+          curl --fail --silent --show-error "http://localhost:$port/" | grep -i '<title>'
+          pgrep -a WebKitWebProces
+          pgrep -x better-contacts
