@@ -64,8 +64,9 @@ also forget your sign-in and AI agent key on this computer, delete the folder
 
 #### Windows
 
-1. **Run** the downloaded installer. It is not code-signed yet, so Windows SmartScreen may warn that it "protected your
-   PC": choose **More info**, then **Run anyway**.
+1. **Run** the downloaded installer. Until code signing is in place (see [Code signing policy](#code-signing-policy)),
+   Windows SmartScreen may warn that it "protected your PC": choose **More info**, then **Run anyway**. If Smart App
+   Control blocks it, the app can't be installed on that PC until signed releases are available.
 2. **Follow** the installer's steps. It installs Better Contacts for your Windows user account and adds it to the
    Start menu.
 3. **Start** Better Contacts from the Start menu.
@@ -269,6 +270,13 @@ as `v0.2.0`. The installer is the run's artifact, `better-contacts-windows`. The
 warns before its first run. It needs Microsoft's WebView2 runtime, which Windows 10 and 11 include and the installer
 fetches when missing.
 
+The Windows build signs the app and its installer through [SignPath Foundation](https://signpath.org) once the
+repository has the variable `SIGNPATH_ORGANIZATION_ID` and the secret `SIGNPATH_API_TOKEN`. In SignPath, the project's
+slug is `better-contacts`, its signing policy `release-signing`, and it has two artifact configurations: `app`, which
+signs `better-contacts.exe`, and `installer`, which signs the NSIS installer. The workflow builds the app with
+`tauri build --no-bundle`, has it signed, builds the installer around it with `tauri bundle`, and has that signed too.
+Each request waits up to an hour for approval in SignPath. Without the variable, both are left unsigned.
+
 The Mac disk image (a `.dmg`) is built the same way on a Mac machine (`.github/workflows/macos.yml`, **macOS build**,
 artifact `better-contacts-macos`). It holds one universal app for Apple Silicon and Intel Macs.
 It is not signed or notarized, so macOS refuses it at first: right-click the app and choose **Open**, or allow it
@@ -372,6 +380,33 @@ browser mode the keys are left to the browser's own zoom.
 ### App icon
 
 The desktop icon is the same lucide `Contact` icon used for the window logo and favicon, drawn in blue (`src-tauri/icons/app-icon.svg`). To regenerate the icon files after changing the SVG, run `npx tauri icon src-tauri/icons/app-icon.svg`, then delete the generated `android/`, `ios/`, `Square*.png`, and `StoreLogo.png`.
+
+## Privacy
+
+Better Contacts collects no usage data and has no servers of its own. It connects only to the services below, and only
+for the reasons given:
+
+- **Microsoft**, to sign you in and to read and change your contacts, settings, card scans and images in your own
+  Microsoft account.
+- **Your AI provider** (Anthropic or OpenAI), only when you use an AI feature, with the text, images and contact details
+  that feature needs. Claude's web searches for images go through Anthropic.
+- **A contact's website**, when you save it, to fetch the site's icon. When the site has no usable icon, the site's
+  address is sent to Google's and DuckDuckGo's icon services instead.
+- **LinkedIn**, when a contact has a LinkedIn profile address and no image, to read the profile's public picture.
+- **GitHub**, when you open a link to this project in **Settings → About Better Contacts**.
+
+**Settings → Where your data is kept** lists what the app stores and where.
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
+[SignPath Foundation](https://signpath.org).
+
+- Committers and reviewers: [findingorder](https://github.com/findingorder)
+- Approvers: [findingorder](https://github.com/findingorder)
+
+Every release is built from this repository by GitHub Actions, and each signing request is approved by hand. See
+[Privacy](#privacy) for the services the app connects to.
 
 ## License and copyright
 
