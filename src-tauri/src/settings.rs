@@ -13,6 +13,10 @@ use crate::server::{json_body, ApiResult, AppState};
 const EXTENSION_NAME: &str = "com.bettercontacts.settings";
 /// The longest Find Image prompt kept, the same as the client's limit.
 const MAX_PROMPT_CHARS: usize = 2000;
+/// The fields shown on a card until the user chooses, the same as the client's default (client/src/cardFields.ts).
+const DEFAULT_CARD_FIELDS: &str = "jobTitle,company,email,phone,address";
+/// Longer than every card field's id together.
+const MAX_CARD_FIELDS_CHARS: usize = 1000;
 
 fn defaults() -> Value {
     settings_from(&Value::Null)
@@ -75,6 +79,11 @@ fn settings_from(candidate: &Value) -> Value {
         "contactView": choice("contactView", &["list", "cards"], "list"),
         // The user's own wording of Ask {agent} to Find Image (client/src/askPrompts.ts); empty for the default.
         "findImagePrompt": text("findImagePrompt").filter(|prompt| prompt.chars().count() <= MAX_PROMPT_CHARS).unwrap_or(""),
+        // The fields shown on each card, by their ids in client/src/cardFields.ts, joined by commas; empty for only the
+        // name. Text rather than a list, so it is saved as the other settings are.
+        "cardFields": text("cardFields")
+            .filter(|fields| fields.len() <= MAX_CARD_FIELDS_CHARS && fields.chars().all(|c| c.is_ascii_alphanumeric() || c == ','))
+            .unwrap_or(DEFAULT_CARD_FIELDS),
     })
 }
 
@@ -114,6 +123,14 @@ mod tests {
         assert_eq!(defaults()["contactView"], "list");
         assert_eq!(settings_from(&json!({ "contactView": "cards" }))["contactView"], "cards");
         assert_eq!(settings_from(&json!({ "contactView": "settings" }))["contactView"], "list");
+    }
+
+    #[test]
+    fn keeps_the_chosen_card_fields() {
+        assert_eq!(defaults()["cardFields"], DEFAULT_CARD_FIELDS);
+        assert_eq!(settings_from(&json!({ "cardFields": "company,notes" }))["cardFields"], "company,notes");
+        assert_eq!(settings_from(&json!({ "cardFields": "" }))["cardFields"], "");
+        assert_eq!(settings_from(&json!({ "cardFields": "<b>" }))["cardFields"], DEFAULT_CARD_FIELDS);
     }
 
     #[test]

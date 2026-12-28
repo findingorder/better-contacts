@@ -555,6 +555,9 @@ impl Agent<'_> {
         if name == "update_contact" {
             return self.update_contact(input).await;
         }
+        if name == "create_contact" {
+            return self.create_contact(input).await;
+        }
         let contacts = self.contacts().await?;
         let (answer, activity) = crate::contact_queries::run_tool(name, input, &contacts);
         self.send(json!({ "activity": activity })).await?;
@@ -565,16 +568,16 @@ impl Agent<'_> {
     /// so it shows the contact as changed. The fields' earlier values go back to the agent, to undo if asked.
     async fn update_contact(&mut self, input: &Value) -> Result<Value, Stop> {
         let id = input["id"].as_str().unwrap_or_default().trim().to_string();
-        let form = match crate::contact_queries::contact_form_changes(&input["changes"]) {
-            Ok(form) => form,
-            Err(problem) => return Ok(json!(format!("Not saved: {problem}"))),
-        };
         let contacts = self.contacts().await?;
         let Some(before) = contacts.iter().find(|contact| contact["id"].as_str() == Some(id.as_str())).cloned() else {
             return Ok(json!("Not saved: no contact has that id. Find it with query_contacts."));
         };
+        let form = match crate::contact_queries::contact_form_changes(&input["changes"], &before) {
+            Ok(form) => form,
+            Err(problem) => return Ok(json!(format!("Not saved: {problem}"))),
+        };
         let changed: Vec<String> = input["changes"].as_object().into_iter().flatten().map(|(field, _)| field.clone()).collect();
-        let earlier: serde_json::Map<String, Value> = changed.iter().map(|field| (field.clone(), before[field.as_str()].clone())).collect();
+        let earlier = crate::contact_queries::earlier_values(&input["changes"], &before);
         let name = before["name"].as_str().unwrap_or("the contact").to_string();
         if let Err(error) = crate::contacts::save_changes(self.state, &id, form).await {
             self.send(json!({ "activity": format!("Could not update {name}") })).await?;
@@ -583,7 +586,37 @@ impl Agent<'_> {
         self.contacts = None;
         self.send(json!({ "activity": format!("Updated {name}: {}", changed.join(", ")) })).await?;
         self.send(json!({ "contactChanged": id })).await?;
-        Ok(json!(format!("Saved {name}'s {}. The earlier values, null where empty: {}", changed.join(", "), Value::Object(earlier))))
+        Ok(json!(format!("Saved {name}'s {}. The earlier values, null where empty: {}", changed.join(", "), earlier)))
+    }
+
+    /// Creates a contact, as the user asked, through the same checks as the contact form. The page is sent the contact,
+    /// and opens it for editing.
+    async fn create_contact(&mut self, input: &Value) -> Result<Value, Stop> {
+        let (form, extras) = match crate::contact_queries::new_contact_form(&input["fields"]) {
+            Ok(parts) => parts,
+            Err(problem) => return Ok(json!(format!("Not created: {problem}"))),
+        };
+        let name = form["displayName"].as_str().unwrap_or("the contact").to_string();
+        let mut created = match crate::contacts::create_contact(self.state, form).await {
+            Ok(created) => created,
+            Err(error) => {
+                self.send(json!({ "activity": format!("Could not create {name}") })).await?;
+                return Ok(json!(format!("Not created: {}", error.message())));
+            }
+        };
+        self.contacts = None;
+        let id = created["id"].as_str().unwrap_or_default().to_string();
+        // Saved apart, so that if they fail the agent knows the contact exists, and does not create it again.
+        let mut problems = String::new();
+        for (field, value) in extras.as_object().into_iter().flatten() {
+            match crate::contacts::save_changes(self.state, &id, json!({ field.as_str(): value })).await {
+                Ok(saved) => created[field.as_str()] = saved[field.as_str()].clone(),
+                Err(error) => problems.push_str(&format!(" Its {field} was not saved: {}", error.message())),
+            }
+        }
+        self.send(json!({ "activity": format!("Created {name}") })).await?;
+        self.send(json!({ "contactCreated": created })).await?;
+        Ok(json!(format!("Created {name}, with the id {id}. It is now open in the app for the user to check and edit.{problems}")))
     }
 
     /// The user's contacts, read the first time the agent looks at them (and kept a little while across questions).

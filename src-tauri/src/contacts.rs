@@ -32,13 +32,15 @@ pub(crate) fn contact_path(id: &str) -> Result<String, ApiError> {
     Ok(format!("/me/contacts/{}", urlencoding::encode(id)))
 }
 
-/// Every contact with what the list shows: `favorite`, and `cardScanId`, the first of its card scans (the front),
-/// which the card view shows a thumbnail of. Both come from the contact's open extensions, read in the same request.
+/// Every contact with what the list and the cards show (client/src/cardFields.ts): `favorite`, `linkedIn`, and `cardScanId`, the first of its card scans (the front),
+/// which the card view shows a thumbnail of. They come from the contact's open extensions, read in the same request.
 pub async fn list(State(state): State<AppState>) -> ApiResult {
     let favorite = extension_id(FAVORITE_EXTENSION);
     let scans = extension_id(card_scans::SCANS_EXTENSION);
-    match list_with(&state, &format!("id eq '{favorite}' or id eq '{scans}'")).await {
-        // Should Graph refuse to read two extensions at once, the list still loads, only without the thumbnails.
+    let social = extension_id(SOCIAL_EXTENSION);
+    match list_with(&state, &format!("id eq '{favorite}' or id eq '{scans}' or id eq '{social}'")).await {
+        // Should Graph refuse to read several extensions at once, the list still loads, only without the thumbnails and
+        // LinkedIn addresses.
         Err(error) if error.is_graph_status(StatusCode::BAD_REQUEST) => {
             eprintln!("Could not read card scans with the contact list, so it is shown without them: {error:?}");
             list_with(&state, &format!("id eq '{favorite}'")).await
@@ -51,7 +53,9 @@ async fn list_with(state: &AppState, extension_filter: &str) -> ApiResult {
     let expand = urlencoding::encode(&format!("extensions($filter={extension_filter})")).into_owned();
     let mut next = Some(format!(
         "/me/contacts?$top=200&$select=id,displayName,givenName,surname,companyName,jobTitle,businessHomePage,emailAddresses,\
-         businessPhones,homePhones,mobilePhone,businessAddress,homeAddress,otherAddress,personalNotes,lastModifiedDateTime&$orderby=displayName&$expand={expand}"
+         businessPhones,homePhones,mobilePhone,businessAddress,homeAddress,otherAddress,personalNotes,lastModifiedDateTime,\
+         title,middleName,generation,initials,nickName,fileAs,yomiGivenName,yomiSurname,yomiCompanyName,department,profession,\
+         officeLocation,assistantName,manager,spouseName,birthday,children,categories,imAddresses&$orderby=displayName&$expand={expand}"
     ));
     let mut contacts = Vec::new();
     while let Some(path) = next.take() {
@@ -61,6 +65,8 @@ async fn list_with(state: &AppState, extension_filter: &str) -> ApiResult {
             let extensions = fields.remove("extensions").and_then(|extensions| extensions.as_array().cloned()).unwrap_or_default();
             let favorite = extensions.iter().any(|extension| extension["favorite"] == Value::Bool(true));
             fields.insert("favorite".into(), Value::Bool(favorite));
+            let linked_in = extensions.iter().find_map(|extension| extension["linkedIn"].as_str()).unwrap_or_default();
+            fields.insert("linkedIn".into(), json!(linked_in));
             let card_scan = extensions.iter().find_map(card_scans::first_scan_id);
             fields.insert("cardScanId".into(), card_scan.map_or(Value::Null, Value::String));
             contacts.push(contact);
@@ -79,8 +85,13 @@ fn new_contact(mut contact: Value) -> Value {
 }
 
 pub async fn create(State(state): State<AppState>, body: Bytes) -> ApiResult {
+    Ok((StatusCode::CREATED, no_store(create_contact(&state, json_body(&body)?).await?)).into_response())
+}
+
+/// Creates a contact from its fields, as the contact form sends them (Graph's field names, and `linkedIn`); the contact
+/// as created. The AI agent's create_contact saves through here too.
+pub(crate) async fn create_contact(state: &AppState, mut body: Value) -> Result<Value, ApiError> {
     crate::contact_queries::forget_contacts();
-    let mut body = json_body(&body)?;
     let linked_in = take_linked_in(&mut body)?;
     let contact = match contact_changes(body) {
         Some(contact) => contact,
@@ -100,7 +111,7 @@ pub async fn create(State(state): State<AppState>, body: Bytes) -> ApiResult {
         }
     }
     created["linkedIn"] = json!(linked_in);
-    Ok((StatusCode::CREATED, no_store(new_contact(created))).into_response())
+    Ok(new_contact(created))
 }
 
 /// Takes `linkedIn` out of a contact's fields: `Some("")` to clear it, the address made whole
@@ -192,17 +203,21 @@ fn is_writable(field: &str) -> bool {
         || field == "emailAddresses"
 }
 
-/// The contact's every field, with `linkedIn` from its extension, read in the same request.
+/// The contact's every field, with `linkedIn` and `favorite` from their extensions, read in the same request.
 pub async fn details(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
-    let expand = urlencoding::encode(&format!("extensions($filter=id eq '{}')", extension_id(SOCIAL_EXTENSION))).into_owned();
+    let expand = urlencoding::encode(&format!(
+        "extensions($filter=id eq '{}' or id eq '{}')", extension_id(SOCIAL_EXTENSION), extension_id(FAVORITE_EXTENSION)
+    )).into_owned();
     let mut contact = state.graph.get(&format!("{}?$expand={expand}", contact_path(&id)?)).await
         .map_err(|error| error.graph_as("Could not load the contact details."))?;
     let linked_in = contact["extensions"].as_array().into_iter().flatten()
         .find_map(|extension| extension["linkedIn"].as_str()).unwrap_or_default().to_string();
+    let favorite = contact["extensions"].as_array().into_iter().flatten().any(|extension| extension["favorite"] == Value::Bool(true));
     if let Some(fields) = contact.as_object_mut() {
         fields.remove("extensions");
         fields.remove("extensions@odata.context");
         fields.insert("linkedIn".into(), json!(linked_in));
+        fields.insert("favorite".into(), json!(favorite));
     }
     Ok(no_store(contact))
 }
@@ -211,14 +226,20 @@ pub async fn update(State(state): State<AppState>, Path(id): Path<String>, body:
     Ok(no_store(save_changes(&state, &id, json_body(&body)?).await?))
 }
 
-/// Saves changes to a contact's fields, as the contact form sends them (Graph's field names, and `linkedIn`); the
-/// contact as saved. The AI agent's update_contact saves through here too.
+/// Saves changes to a contact's fields, as the contact form sends them (Graph's field names, and `linkedIn`), or
+/// `favorite`; the contact as saved. The AI agent's update_contact saves through here too.
 pub(crate) async fn save_changes(state: &AppState, id: &str, mut body: Value) -> Result<Value, ApiError> {
     crate::contact_queries::forget_contacts();
     let path = contact_path(id)?;
     let linked_in = take_linked_in(&mut body)?;
+    let favorite = match body.as_object_mut().and_then(|fields| fields.remove("favorite")) {
+        None => None,
+        Some(Value::Bool(favorite)) => Some(favorite),
+        Some(_) => return Err(ApiError::BadRequest("Invalid favorite update.")),
+    };
+    let only_extensions = (linked_in.is_some() || favorite.is_some()) && body.as_object().is_some_and(Map::is_empty);
     let changes = contact_changes(body);
-    if changes.is_none() && linked_in.is_none() {
+    if changes.is_none() && !only_extensions {
         return Err(ApiError::BadRequest("Invalid contact update."));
     }
     let mut saved = match changes {
@@ -234,6 +255,10 @@ pub(crate) async fn save_changes(state: &AppState, id: &str, mut body: Value) ->
         None => linked_in_of(&state.graph, id).await.map_err(|error| error.graph_as("Could not load the LinkedIn profile."))?,
     };
     saved["linkedIn"] = json!(linked_in);
+    if let Some(favorite) = favorite {
+        save_favorite(&state.graph, id, favorite).await?;
+        saved["favorite"] = json!(favorite);
+    }
     Ok(saved)
 }
 
@@ -244,12 +269,14 @@ pub async fn set_favorite(State(state): State<AppState>, Path(id): Path<String>,
         _ => None,
     }
     .ok_or(ApiError::BadRequest("Invalid favorite update."))?;
+    save_favorite(&state.graph, &id, favorite).await?;
+    Ok(no_store(json!({ "favorite": favorite })))
+}
+
+async fn save_favorite(graph: &Graph, id: &str, favorite: bool) -> Result<(), ApiError> {
     let mut fields = Map::new();
     fields.insert("favorite".into(), Value::Bool(favorite));
-    save_extension(&state.graph, &id, FAVORITE_EXTENSION, fields)
-        .await
-        .map_err(|error| error.graph_as("Could not update the favorite."))?;
-    Ok(no_store(json!({ "favorite": favorite })))
+    save_extension(graph, id, FAVORITE_EXTENSION, fields).await.map_err(|error| error.graph_as("Could not update the favorite."))
 }
 
 /// Graph's ID for the open extension named `name` on a contact.

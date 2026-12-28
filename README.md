@@ -135,9 +135,12 @@ What you can ask:
 
 - **Questions about your contacts**, such as "who works at Contoso?" or "how many contacts are named Mark?". The agent
   looks through all your contacts and shows each lookup as a line in the reply.
-- **Changes to a contact**, such as "put a short synopsis of this in Edmund's notes". The agent changes a contact only
-  when you ask it to, never because a web page or a contact's notes say to. It can't delete contacts, change images,
-  or send anything, and it can undo a change when asked.
+- **Changes to a contact**, such as "put a short synopsis of this in Edmund's notes" or "make Ada a favorite". The
+  agent can change any field in the contact form, and the favorite star. It changes a contact only when you ask it to,
+  never because a web page or a contact's notes say to. It can't delete contacts, change images, or send anything, and
+  it can undo a change when asked.
+- **A new contact.** Paste an address block or an email signature, or attach an image of one, and ask for a new contact.
+  The agent sorts the details into their fields, creates the contact, and opens it for editing, so you can check it.
 - **An image for a contact.** Claude searches the web and shows the best images as thumbnails; click one to crop it and
   save it to the contact. It never takes images from LinkedIn, Facebook, Instagram, X, TikTok or Pinterest. ChatGPT
   can't search the web here, so it offers **Bing Images** and **Google Images** buttons instead: copy the image you
@@ -208,6 +211,11 @@ your phone show it too. The original is kept in your OneDrive, so you can adjust
 In the card view, right-click an avatar that shows an image and choose **Copy Image** to copy it.
 
 Automatic image lookup (Gravatar, GitHub, Wikipedia and company logos) is turned off for now.
+
+### Contact cards
+
+**Settings → Contact cards** chooses which fields the cards in the card view show. It lists every field in the order it
+appears on a card, with a check box for each. A card leaves out fields the contact has nothing in.
 
 ### Zoom
 
@@ -316,9 +324,11 @@ Claude requests use the Messages API with `claude-opus-5-5` by default, and turn
 - Replies stream from `POST /api/llm/chat/stream` as newline-delimited JSON. Images are shrunk to at most 1568 pixels,
   up to 20 a chat. The open contact's filled-in fields are sent once per contact, before its first question.
 - Contact tools (`src-tauri/src/contact_queries.rs`): `query_contacts` filters, counts, sorts and groups contacts on any
-  field, up to 200 results; `get_contact` returns one contact; `update_contact` saves through `contacts::save_changes`,
-  the same path as the form, and the stream sends `{"contactChanged": id}`. The server reads all contacts from Outlook
-  on the agent's first lookup in a question.
+  field, up to 200 results; `get_contact` returns one contact; `update_contact` changes any field of the form, and
+  `favorite`, through `contacts::save_changes`, the same path as the form, and the stream sends
+  `{"contactChanged": id}`. `create_contact` takes the same fields and creates through `contacts::create_contact`; the
+  stream sends `{"contactCreated": contact}`, and the app opens the contact's form. The server
+  reads all contacts from Outlook on the agent's first lookup in a question.
 - Images: Claude uses its web search and web fetch tools (up to 5 searches and 8 pages a question), then
   `show_images`; the server downloads only from public https sites, with the blocked sites in
   `src-tauri/src/web_photos.rs`. `find_company_logos` matches company names without suffixes such as "Inc.", among
@@ -339,6 +349,10 @@ Claude requests use the Messages API with `claude-opus-5-5` by default, and turn
   without the query string. The picture comes from `POST /api/contacts/{id}/photo/linkedin`
   (`src-tauri/src/contact_photos.rs`), which reads the public profile's `og:image` from `media.licdn.com`. It is
   asked after a LinkedIn address is saved, and once a session when such a contact opens showing its initial.
+
+**Contact cards**: the fields a card can show, their order and how each is drawn are in `client/src/cardFields.ts`.
+The chosen ones are saved in the `cardFields` setting. A field added there must also be read by `list_with` in
+`src-tauri/src/contacts.rs`.
 
 **Search**: `client/src/contactSearch.ts`.
 

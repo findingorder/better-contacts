@@ -103,10 +103,12 @@ function errorMessage(error: unknown, fallback: string) {
   return error instanceof Error && error.message !== "Failed to fetch" ? error.message : fallback;
 }
 
-export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, pasteImageRequest, agentName, findImagePrompt, onAskAgent, onClose, onSaved, onCreated, onFavoriteSaved, onCardScanChange, onPhotoSaved, onDuplicate, onDelete, onUnauthenticated }: {
+export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, pasteImageRequest, editRequest, agentName, findImagePrompt, onAskAgent, onClose, onSaved, onCreated, onFavoriteSaved, onCardScanChange, onPhotoSaved, onDuplicate, onDelete, onUnauthenticated }: {
   contact?: Contact;
   /** Raised to paste the clipboard's image onto the contact, as Paste Image does: from an image search in Ask Claude. */
   pasteImageRequest?: { contactId: string; count: number; found?: { image: Blob; page: string } };
+  /** Raised to show this contact's form rather than its details to read: for a contact the AI agent created. */
+  editRequest?: { contactId: string };
   /** The AI agent's name, Claude or ChatGPT, for the avatar menu's Ask Claude to Find Image. */
   agentName: string;
   /** The user's own wording of Ask {agent} to Find Image, from Settings; empty for the default. */
@@ -301,6 +303,8 @@ export function ContactDrawer({ contact, cardImport, avatarColor, photoSources, 
     // Runs for each new request only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pasteImageRequest]);
+
+  useEffect(() => { if (editRequest) setEditingKey(editRequest.contactId); }, [editRequest]);
 
   if (!contact) return null;
 

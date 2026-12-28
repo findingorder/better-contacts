@@ -195,6 +195,8 @@ button { cursor: pointer; }
 .contact-card-name { margin: 1px 0 2px; color: var(--fo-text-strong); font-size: calc(14px * var(--contacts-font-scale)); font-weight: 700; }
 .contact-card-title, .contact-card-company { color: var(--fo-text); font-size: calc(11px * var(--contacts-font-scale)); }
 .contact-card-company { color: var(--fo-muted); }
+.contact-card-extra { display: grid; gap: 2px; margin-top: 4px; padding-inline-end: 56px; color: var(--fo-muted); font-size: calc(10px * var(--contacts-font-scale)); }
+.contact-card-extra span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .contact-card-details { display: grid; gap: 4px; margin-top: 13px; color: var(--fo-text); font-family: "DM Mono", monospace; font-size: calc(10px * var(--contacts-font-scale)); }
 .contact-card-details span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .contact-card-address { display: grid; margin-top: 8px; padding-inline-end: 56px; color: var(--fo-muted); font-size: calc(10px * var(--contacts-font-scale)); line-height: 1.35; }
@@ -518,6 +520,10 @@ button { cursor: pointer; }
 .card-settings-choices label.selected { border-color: var(--fo-accent); background: color-mix(in srgb, var(--fo-accent) 12%, transparent); }
 .card-settings-choices input { margin: 2px 0 0; accent-color: var(--fo-accent); }
 .card-settings-choices label > span { display: grid; gap: 2px; }
+.card-settings-choices.card-field-choices { gap: 0; border: 1px solid var(--fo-border); border-radius: 6px; }
+.card-field-choices label { padding: 6px 12px; border: 0; border-radius: 0; }
+.card-field-choices label + label { border-top: 1px solid var(--fo-border); }
+.card-field-choices label.selected { border-color: var(--fo-border); background: transparent; }
 .card-settings-choices strong { color: var(--fo-text-strong); font-weight: 600; }
 .card-settings-choices label > span > span { color: var(--fo-muted); font-size: calc(12px * var(--contacts-font-scale)); }
 .phone-settings-formats { display: grid; justify-items: start; gap: 14px; }
