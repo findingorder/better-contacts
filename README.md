@@ -290,6 +290,10 @@ signs `better-contacts.exe`, and `installer`, which signs the NSIS installer. Th
 `tauri build --no-bundle`, has it signed, builds the installer around it with `tauri bundle`, and has that signed too.
 Each request waits up to an hour for approval in SignPath. Without the variable, both are left unsigned.
 
+The Linux package for release (`_amd64.deb`) is built the same way (`.github/workflows/linux.yml`, **Linux build**,
+artifact `better-contacts-linux`), on Debian 12. The workflow then installs and starts it on Debian 12 and 13 and on
+Ubuntu 24.04.
+
 The Raspberry Pi package (a 64-bit ARM `.deb`) is built the same way (`.github/workflows/raspberry-pi.yml`,
 **Raspberry Pi build**, artifact `better-contacts-raspberry-pi`), on Debian 12 so that it also runs on Debian 13. The
 workflow then installs and starts it on both.
@@ -300,7 +304,19 @@ It is not signed or notarized, so macOS refuses it at first: right-click the app
 under **System Settings → Privacy & Security**. If macOS says the app is damaged, run
 `xattr -cr "/Applications/Better Contacts.app"` in Terminal.
 
+### Third-party licenses
+
+`THIRD-PARTY-NOTICES.txt` holds the licenses of the open-source packages in the app, and the installers include it.
+After changing dependencies, run `python3 scripts/build-third-party-notices.py` to rebuild it.
+
 ### How the features work
+
+**The local server** (`src-tauri/src/server.rs`)
+
+Every `/api/*` route, `/auth/status` and `/auth/logout` answer only the app's own pages: `only_this_app` refuses
+requests from other web sites. Add new routes to the `guarded` router, so they are covered too. Only the sign-in
+addresses Microsoft returns to and the client's files are outside it, and those still refuse any host name other than
+this computer's.
 
 **Signing in** (`src-tauri/src/auth.rs`)
 
@@ -420,6 +436,10 @@ for the reasons given:
 
 **Settings → Where your data is kept** lists what the app stores and where.
 
+## Security
+
+To report a security problem privately, see the [security policy](SECURITY.md).
+
 ## Code signing policy
 
 Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
@@ -439,5 +459,8 @@ Better Contacts is free software: you can redistribute it and/or modify it under
 Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any
 later version. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied
 warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the full license in [LICENSE](LICENSE).
+
+The app includes open-source packages by others, under the licenses in
+[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
 
 Contributions are accepted under the [contributor license agreement](CLA.md), which you accept by submitting one.

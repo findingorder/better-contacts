@@ -3,6 +3,7 @@ import { fetchAppInfo, openWebAddress } from "./api";
 
 const repository = "https://github.com/findingorder/better-contacts";
 const license = `${repository}/blob/main/LICENSE`;
+const notices = `${repository}/blob/main/THIRD-PARTY-NOTICES.txt`;
 const agplPage = "https://www.gnu.org/licenses/agpl-3.0.html";
 
 /** The version, where the source is, and the copyright and license. */
@@ -27,6 +28,7 @@ export function AboutSettings() {
           version 3 of the License, or (at your option) any later version. It is distributed WITHOUT ANY WARRANTY. See
           the {link(license, "full license")} for details.
         </p>
+        <p>It includes open-source packages by others, under {link(notices, "their own licenses")}.</p>
       </section>
     </div>
   </section>;

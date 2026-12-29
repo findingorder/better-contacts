@@ -4,8 +4,9 @@
 use std::sync::Arc;
 
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, State};
-use axum::http::{header, Method, StatusCode, Uri};
+use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::http::{header, HeaderMap, Method, StatusCode, Uri};
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{middleware, Json, Router};
@@ -126,15 +127,46 @@ async fn app_info(State(state): State<AppState>) -> Response {
     no_store(json!({ "desktop": state.app.is_some(), "version": env!("CARGO_PKG_VERSION") }))
 }
 
-pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::io::Result<()> {
-    let router = Router::new()
-        .route("/auth/login", get(auth::login))
-        .route("/auth/callback", get(auth::callback))
+fn is_loopback_host(host: &str) -> bool {
+    let name = host.rsplit_once(':').map_or(host, |(name, port)| if port.parse::<u16>().is_ok() { name } else { host });
+    matches!(name, "localhost" | "127.0.0.1" | "[::1]")
+}
+
+fn has_loopback_host(headers: &HeaderMap) -> bool {
+    headers.get(header::HOST).and_then(|host| host.to_str().ok()).is_some_and(is_loopback_host)
+}
+
+/// Whether the app's own pages sent the request. The Origin and Sec-Fetch-Site checks catch other sites' pages,
+/// including their `<img>` tags and forms; the Host check catches DNS rebinding.
+fn is_from_this_app(headers: &HeaderMap) -> bool {
+    let text = |name: &str| headers.get(name).map(|value| value.to_str().unwrap_or("unreadable"));
+    has_loopback_host(headers)
+        && text("origin").is_none_or(|origin| origin.strip_prefix("http://").is_some_and(is_loopback_host))
+        && text("sec-fetch-site").is_none_or(|site| site == "same-origin" || site == "none")
+}
+
+fn refused() -> Response {
+    (StatusCode::FORBIDDEN, Json(json!({ "error": "Only Better Contacts can use this address." }))).into_response()
+}
+
+/// Stops DNS rebinding: a web site whose name points at this machine.
+async fn only_loopback_host(request: Request, next: Next) -> Response {
+    if has_loopback_host(request.headers()) { next.run(request).await } else { refused() }
+}
+
+/// Lets through only requests from the app's own pages.
+async fn only_this_app(request: Request, next: Next) -> Response {
+    if is_from_this_app(request.headers()) { next.run(request).await } else { refused() }
+}
+
+fn router(state: AppState) -> Router {
+    // Everything here answers only the app's own pages, new routes included.
+    let guarded = Router::new()
         .route("/auth/status", get(auth::status))
         .route("/auth/logout", post(auth::logout))
         .route("/api/me", get(me))
         .route("/api/app", get(app_info))
-        .route("/api/zoom", post(crate::zoom::change).layer(middleware::from_fn(files::only_this_app)))
+        .route("/api/zoom", post(crate::zoom::change))
         .route("/api/contacts", get(contacts::list).post(contacts::create))
         .route("/api/contacts/{id}", get(contacts::details).patch(contacts::update).delete(contacts::remove))
         .route("/api/contacts/{id}/duplicate", post(contacts::duplicate))
@@ -148,27 +180,25 @@ pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::i
                 .delete(contact_photos::remove)
                 .layer(DefaultBodyLimit::max(contact_photos::MAX_PHOTO_BYTES + 1)),
         )
-        // Fetches from other services on the page's behalf, so only this app's own pages may ask.
         .route("/api/contacts/{id}/photo/source", get(contact_photos::source))
         .route("/api/contacts/{id}/photo/linkedin", post(contact_photos::use_linkedin_picture))
         .route(
             "/api/contacts/{id}/photo/original",
             get(contact_photos::original).put(contact_photos::save_original).layer(DefaultBodyLimit::max(contact_photos::MAX_ORIGINAL_BYTES + 1)),
         )
-        .route("/api/photos/lookup", get(contact_photos::lookup).layer(middleware::from_fn(files::only_this_app)))
-        .route("/api/photos/notable", get(crate::wikipedia_photos::notable_photo).layer(middleware::from_fn(files::only_this_app)))
-        .route("/api/photos/web", get(crate::web_photos::web_photo).layer(middleware::from_fn(files::only_this_app)))
+        .route("/api/photos/lookup", get(contact_photos::lookup))
+        .route("/api/photos/notable", get(crate::wikipedia_photos::notable_photo))
+        .route("/api/photos/web", get(crate::web_photos::web_photo))
         .route(
             "/api/clipboard/image",
             get(crate::clipboard::clipboard_image)
                 .post(crate::clipboard::copy_image)
-                .layer(DefaultBodyLimit::max(crate::clipboard::MAX_COPY_BYTES))
-                .layer(middleware::from_fn(files::only_this_app)),
+                .layer(DefaultBodyLimit::max(crate::clipboard::MAX_COPY_BYTES)),
         )
-        .route("/api/photos/logos", get(crate::logo_images::logo_images).layer(middleware::from_fn(files::only_this_app)))
-        .route("/api/photos/logo", get(company_logos::logo).layer(middleware::from_fn(files::only_this_app)))
-        .route("/api/photos/drawn-logos", get(company_logos::drawn_logos).layer(middleware::from_fn(files::only_this_app)))
-        .route("/api/photos/open-source", post(contact_photos::open_source_page).layer(middleware::from_fn(files::only_this_app)))
+        .route("/api/photos/logos", get(crate::logo_images::logo_images))
+        .route("/api/photos/logo", get(company_logos::logo))
+        .route("/api/photos/drawn-logos", get(company_logos::drawn_logos))
+        .route("/api/photos/open-source", post(contact_photos::open_source_page))
         .route(
             "/api/contacts/{id}/scans",
             get(card_scans::list).post(card_scans::add).layer(DefaultBodyLimit::max(card_scans::MAX_SCAN_BYTES + 1)),
@@ -200,10 +230,111 @@ pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::i
                     get(picker_window::uploaded)
                         .post(picker_window::upload)
                         .layer(DefaultBodyLimit::max(picker_window::MAX_UPLOAD_BYTES)),
-                )
-                .layer(middleware::from_fn(files::only_this_app)),
+                ),
         )
+        .layer(middleware::from_fn(only_this_app));
+
+    // Microsoft's sign-in page sends the browser back here, so these are reached from another site. The callback takes
+    // only a sign-in this app started (its `state`).
+    Router::new()
+        .route("/auth/login", get(auth::login))
+        .route("/auth/callback", get(auth::callback))
         .fallback(client_files)
-        .with_state(state);
-    axum::serve(listener, router).await
+        .merge(guarded)
+        .layer(middleware::from_fn(only_loopback_host))
+        .with_state(state)
+}
+
+pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::io::Result<()> {
+    axum::serve(listener, router(state)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_loopback_hosts() {
+        for host in ["localhost:5173", "127.0.0.1:3001", "localhost", "[::1]:3001"] {
+            assert!(is_loopback_host(host), "{host}");
+        }
+        for host in ["evil.example:3001", "localhost.evil.example"] {
+            assert!(!is_loopback_host(host), "{host}");
+        }
+    }
+
+    /// A signed-out server on a free port, with a data folder that doesn't exist; its address.
+    async fn start() -> String {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let data_dir = std::env::temp_dir().join(format!("better-contacts-test-{}-{port}", std::process::id()));
+        let http = reqwest::Client::new();
+        let auth = Arc::new(Auth::new(data_dir.clone(), port, http.clone()));
+        let llm = Arc::new(Llm::new(data_dir, http.clone()));
+        tokio::spawn(serve(listener, AppState { app: None, graph: Graph::new(http, auth.clone()), auth, llm }));
+        format!("http://localhost:{port}")
+    }
+
+    const GUARDED: [(&str, &str); 12] = [
+        ("GET", "/api/contacts"),
+        ("POST", "/api/contacts"),
+        ("DELETE", "/api/contacts/1"),
+        ("GET", "/api/contacts/1/photo"),
+        ("GET", "/api/contacts/1/scans"),
+        ("GET", "/api/me"),
+        ("GET", "/api/settings"),
+        ("GET", "/api/llm"),
+        ("POST", "/api/llm/chat"),
+        ("GET", "/api/files/places"),
+        ("GET", "/auth/status"),
+        ("POST", "/auth/logout"),
+    ];
+
+    async fn status(base: &str, method: &str, path: &str, headers: &[(&str, &str)]) -> StatusCode {
+        let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
+        let mut request = client.request(method.parse().unwrap(), format!("{base}{path}"));
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        request.send().await.unwrap().status()
+    }
+
+    #[tokio::test]
+    async fn refuses_other_sites() {
+        let base = start().await;
+        for (method, path) in GUARDED {
+            for headers in [
+                [("host", "evil.example:3001")],
+                [("origin", "https://evil.example")],
+                [("origin", "null")],
+                [("sec-fetch-site", "cross-site")],
+                [("sec-fetch-site", "same-site")],
+            ] {
+                assert_eq!(status(&base, method, path, &headers).await, StatusCode::FORBIDDEN, "{method} {path} {headers:?}");
+            }
+        }
+        for path in ["/", "/auth/login", "/auth/callback"] {
+            assert_eq!(status(&base, "GET", path, &[("host", "evil.example")]).await, StatusCode::FORBIDDEN, "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn answers_its_own_pages() {
+        let base = start().await;
+        for (method, path) in GUARDED {
+            let own = [("origin", base.as_str()), ("sec-fetch-site", "same-origin")];
+            assert_ne!(status(&base, method, path, &own).await, StatusCode::FORBIDDEN, "{method} {path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn microsoft_can_return_to_the_app() {
+        let base = start().await;
+        let from_microsoft = [("sec-fetch-site", "cross-site")];
+        for path in ["/auth/login", "/auth/callback?code=x&state=unknown"] {
+            assert_eq!(status(&base, "GET", path, &from_microsoft).await, StatusCode::SEE_OTHER, "{path}");
+        }
+        // The page itself, after the callback. The tests have no client files, so it is not found rather than refused.
+        assert_eq!(status(&base, "GET", "/", &from_microsoft).await, StatusCode::NOT_FOUND);
+    }
 }

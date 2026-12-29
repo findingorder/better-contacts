@@ -3,7 +3,7 @@
 //!
 //! The server runs on the user's own computer, so the system clipboard is theirs. Browsers ask permission before a
 //! page may read the clipboard, and Firefox cannot be asked whether it holds an image at all, so the server reads it.
-//! Only this app's own pages may call it (see `files::only_this_app`).
+//! Only this app's own pages may call it (see `server::only_this_app`).
 //!
 //! `POST /api/clipboard/image` puts an image (PNG, JPEG, WebP or GIF, as the body) on the system clipboard, for Copy
 //! Image on a contact's avatar.

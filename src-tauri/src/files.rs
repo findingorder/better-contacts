@@ -1,7 +1,7 @@
 //! `/api/files/*`: browsing the user's folders for the in-app file picker, which shows card scans as large thumbnails
 //! on every platform (the system file dialogs differ, and some can only list names).
 //!
-//! These routes read the user's disk, so [`only_this_app`] turns away requests from other web pages, and paths are
+//! These routes read the user's disk, so `server::only_this_app` turns away requests from other web pages, and paths are
 //! limited to the home folder and mounted drives. Only folders, PDFs, and JPEG, PNG and WebP images are listed or read.
 
 use std::cmp::Reverse;
@@ -9,11 +9,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use axum::extract::{Query, Request};
+use axum::extract::Query;
 use axum::http::{header, StatusCode};
-use axum::middleware::Next;
-use axum::response::{IntoResponse, Response};
-use axum::Json;
+use axum::response::IntoResponse;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -24,31 +22,6 @@ use crate::server::{no_store, ApiError, ApiResult};
 const MAX_FILE_BYTES: u64 = 50_000_000;
 /// A folder holding more than this shows only its newest entries.
 const MAX_ENTRIES: usize = 2000;
-
-fn is_loopback_host(host: &str) -> bool {
-    let name = host.rsplit_once(':').map_or(host, |(name, port)| if port.parse::<u16>().is_ok() { name } else { host });
-    matches!(name, "localhost" | "127.0.0.1" | "[::1]")
-}
-
-/// Lets through only requests from the app's own pages. The Host check stops DNS rebinding (a web site whose name
-/// points at this machine); the Origin and Sec-Fetch-Site checks stop other sites' pages, including `<img>` tags.
-pub async fn only_this_app(request: Request, next: Next) -> Response {
-    let headers = request.headers();
-    let text = |name: header::HeaderName| headers.get(name).and_then(|value| value.to_str().ok());
-    let host_ok = text(header::HOST).is_some_and(is_loopback_host);
-    let origin_ok = text(header::ORIGIN).is_none_or(|origin| {
-        origin.strip_prefix("http://").is_some_and(is_loopback_host)
-    });
-    let site_ok = headers
-        .get("sec-fetch-site")
-        .and_then(|value| value.to_str().ok())
-        .is_none_or(|site| site == "same-origin" || site == "none");
-    if host_ok && origin_ok && site_ok {
-        next.run(request).await
-    } else {
-        (StatusCode::FORBIDDEN, Json(json!({ "error": "Only Better Contacts can browse files." }))).into_response()
-    }
-}
 
 /// The folders the picker may show: the home folder and wherever drives are mounted.
 fn roots() -> Vec<PathBuf> {
@@ -248,16 +221,6 @@ pub async fn content(Query(query): Query<PathQuery>) -> ApiResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn recognizes_loopback_hosts() {
-        assert!(is_loopback_host("localhost:5173"));
-        assert!(is_loopback_host("127.0.0.1:3001"));
-        assert!(is_loopback_host("localhost"));
-        assert!(is_loopback_host("[::1]:3001"));
-        assert!(!is_loopback_host("evil.example:3001"));
-        assert!(!is_loopback_host("localhost.evil.example"));
-    }
 
     #[test]
     fn lists_only_folders_pdfs_and_images() {
