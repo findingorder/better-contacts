@@ -109,6 +109,9 @@ Microsoft's own sign-in page asks for your email address and password, and Micro
 access to your contacts. Your contacts and settings stay in your Microsoft account, so they are the same on every
 computer where you use Better Contacts.
 
+**Work and school accounts:** Microsoft may say that you need an administrator's approval, because it has not verified
+Better Contacts' publisher. If so, your organization's IT administrator has to approve the app before you can sign in.
+
 ### Signing in
 
 You sign in with **Sign in with Microsoft**. Microsoft's own page asks for your email address, password, and any multi-factor verification, so Better Contacts never handles your password and you never configure anything. **Settings → Account** shows who is signed in and offers **Use a different account** and **Sign out**.

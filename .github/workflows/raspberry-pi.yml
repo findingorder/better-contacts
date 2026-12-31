@@ -25,9 +25,9 @@ jobs:
           apt-get install -y --no-install-recommends build-essential ca-certificates curl file git pkg-config xdg-utils \
             libwebkit2gtk-4.1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: lts/*
 
@@ -45,7 +45,7 @@ jobs:
       - name: Build the package
         run: npx tauri build --bundles deb
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: better-contacts-raspberry-pi
           path: src-tauri/target/release/bundle/deb/*.deb
@@ -62,7 +62,7 @@ jobs:
     container: debian:${{ matrix.debian }}
     timeout-minutes: 15
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: better-contacts-raspberry-pi
 
